@@ -962,8 +962,7 @@ impl Tab {
     }
 
     pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        // Adwaita reserves 24 px on each side inside the table, outside its fixed columns.
-        let width = if crate::theme::adwaita() { (width - 48.).max(0.) } else { width };
+        let width = (width - 2. * f32::from(cx.theme().spacing.list_gutter)).max(0.);
         if (self.table_width - width).abs() < 0.5 {
             return;
         }

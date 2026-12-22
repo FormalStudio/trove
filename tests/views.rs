@@ -125,7 +125,7 @@ impl Harness {
 #[test]
 fn a_wide_list_grows_the_names_and_leaves_no_empty_band() {
     let mut h = Harness::new();
-    let margins = if nd::theme::Preset::current() == nd::theme::Preset::Adwaita { 48. } else { 0. };
+    let margins = 2. * f32::from(h.cx.theme().spacing.list_gutter);
     h.tab().update(&mut h.cx, |t, cx| t.set_width(1700. + margins, cx));
     let columns = h.tab().read(&h.cx).columns();
     let width = |id: &str| columns.iter().find(|c| c.id.as_ref() == id).map(|c| c.width).unwrap();
@@ -148,6 +148,7 @@ fn adwaita_keeps_the_listing_inside_a_narrow_pane() {
         return;
     }
     let mut h = Harness::new();
+    let margins = 2. * f32::from(h.cx.theme().spacing.list_gutter);
     for dir in ["Documents", ".local/share/Trash/files"] {
         h.go(dir);
         for width in [360., 420., 620., 840.] {
@@ -155,7 +156,7 @@ fn adwaita_keeps_the_listing_inside_a_narrow_pane() {
             let columns = h.tab().read(&h.cx).columns();
             assert_eq!(columns[0].id.as_ref(), "name");
             assert!(columns[0].width >= 200.);
-            assert!((columns.iter().map(|c| c.width).sum::<f32>() + 48. - width).abs() < 0.5);
+            assert!((columns.iter().map(|c| c.width).sum::<f32>() + margins - width).abs() < 0.5);
         }
     }
 }
