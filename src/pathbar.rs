@@ -33,6 +33,16 @@ pub struct Segment {
     pub icon: Option<Icon>,
 }
 
+impl Segment {
+    fn button(&self, id: String) -> Button {
+        let button = button(id, self.label.clone()).flat();
+        match self.icon {
+            Some(icon) => button.icon(icon),
+            None => button,
+        }
+    }
+}
+
 pub struct PathBar {
     location: Location,
     editing: bool,
@@ -417,11 +427,7 @@ impl PathBar {
                     .child(text(seg.label.clone()).font_weight(FontWeight::SEMIBOLD))
                     .into_any_element()
             } else {
-                let mut b = button(format!("measure-{i}"), seg.label.clone()).borderless();
-                if let Some(glyph) = seg.icon {
-                    b = b.icon(glyph);
-                }
-                b.into_any_element()
+                seg.button(format!("measure-{i}")).into_any_element()
             };
             let at = weak.clone();
             row = row.child(
@@ -540,11 +546,9 @@ impl Render for PathBar {
             } else {
                 let on_go = self.on_go.clone();
                 let to = seg.location.clone();
-                let mut b = button(format!("crumb-{i}"), seg.label.clone()).borderless();
-                if let Some(glyph) = seg.icon {
-                    b = b.icon(glyph);
-                }
-                let b = b.on_click(move |_: &ClickEvent, window, cx| on_go(to.clone(), window, cx));
+                let b = seg
+                    .button(format!("crumb-{i}"))
+                    .on_click(move |_: &ClickEvent, window, cx| on_go(to.clone(), window, cx));
                 let crumb = div().id(format!("crumb-drop-{i}")).flex_shrink_0().child(b);
                 row = row.child(match seg.location.dir().map(Path::to_path_buf) {
                     Some(dest) => {
