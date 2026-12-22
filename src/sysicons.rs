@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use nd::components::{DecodeRequest, ImageFit, ImagePipeline};
 use nd::platform::Feature;
 use nd::prelude::*;
-use trove_fs::FileKind;
+use trove_fs::{Change, EntryId, FileKind, IdSet};
 
 use crate::pump::pump;
 
@@ -68,24 +68,16 @@ impl Picture {
         self
     }
 
-    pub fn decoded(self, size: (f32, f32), window: &Window, cx: &mut App) -> Option<Self> {
+    pub fn decoded(mut self, size: (f32, f32), window: &Window, cx: &mut App) -> Option<Self> {
         let Some(icons) = get(cx) else { return Some(self) };
-        let request = DecodeRequest::at(self.source.clone(), size.0, size.1, window.scale_factor(), ImageFit::Contain);
-        let pipeline = ImagePipeline::global();
-        if pipeline.get(&request).is_some() {
-            return Some(self);
-        }
-        if pipeline.failed(&request).is_none() {
-            icons.update(cx, |icons, _| {
-                if icons.decoding.insert(request.clone()) {
-                    let done = icons.decoded.clone();
-                    pipeline.load(request.clone(), move |_| {
-                        let _ = done.send(request);
-                    });
-                }
-            });
-        }
-        None
+        let scale = window.scale_factor();
+        icons.update(cx, |icons, _| {
+            let ready = icons.ready(&self.source, size, scale);
+            let side = (size.0.min(size.1) / 2.).clamp(12., 32.);
+            self.link = self.link.filter(|s| icons.ready(s, (side, side), scale));
+            self.emblem = self.emblem.filter(|s| icons.ready(s, (side, side), scale));
+            ready.then_some(self)
+        })
     }
 
     pub fn draw(&self, width: f32, height: f32, alt: &str) -> AnyElement {
@@ -113,25 +105,123 @@ struct Key {
     kind: FileKind,
     points: u32,
     appearance: Appearance,
+    revision: u64,
 }
 
 impl Key {
     fn new(path: &Path, kind: FileKind, points: f32, appearance: Appearance) -> Self {
-        Self { path: platform::subject(path, kind), kind, points: points.ceil() as u32, appearance }
+        Self { path: platform::subject(path, kind), kind, points: points.ceil() as u32, appearance, revision: 0 }
     }
 }
 
-type Drawn = (Key, Option<Picture>);
+const CAPACITY: usize = 4096;
+
+struct Slot {
+    request: u64,
+    picture: Option<Picture>,
+}
+
+#[derive(Default)]
+struct Cache {
+    revision: u64,
+    next: u64,
+    entries: HashMap<Key, Slot>,
+}
+
+impl Cache {
+    fn reset(&mut self) {
+        self.revision += 1;
+        self.entries.clear();
+    }
+
+    fn invalidate(&mut self, dir: &Path, changes: &[Change]) {
+        let mut ids = IdSet::default();
+        for change in changes {
+            match change {
+                Change::Added(e) => ids.insert(e.id),
+                Change::Removed(id) | Change::Updated(id, _) => ids.insert(*id),
+                Change::Renamed { from, to } => {
+                    ids.insert(*from);
+                    ids.insert(to.id)
+                }
+            };
+        }
+        self.entries.retain(|key, _| {
+            key.path.parent() != Some(dir) || key.path.file_name().is_none_or(|name| !ids.contains(&EntryId::of(name)))
+        });
+    }
+
+    fn lookup(&mut self, mut key: Key, send: impl FnOnce(Key, u64) -> bool) -> Option<Picture> {
+        key.revision = self.revision;
+        if let Some(slot) = self.entries.get(&key) {
+            return slot.picture.clone();
+        }
+        self.next += 1;
+        if send(key.clone(), self.next) {
+            if self.entries.len() >= CAPACITY {
+                let cutoff = self.next - CAPACITY as u64 / 2;
+                self.entries.retain(|_, slot| slot.request >= cutoff);
+            }
+            self.entries.insert(key, Slot { request: self.next, picture: None });
+        }
+        None
+    }
+
+    fn arrive(&mut self, key: Key, request: u64, picture: Option<Picture>) {
+        if let Some(slot) = self.entries.get_mut(&key)
+            && slot.request == request
+        {
+            slot.picture = picture;
+        }
+    }
+}
 
 pub struct SysIcons {
-    ask: flume::Sender<(Key, PathBuf)>,
-    done: HashMap<Key, Option<Picture>>,
-    asked: HashSet<Key>,
+    ask: flume::Sender<(Key, u64, PathBuf)>,
+    cache: Cache,
     decoding: HashSet<DecodeRequest>,
     decoded: flume::Sender<DecodeRequest>,
 }
 
+impl SysIcons {
+    fn ready(&mut self, source: &ImageSource, size: (f32, f32), scale: f32) -> bool {
+        let request = DecodeRequest::at(source.clone(), size.0, size.1, scale, ImageFit::Contain);
+        let pipeline = ImagePipeline::global();
+        if pipeline.get(&request).is_some() {
+            return true;
+        }
+        if pipeline.failed(&request).is_none() && self.decoding.insert(request.clone()) {
+            let done = self.decoded.clone();
+            pipeline.load(request.clone(), move |_| {
+                let _ = done.send(request);
+            });
+        }
+        false
+    }
+}
+
 struct Shared(Entity<SysIcons>);
+
+pub fn reload(cx: &mut App) {
+    if let Some(icons) = get(cx) {
+        icons.update(cx, |icons, cx| {
+            icons.cache.reset();
+            cx.notify();
+        });
+    }
+}
+
+pub fn changed(dir: &Path, changes: &[Change], cx: &mut App) {
+    if let Some(icons) = get(cx) {
+        icons.update(cx, |icons, cx| {
+            let count = icons.cache.entries.len();
+            icons.cache.invalidate(dir, changes);
+            if icons.cache.entries.len() != count {
+                cx.notify();
+            }
+        });
+    }
+}
 
 pub fn get(cx: &mut App) -> Option<Entity<SysIcons>> {
     if !nd::platform::has(Feature::FileIcons) || !crate::pump::live() {
@@ -141,13 +231,14 @@ pub fn get(cx: &mut App) -> Option<Entity<SysIcons>> {
         return Some(shared.0.clone());
     }
     let entity = cx.new(|cx| {
-        let (ask, asks) = flume::unbounded::<(Key, PathBuf)>();
-        let (tx, rx) = flume::unbounded::<Drawn>();
-        let mut load = platform::loader();
+        let (ask, asks) = flume::bounded::<(Key, u64, PathBuf)>(CAPACITY);
+        let (tx, rx) = flume::unbounded();
+        let (refresh, changes) = flume::bounded(1);
+        let mut load = platform::loader(refresh);
         let spawned = std::thread::Builder::new().name("trove-icons".into()).spawn(move || {
-            for (key, path) in asks.iter() {
+            for (key, request, path) in asks.iter() {
                 let picture = load(&path, &key);
-                if tx.send((key, picture)).is_err() {
+                if tx.send((key, request, picture)).is_err() {
                     break;
                 }
             }
@@ -156,10 +247,14 @@ pub fn get(cx: &mut App) -> Option<Entity<SysIcons>> {
             eprintln!("trove: no thread for file icons: {e}");
         }
         pump(rx, cx.weak_entity(), |icons: &mut SysIcons, batch, cx| {
-            for (key, picture) in batch {
-                icons.asked.remove(&key);
-                icons.done.insert(key, picture);
+            for (key, request, picture) in batch {
+                icons.cache.arrive(key, request, picture);
             }
+            cx.notify();
+            true
+        });
+        pump(changes, cx.weak_entity(), |icons: &mut SysIcons, _, cx| {
+            icons.cache.reset();
             cx.notify();
             true
         });
@@ -171,7 +266,7 @@ pub fn get(cx: &mut App) -> Option<Entity<SysIcons>> {
             cx.notify();
             true
         });
-        SysIcons { ask, done: HashMap::new(), asked: HashSet::new(), decoding: HashSet::new(), decoded }
+        SysIcons { ask, cache: Cache::default(), decoding: HashSet::new(), decoded }
     });
     cx.set_global(Shared(entity.clone()));
     Some(entity)
@@ -182,12 +277,50 @@ pub fn icon(path: &Path, is_dir: bool, kind: FileKind, points: f32, window: &Win
     let kind = if is_dir { FileKind::Folder } else { kind };
     let key = Key::new(path, kind, points, Appearance::current(window));
     icons.update(cx, |icons, _| {
-        if let Some(done) = icons.done.get(&key) {
-            return done.clone();
-        }
-        if icons.asked.insert(key.clone()) {
-            let _ = icons.ask.send((key, path.to_path_buf()));
-        }
-        None
+        icons.cache.lookup(key, |key, request| icons.ask.try_send((key, request, path.to_owned())).is_ok())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(path: &str) -> Key {
+        Key::new(Path::new(path), FileKind::Folder, 24., Appearance::default())
+    }
+
+    #[test]
+    fn a_late_result_cannot_replace_a_changed_folder() {
+        let mut cache = Cache::default();
+        let folder = key("dir/one");
+        cache.lookup(folder.clone(), |_, _| true);
+        let first = cache.next;
+        cache.lookup(key("dir/two"), |_, _| true);
+        cache.invalidate(Path::new("dir"), &[Change::Removed(EntryId::of("one"))]);
+        assert!(cache.entries.contains_key(&key("dir/two")));
+        cache.lookup(folder.clone(), |_, _| true);
+        cache.arrive(folder.clone(), first, Some(Picture::new(ImageSource::path("old"))));
+        assert!(cache.lookup(folder.clone(), |_, _| unreachable!()).is_none());
+        cache.arrive(folder.clone(), cache.next, Some(Picture::new(ImageSource::path("new"))));
+        assert!(cache.lookup(folder.clone(), |_, _| unreachable!()).is_some());
+        cache.reset();
+        cache.lookup(folder.clone(), |next, _| {
+            assert_ne!(next.revision, folder.revision);
+            true
+        });
+    }
+
+    #[test]
+    fn the_cache_bounds_pending_and_finished_requests() {
+        let mut cache = Cache::default();
+        for i in 0..CAPACITY * 2 {
+            let key = key(&i.to_string());
+            cache.lookup(key.clone(), |_, _| true);
+            if i % 2 == 0 {
+                cache.arrive(key, cache.next, None);
+            }
+            assert!(cache.entries.len() <= CAPACITY);
+        }
+        assert!(!cache.entries.contains_key(&key("0")));
+    }
 }

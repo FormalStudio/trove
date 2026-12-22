@@ -25,7 +25,7 @@ pub fn named(_: &Path, _: FileKind, _: u32, _: u32) -> Option<ImageSource> {
     None
 }
 
-pub fn loader() -> impl FnMut(&Path, &Key) -> Option<Picture> {
+pub fn loader(_: flume::Sender<()>) -> impl FnMut(&Path, &Key) -> Option<Picture> {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let system = nd::system::system();
     let mut pictures = HashMap::new();
@@ -35,6 +35,9 @@ pub fn loader() -> impl FnMut(&Path, &Key) -> Option<Picture> {
         let mut hasher = DefaultHasher::new();
         png.hash(&mut hasher);
         let hash = hasher.finish();
+        if pictures.len() >= CAPACITY {
+            pictures.clear();
+        }
         let source = pictures.entry(hash).or_insert_with(|| ImageSource::bytes(format!("sysicon-{hash:016x}"), png));
         Some(Picture::new(source.clone()))
     }

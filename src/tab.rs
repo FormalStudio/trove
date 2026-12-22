@@ -400,6 +400,7 @@ impl Tab {
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        crate::sysicons::reload(cx);
         let keep = self.selected();
         let at = self.location.clone();
         self.load(at, cx);
@@ -562,6 +563,9 @@ impl Tab {
                 }
                 ListEvent::Error(e) => self.load = Load::Failed(e),
                 ListEvent::Changed(changes) => {
+                    if let Some(dir) = self.location.dir() {
+                        crate::sysicons::changed(dir, &changes, cx);
+                    }
                     for change in changes {
                         resort |= self.change(change);
                     }

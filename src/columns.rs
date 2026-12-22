@@ -193,6 +193,7 @@ impl Level {
                     }
                 }
                 ListEvent::Changed(changes) => {
+                    crate::sysicons::changed(&self.dir, &changes, cx);
                     for change in changes {
                         match change {
                             Change::Added(e) => {

@@ -51,6 +51,7 @@ nd = { git = "https://github.com/FormalStudio/NativeDesktop", branch = "main", f
 
 # FileManager1 and the FileChooser portal backend are D-Bus services.
 [target.'cfg(target_os = "linux")'.dependencies]
+notify = "8.2"
 zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 async-io = "2.6"
 async-process = "2.5"

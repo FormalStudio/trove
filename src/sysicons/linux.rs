@@ -1,3 +1,7 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use notify::{RecursiveMode, Watcher};
+
 use super::*;
 
 pub fn theme() -> String {
@@ -8,18 +12,73 @@ pub fn subject(path: &Path, _: FileKind) -> PathBuf {
     path.to_owned()
 }
 
-pub fn loader() -> impl FnMut(&Path, &Key) -> Option<Picture> {
-    load
+#[derive(Default)]
+struct Artwork {
+    watcher: Option<notify::RecommendedWatcher>,
+    sources: HashMap<PathBuf, ImageSource>,
+    theme_roots: HashSet<PathBuf>,
 }
 
-fn load(path: &Path, key: &Key) -> Option<Picture> {
+impl Artwork {
+    fn new(refresh: flume::Sender<()>) -> Self {
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if let Ok(event) = event
+                && !event.kind.is_access()
+            {
+                let _ = refresh.try_send(());
+            }
+        })
+        .ok();
+        Self { watcher, ..Self::default() }
+    }
+
+    fn watch_theme(&mut self, path: &Path, theme: &str) {
+        if let Some(watcher) = &mut self.watcher
+            && let Some(root) = path.ancestors().find(|p| p.file_name().is_some_and(|name| name == theme))
+            && self.theme_roots.insert(root.to_owned())
+        {
+            let _ = watcher.watch(root, RecursiveMode::NonRecursive);
+        }
+    }
+
+    fn source(&mut self, path: PathBuf) -> Option<ImageSource> {
+        if let Some(source) = self.sources.get(&path) {
+            return Some(source.clone());
+        }
+        if let Some(watcher) = &mut self.watcher {
+            let _ = watcher.watch(&path, RecursiveMode::NonRecursive);
+        }
+        // NativeDesktop keys path decodes by the filename, even after an in-place replacement.
+        let bytes = std::fs::read(&path).ok()?;
+        let mut hash = DefaultHasher::new();
+        bytes.hash(&mut hash);
+        let source = ImageSource::bytes(format!("sysicon-{:016x}", hash.finish()), bytes);
+        self.sources.insert(path, source.clone());
+        Some(source)
+    }
+}
+
+pub fn loader(refresh: flume::Sender<()>) -> impl FnMut(&Path, &Key) -> Option<Picture> {
+    let mut revision = None;
+    let mut artwork = Artwork::default();
+    move |path, key| {
+        if revision != Some(key.revision) || artwork.sources.len() >= CAPACITY {
+            artwork = Artwork::new(refresh.clone());
+            revision = Some(key.revision);
+        }
+        load(path, key, &mut artwork)
+    }
+}
+
+fn load(path: &Path, key: &Key, artwork: &mut Artwork) -> Option<Picture> {
     let (size, scale) = (key.points, key.appearance.scale);
     let Some(file) = nd::icons::file_icon(path, size, scale) else {
         return named(path, key.kind, size, scale).map(Picture::new);
     };
+    artwork.watch_theme(&file.path, &key.appearance.theme);
     let badge = (size / 2).clamp(12, 32);
-    let mut picture = Picture::new(ImageSource::path(file.path));
-    picture.add_emblems(&file.emblems, |name| nd::icons::themed(name, badge, scale).map(ImageSource::path));
+    let mut picture = Picture::new(artwork.source(file.path)?);
+    picture.add_emblems(&file.emblems, |name| artwork.source(nd::icons::themed(name, badge, scale)?));
     Some(picture)
 }
 
@@ -98,6 +157,25 @@ pub fn symbol(name: &'static str, fallback: Icon) -> Option<Icon> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overwriting_the_same_icon_wakes_the_cache_and_rekeys_the_decode() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("folder.png");
+        std::fs::write(&path, b"before")?;
+        let (tx, rx) = flume::bounded(1);
+        let before = {
+            let mut artwork = Artwork::new(tx);
+            let before = artwork.source(path.clone());
+            std::fs::write(&path, b"after")?;
+            assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok());
+            before
+        };
+        let after = Artwork::default().source(path);
+        assert!(before.is_some() && after.is_some());
+        assert_ne!(before, after);
+        Ok(())
+    }
 
     #[test]
     fn a_link_preserves_the_first_available_custom_emblem() {
