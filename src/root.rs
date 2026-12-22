@@ -752,7 +752,9 @@ impl Root {
         let mut bar = toolbar();
         if adwaita {
             bar = bar.sidebar_toggle();
-            if let Some(button) = menu.take() {
+            if !self.sidebar_collapsed
+                && let Some(button) = menu.take()
+            {
                 bar = bar
                     .flexible_space()
                     .leading(text("Trove").font_weight(FontWeight::BOLD))
