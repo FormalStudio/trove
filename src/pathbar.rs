@@ -371,6 +371,16 @@ fn fold<'a>(segments: &'a [Segment], fit: Option<&Fit>) -> (Vec<(usize, &'a Segm
     (shown, folded)
 }
 
+fn enclosing_folders(id: &'static str, items: Vec<(String, PathBuf)>) -> Button {
+    menu_button(id, Icon::symbolic("view-more-symbolic", Icon::Ellipsis), move |mut menu, _, _| {
+        for (label, path) in &items {
+            menu = menu.item(label.clone(), GoTo(path.clone()));
+        }
+        menu
+    })
+    .tooltip("Enclosing folders")
+}
+
 fn separator(color: Hsla, window: &Window) -> AnyElement {
     if !crate::theme::adwaita() {
         return icon(Icon::ChevronRight, 12.).text_color(color).into_any_element();
@@ -425,11 +435,7 @@ impl PathBar {
                 .flex_shrink_0()
                 .gap(theme.spacing.xs)
                 .child(chevron())
-                .child(menu_button(
-                    "measure-more",
-                    Icon::symbolic("view-more-symbolic", Icon::Ellipsis),
-                    |menu, _, _| menu,
-                ))
+                .child(enclosing_folders("measure-more", Vec::new()))
                 .on_resize(move |e, _, cx| {
                     let _ = at.update(cx, |this, cx| this.set_more(e.width + gap, cx));
                 }),
@@ -497,23 +503,9 @@ impl Render for PathBar {
             let gap = if n == 0 { *i > 0 } else { previous.is_some_and(|p| p + 1 < *i) };
             previous = Some(*i);
             if gap && !folded.is_empty() {
-                let items: Vec<(String, PathBuf)> =
+                let items =
                     folded.iter().filter_map(|s| Some((s.label.clone(), s.location.dir()?.to_path_buf()))).collect();
-                row = row
-                    .child(
-                        menu_button(
-                            "crumb-more",
-                            Icon::symbolic("view-more-symbolic", Icon::Ellipsis),
-                            move |mut menu, _, _| {
-                                for (label, path) in &items {
-                                    menu = menu.item(label.clone(), GoTo(path.clone()));
-                                }
-                                menu
-                            },
-                        )
-                        .tooltip("Enclosing folders"),
-                    )
-                    .child(separator(theme.text.tertiary, window));
+                row = row.child(enclosing_folders("crumb-more", items)).child(separator(theme.text.tertiary, window));
             }
             if *i == last {
                 let menu = seg.location.dir().map(|d| crumb_menu(cx.weak_entity(), d.to_path_buf()));
