@@ -13,10 +13,6 @@ pub fn theme() -> String {
     String::new()
 }
 
-pub fn symbol(_: &'static str, _: Icon) -> Option<Icon> {
-    None
-}
-
 pub fn path_separator(_: u32) -> Option<ImageSource> {
     None
 }

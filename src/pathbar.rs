@@ -427,7 +427,7 @@ impl PathBar {
                 .child(chevron())
                 .child(menu_button(
                     "measure-more",
-                    crate::sysicons::symbol("view-more-symbolic", Icon::Ellipsis),
+                    Icon::symbolic("view-more-symbolic", Icon::Ellipsis),
                     |menu, _, _| menu,
                 ))
                 .on_resize(move |e, _, cx| {
@@ -503,7 +503,7 @@ impl Render for PathBar {
                     .child(
                         menu_button(
                             "crumb-more",
-                            crate::sysicons::symbol("view-more-symbolic", Icon::Ellipsis),
+                            Icon::symbolic("view-more-symbolic", Icon::Ellipsis),
                             move |mut menu, _, _| {
                                 for (label, path) in &items {
                                     menu = menu.item(label.clone(), GoTo(path.clone()));

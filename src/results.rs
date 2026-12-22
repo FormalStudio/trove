@@ -626,7 +626,7 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
     let (toggle, dismiss) = (me.clone(), me.clone());
     let info = div()
         .child(
-            icon_button("search-help", crate::sysicons::symbol("dialog-information-symbolic", Icon::Info))
+            icon_button("search-help", Icon::symbolic("dialog-information-symbolic", Icon::Info))
                 .tooltip("Search syntax")
                 .on_click(move |_: &ClickEvent, _, cx| {
                     let _ = toggle.update(cx, |t, cx| {
@@ -734,8 +734,7 @@ fn state_line(scope: &Path, home: &Path, done: Option<Done>, index: &IndexState,
             .gap(theme.spacing.sm)
             .items_center()
             .child(
-                icon(crate::sysicons::symbol("dialog-information-symbolic", Icon::Info), 12.)
-                    .text_color(theme.text.secondary),
+                icon(Icon::symbolic("dialog-information-symbolic", Icon::Info), 12.).text_color(theme.text.secondary),
             )
             .child(text(message).text_size(theme.type_scale.footnote).text_color(theme.text.secondary).truncate())
             .into_any_element(),

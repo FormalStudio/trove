@@ -205,13 +205,10 @@ impl Render for StatusBar {
                 .child(div().w(px(160.)).child(progress(fraction(&row)).id(format!("job-progress-{}", id.0)).w_full()))
                 .child(line(job_detail(&row), format!("job-detail-{}", id.0).into()))
                 .child(
-                    icon_button(
-                        format!("job-cancel-{}", id.0),
-                        crate::sysicons::symbol("process-stop-symbolic", Icon::X),
-                    )
-                    .tooltip("Cancel")
-                    .disabled(row.finished)
-                    .on_click(move |_: &ClickEvent, _, cx| ops::cancel(cx, id)),
+                    icon_button(format!("job-cancel-{}", id.0), Icon::symbolic("process-stop-symbolic", Icon::X))
+                        .tooltip("Cancel")
+                        .disabled(row.finished)
+                        .on_click(move |_: &ClickEvent, _, cx| ops::cancel(cx, id)),
                 )
         });
         let dismiss = jobs.downgrade();

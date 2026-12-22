@@ -3,7 +3,6 @@
 
 use std::sync::OnceLock;
 
-use crate::sysicons::symbol;
 use nd::prelude::*;
 use trove_fs::{FileKind, PlaceIcon, VolumeKind};
 
@@ -82,27 +81,27 @@ pub fn init() {
 }
 
 pub fn list_view() -> Icon {
-    symbol("view-list-symbolic", extra().list)
+    Icon::symbolic("view-list-symbolic", extra().list)
 }
 
 pub fn grid_view() -> Icon {
-    symbol("view-grid-symbolic", extra().grid)
+    Icon::symbolic("view-grid-symbolic", extra().grid)
 }
 
 pub fn columns_view() -> Icon {
-    symbol("view-column-symbolic", extra().columns)
+    Icon::symbolic("view-column-symbolic", extra().columns)
 }
 
 pub fn eject() -> Icon {
-    symbol("media-eject-symbolic", extra().eject)
+    Icon::symbolic("media-eject-symbolic", extra().eject)
 }
 
 pub fn recent() -> Icon {
-    symbol("document-open-recent-symbolic", extra().recent)
+    Icon::symbolic("document-open-recent-symbolic", extra().recent)
 }
 
 pub fn no_results() -> Icon {
-    symbol("system-search-symbolic", extra().no_results)
+    Icon::symbolic("system-search-symbolic", extra().no_results)
 }
 
 pub fn symlinked_folder() -> Icon {
@@ -131,15 +130,15 @@ pub fn for_kind(kind: FileKind) -> Icon {
 pub fn for_place(icon: PlaceIcon) -> Icon {
     let x = extra();
     match icon {
-        PlaceIcon::Home => symbol("user-home-symbolic", Icon::House),
-        PlaceIcon::Desktop => symbol("user-desktop-symbolic", x.desktop),
-        PlaceIcon::Documents => symbol("folder-documents-symbolic", x.documents),
+        PlaceIcon::Home => Icon::symbolic("user-home-symbolic", Icon::House),
+        PlaceIcon::Desktop => Icon::symbolic("user-desktop-symbolic", x.desktop),
+        PlaceIcon::Documents => Icon::symbolic("folder-documents-symbolic", x.documents),
         PlaceIcon::Downloads => Icon::Download,
-        PlaceIcon::Music => symbol("folder-music-symbolic", Icon::Music),
-        PlaceIcon::Pictures => symbol("folder-pictures-symbolic", Icon::Image),
-        PlaceIcon::Videos => symbol("folder-videos-symbolic", x.film),
+        PlaceIcon::Music => Icon::symbolic("folder-music-symbolic", Icon::Music),
+        PlaceIcon::Pictures => Icon::symbolic("folder-pictures-symbolic", Icon::Image),
+        PlaceIcon::Videos => Icon::symbolic("folder-videos-symbolic", x.film),
         PlaceIcon::Folder => Icon::Folder,
-        PlaceIcon::Network => symbol("network-workgroup-symbolic", x.server),
+        PlaceIcon::Network => Icon::symbolic("network-workgroup-symbolic", x.server),
         PlaceIcon::Trash => Icon::Trash,
         PlaceIcon::Recent => recent(),
     }
@@ -148,11 +147,11 @@ pub fn for_place(icon: PlaceIcon) -> Icon {
 pub fn for_volume(kind: VolumeKind) -> Icon {
     let x = extra();
     match kind {
-        VolumeKind::Root => symbol("computer-symbolic", x.drive),
-        VolumeKind::Internal => symbol("drive-harddisk-symbolic", x.drive),
-        VolumeKind::Removable => symbol("drive-removable-media-symbolic", x.usb),
-        VolumeKind::Network | VolumeKind::Gvfs => symbol("folder-remote-symbolic", x.server),
-        VolumeKind::Phone => symbol("phone-symbolic", x.phone),
+        VolumeKind::Root => Icon::symbolic("computer-symbolic", x.drive),
+        VolumeKind::Internal => Icon::symbolic("drive-harddisk-symbolic", x.drive),
+        VolumeKind::Removable => Icon::symbolic("drive-removable-media-symbolic", x.usb),
+        VolumeKind::Network | VolumeKind::Gvfs => Icon::symbolic("folder-remote-symbolic", x.server),
+        VolumeKind::Phone => Icon::symbolic("phone-symbolic", x.phone),
     }
 }
 

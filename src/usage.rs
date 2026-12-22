@@ -852,7 +852,7 @@ impl UsageView {
                 let map = div().flex_1().min_w_0().h_full().p(theme.spacing.sm).child(map);
                 let none = status_page("Nothing to rebuild")
                     .id("usage-no-finds")
-                    .icon(crate::sysicons::symbol("applications-development-symbolic", Icon::Code))
+                    .icon(Icon::symbolic("applications-development-symbolic", Icon::Code))
                     .description("No worktrees, build output, dependencies or caches in here.")
                     .compact();
                 h_flex()
@@ -944,7 +944,7 @@ impl Render for UsageView {
         // Where toolbar items share a glass capsule, the rescan button gets its own.
         let toolbar = if nd::platform::has(nd::platform::Feature::ToolbarTitle) { toolbar.space() } else { toolbar };
         let toolbar = toolbar.item(
-            icon_button("usage-rescan", crate::sysicons::symbol("view-refresh-symbolic", Icon::RotateCw))
+            icon_button("usage-rescan", Icon::symbolic("view-refresh-symbolic", Icon::RotateCw))
                 .tooltip("Measure again")
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.rescan(cx))),
         );

@@ -123,37 +123,6 @@ pub fn named(path: &Path, kind: FileKind, size: u32, scale: u32) -> Option<Image
         .map(ImageSource::path)
 }
 
-pub fn symbol(name: &'static str, fallback: Icon) -> Option<Icon> {
-    if !crate::theme::adwaita() {
-        return None;
-    }
-    let (key, bytes) = nd::icons::symbolic(fallback, Some(name), 16, 1)?;
-    if let Some(icon) = Icon::from_name(&key) {
-        return Some(icon);
-    }
-    let svg = std::str::from_utf8(&bytes).ok()?;
-    if svg.contains("transform=") || svg.contains("stroke=") {
-        return None;
-    }
-    // GNOME defaults to filled paths. The Lucide importer defaults to strokes.
-    let sized;
-    let svg = if svg.contains("viewBox=") {
-        svg
-    } else {
-        let side = svg.split_once("width=\"")?.1.split('"').next()?.trim_end_matches("px").parse::<u32>().ok()?;
-        sized = svg.replacen("width=", &format!("viewBox=\"0 0 {side} {side}\" width="), 1);
-        &sized
-    };
-    let filled;
-    let svg = if svg.contains("fill=") {
-        svg
-    } else {
-        filled = svg.replace(" d=", " fill=\"currentColor\" d=");
-        &filled
-    };
-    nd::icons::register(&key, svg, &[]).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
