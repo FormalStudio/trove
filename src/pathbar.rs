@@ -371,13 +371,24 @@ fn fold<'a>(segments: &'a [Segment], fit: Option<&Fit>) -> (Vec<(usize, &'a Segm
     (shown, folded)
 }
 
+fn separator(color: Hsla, window: &Window) -> AnyElement {
+    if !crate::theme::adwaita() {
+        return icon(Icon::ChevronRight, 12.).text_color(color).into_any_element();
+    }
+    if let Some(source) = crate::sysicons::path_separator(window) {
+        image(source).size(px(16.)).tint(color).into_any_element()
+    } else {
+        text("/").text_color(color).into_any_element()
+    }
+}
+
 impl PathBar {
     /// An invisible copy of the whole path and of the "..." button, laid out only to report how
     /// wide each crumb is.
-    fn measuring(&self, segments: &[Segment], cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn measuring(&self, segments: &[Segment], window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let weak = cx.weak_entity();
         let theme = cx.theme();
-        let chevron = || icon(Icon::ChevronRight, 12.).text_color(theme.text.tertiary);
+        let chevron = || separator(theme.text.tertiary, window);
         let gap = f32::from(theme.spacing.xs);
         let last = segments.len().saturating_sub(1);
         let mut row = h_flex().absolute().h(px(0.)).overflow_hidden().items_center();
@@ -427,10 +438,10 @@ impl PathBar {
 }
 
 impl Render for PathBar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.read_siblings(cx);
         let all = self.segments();
-        let measuring = self.measuring(&all, cx);
+        let measuring = self.measuring(&all, window, cx);
         let theme = cx.theme();
         if self.editing {
             let (change, submit) = (cx.weak_entity(), cx.weak_entity());
@@ -481,7 +492,7 @@ impl Render for PathBar {
         let mut previous: Option<usize> = None;
         for (n, (i, seg)) in shown.iter().enumerate() {
             if n > 0 {
-                row = row.child(icon(Icon::ChevronRight, 12.).text_color(theme.text.tertiary));
+                row = row.child(separator(theme.text.tertiary, window));
             }
             let gap = if n == 0 { *i > 0 } else { previous.is_some_and(|p| p + 1 < *i) };
             previous = Some(*i);
@@ -502,7 +513,7 @@ impl Render for PathBar {
                         )
                         .tooltip("Enclosing folders"),
                     )
-                    .child(icon(Icon::ChevronRight, 12.).text_color(theme.text.tertiary));
+                    .child(separator(theme.text.tertiary, window));
             }
             if *i == last {
                 let menu = seg.location.dir().map(|d| crumb_menu(cx.weak_entity(), d.to_path_buf()));

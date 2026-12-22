@@ -17,6 +17,10 @@ pub fn symbol(_: &'static str, _: Icon) -> Option<Icon> {
     None
 }
 
+pub fn path_separator(_: u32) -> Option<ImageSource> {
+    None
+}
+
 pub fn named(_: &Path, _: FileKind, _: u32, _: u32) -> Option<ImageSource> {
     None
 }

@@ -22,6 +22,10 @@ fn load(path: &Path, key: &Key) -> Option<Picture> {
     Some(Picture { source: ImageSource::path(file.path), emblem: emblem.map(ImageSource::path) })
 }
 
+pub fn path_separator(scale: u32) -> Option<ImageSource> {
+    nd::icons::themed("pan-end-symbolic", 16, scale).map(ImageSource::path)
+}
+
 pub fn named(path: &Path, kind: FileKind, size: u32, scale: u32) -> Option<ImageSource> {
     let name = match kind {
         FileKind::Folder => "folder",

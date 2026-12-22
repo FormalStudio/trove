@@ -39,6 +39,10 @@ pub fn symbol(name: &'static str, fallback: Icon) -> Icon {
     platform::symbol(name, fallback).unwrap_or(fallback)
 }
 
+pub fn path_separator(window: &Window) -> Option<ImageSource> {
+    platform::path_separator(window.scale_factor().ceil().max(1.) as u32)
+}
+
 pub fn named(path: &Path, kind: FileKind, size: u32, window: &Window) -> Option<ImageSource> {
     if !crate::pump::live() {
         return None;
