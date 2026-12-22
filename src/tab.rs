@@ -1032,11 +1032,8 @@ impl Tab {
             return self.rename_field(r, false, window, cx);
         }
         let size = self.row_size();
-        let thumb = if col_id == "name" {
-            crate::thumbs::for_entry(self.path_of(&id), e, (size.art, size.art), window, cx)
-        } else {
-            None
-        };
+        let thumb =
+            if col_id == "name" { crate::thumbs::for_entry(self.path_of(&id), e, size.art, window, cx) } else { None };
         let theme = cx.theme();
         let info = self.trash_info.get(&id);
         let quiet = |s: String| text(s).text_color(theme.text.secondary).tabular_nums().truncate().into_any_element();
@@ -1122,7 +1119,7 @@ impl Tab {
         let picture = self
             .entry(&r.id)
             .filter(|_| !tile)
-            .and_then(|e| crate::thumbs::for_entry(self.path_of(&r.id), e, (size.art, size.art), window, cx));
+            .and_then(|e| crate::thumbs::for_entry(self.path_of(&r.id), e, size.art, window, cx));
         let theme = cx.theme();
         let (change, end, cancel) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let folder = self.listed_folder(&r.id);

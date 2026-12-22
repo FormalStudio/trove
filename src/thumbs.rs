@@ -196,10 +196,20 @@ impl Thumbs {
 pub fn for_entry(
     path: Option<PathBuf>,
     e: &Entry,
-    art: (f32, f32),
+    side: f32,
     window: &Window,
     cx: &mut App,
 ) -> Option<crate::sysicons::Picture> {
+    artwork(path, e, (side, side), window, cx).map(|(picture, _)| picture)
+}
+
+fn artwork(
+    path: Option<PathBuf>,
+    e: &Entry,
+    art: (f32, f32),
+    window: &Window,
+    cx: &mut App,
+) -> Option<(crate::sysicons::Picture, f32)> {
     let mtime = e.meta.as_ref().and_then(|m| m.modified);
     let long_side = art.0.max(art.1);
     let size = crate::zoom::thumb_size(long_side);
@@ -207,13 +217,14 @@ pub fn for_entry(
     let network = crate::settings::get(cx).network_thumbnails;
     let thumbs = get(cx);
     let thumb = thumbs.update(cx, |t, _| t.lookup(&path, e.file_kind, mtime, network, size));
-    let system = crate::sysicons::icon(&path, e.is_dir(), e.file_kind, long_side, window, cx);
+    let width = if thumb.is_some() { art.0 } else { art.1 };
+    let system = crate::sysicons::icon(&path, e.is_dir(), e.file_kind, art.1, window, cx);
     let picture = match (thumb, system) {
         (Some(path), Some(icon)) => icon.with_thumbnail(ImageSource::path(path)),
         (Some(path), None) => crate::sysicons::Picture::new(ImageSource::path(path)),
         (None, icon) => icon?,
     };
-    picture.decoded(art, window, cx)
+    Some((picture.decoded((width, art.1), window, cx)?, width))
 }
 
 /// The picture of a grid tile: the thumbnail once it exists, the kind's icon until then.
@@ -225,10 +236,10 @@ pub fn tile_art(
     window: &Window,
     cx: &mut Context<Tab>,
 ) -> AnyElement {
-    let picture = for_entry(path, e, size.art, window, cx);
+    let picture = artwork(path, e, size.art, window, cx);
     let theme = cx.theme();
     let art = match picture {
-        Some(picture) => picture.draw(size.art.0, size.art.1, &e.name),
+        Some((picture, width)) => picture.draw(width, size.art.1, &e.name),
         None => icon(crate::icons::for_kind(e.file_kind), size.glyph)
             .text_color(crate::icons::tint(e.file_kind, theme))
             .into_any_element(),
