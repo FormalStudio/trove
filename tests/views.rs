@@ -125,7 +125,8 @@ impl Harness {
 #[test]
 fn a_wide_list_grows_the_names_and_leaves_no_empty_band() {
     let mut h = Harness::new();
-    h.tab().update(&mut h.cx, |t, cx| t.set_width(1700., cx));
+    let margins = if nd::theme::Preset::current() == nd::theme::Preset::Adwaita { 48. } else { 0. };
+    h.tab().update(&mut h.cx, |t, cx| t.set_width(1700. + margins, cx));
     let columns = h.tab().read(&h.cx).columns();
     let width = |id: &str| columns.iter().find(|c| c.id.as_ref() == id).map(|c| c.width).unwrap();
     assert_eq!(width("name"), 850., "the names take half of a wide window");
@@ -135,7 +136,7 @@ fn a_wide_list_grows_the_names_and_leaves_no_empty_band() {
     let spread = details.iter().map(|w| w - details[0]).collect::<Vec<_>>();
     assert!(width("size") > 96. && spread[1] > 0. && spread[2] > 0., "the details share the rest: {details:?}");
 
-    h.tab().update(&mut h.cx, |t, cx| t.set_width(900., cx));
+    h.tab().update(&mut h.cx, |t, cx| t.set_width(900. + margins, cx));
     let columns = h.tab().read(&h.cx).columns();
     let name = columns.iter().find(|c| c.id.as_ref() == "name").map(|c| c.width).unwrap();
     assert_eq!(name, 900. - 96. - 132. - 168., "a narrow window gives the names what is left");
@@ -154,7 +155,7 @@ fn adwaita_keeps_the_listing_inside_a_narrow_pane() {
             let columns = h.tab().read(&h.cx).columns();
             assert_eq!(columns[0].id.as_ref(), "name");
             assert!(columns[0].width >= 200.);
-            assert!((columns.iter().map(|c| c.width).sum::<f32>() - width).abs() < 0.5);
+            assert!((columns.iter().map(|c| c.width).sum::<f32>() + 48. - width).abs() < 0.5);
         }
     }
 }

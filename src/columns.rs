@@ -334,11 +334,9 @@ pub fn step(tab: &mut Tab, by: isize, cx: &mut Context<Tab>) {
 fn row(e: &Entry, thumb: Option<crate::sysicons::Picture>, size: RowSize, theme: &Theme) -> Div {
     let symlinked = matches!(e.kind, EntryKind::Symlink { .. }) && e.is_dir();
     let glyph = if symlinked { icons::symlinked_folder() } else { icons::for_kind(e.file_kind) };
-    h_flex()
+    crate::theme::inset_row(theme)
         .h(px(size.height))
-        .px(theme.spacing.sm)
         .gap(theme.spacing.sm)
-        .items_center()
         .min_w_0()
         .child(crate::thumbs::row_art(thumb, glyph, icons::tint(e.file_kind, theme), size))
         .child(

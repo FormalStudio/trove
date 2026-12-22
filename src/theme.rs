@@ -11,6 +11,10 @@ pub fn adwaita() -> bool {
     nd::theme::Preset::current() == nd::theme::Preset::Adwaita
 }
 
+pub fn inset_row(theme: &Theme) -> Div {
+    h_flex().items_center().when(!adwaita(), |row| row.px(theme.spacing.sm))
+}
+
 /// Mid tones, so each reads against the light and the dark surface alike. The last is the one
 /// every unranked file shares.
 const MAP: [u32; SLOTS + 1] = [0x4c9be8, 0xe0a13a, 0x4fb37a, 0xb07ae6, 0xd9744a, 0x3fb4b0, 0xe36fa8, 0x8a93a3];

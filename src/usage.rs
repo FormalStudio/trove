@@ -485,12 +485,10 @@ impl UsageView {
         let name = find.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let inside = find.path.parent().map(|p| p.display().to_string()).filter(|p| !p.is_empty());
         let path = self.root.join(&find.path);
-        h_flex()
+        crate::theme::inset_row(theme)
             .id(SharedString::from(format!("usage-find-{i}")))
             .h(px(ROW_H))
-            .px(theme.spacing.sm)
             .gap(theme.spacing.sm)
-            .items_center()
             .child(div().size(px(10.)).flex_none().rounded(theme.radius.sm).bg(tag_color(find.tag)))
             .child(text(name).flex_none().truncate())
             .child(div().flex_1().min_w_0().children(
@@ -555,12 +553,10 @@ impl UsageView {
             .child(div().h_full().w(px((BAR_W * share as f32).max(1.))).rounded(theme.radius.sm).bg(theme.accent));
         let me = cx.weak_entity();
         let child = i as usize;
-        h_flex()
+        crate::theme::inset_row(theme)
             .id(SharedString::from(format!("usage-row-{i}")))
             .h(px(ROW_H))
-            .px(theme.spacing.sm)
             .gap(theme.spacing.sm)
-            .items_center()
             .child(mark)
             .child(div().flex_1().min_w_0().child(text(node.name.clone()).truncate()))
             .child(bar)

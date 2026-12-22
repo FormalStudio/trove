@@ -575,7 +575,7 @@ impl Tab {
             2 => quiet(row.kind.label().to_owned()),
             _ => quiet(row.modified.map(|t| self.today().modified(t)).unwrap_or_default()),
         };
-        let row = h_flex().h(px(size.height)).px(theme.spacing.sm).items_center().child(content);
+        let row = crate::theme::inset_row(theme).h(px(size.height)).child(content);
         self.file_events(row, id, cx).into_any_element()
     }
 }

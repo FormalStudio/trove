@@ -119,7 +119,7 @@ pub struct Tab {
     reveal: Option<EntryId>,
     /// Items "Show in folder" named: selected once the folder has listed its names.
     show_items: Vec<EntryId>,
-    width: f32,
+    table_width: f32,
     /// The shown folders, which take drops on their rows.
     folders: Rc<IdSet>,
     /// The tiles last drawn selected. The grid redraws a tile only when its version moves, and
@@ -212,7 +212,7 @@ impl Tab {
             cursor: None,
             reveal: None,
             show_items: Vec::new(),
-            width: DEFAULT_WIDTH,
+            table_width: DEFAULT_WIDTH,
             folders: Rc::default(),
             maybe_file: false,
             home: crate::env::get().home.clone(),
@@ -962,10 +962,12 @@ impl Tab {
     }
 
     pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        if (self.width - width).abs() < 0.5 {
+        // Adwaita reserves 24 px on each side inside the table, outside its fixed columns.
+        let width = if crate::theme::adwaita() { (width - 48.).max(0.) } else { width };
+        if (self.table_width - width).abs() < 0.5 {
             return;
         }
-        self.width = width;
+        self.table_width = width;
         self.table.invalidate_all(cx);
         self.extras.results.list.invalidate_all(cx);
         cx.notify();
@@ -977,12 +979,12 @@ impl Tab {
     /// it was deleted instead of its kind and date.
     /// A narrow pane drops Kind, then Size, before the names get too short to read.
     fn column_ids(&self) -> &'static [&'static str] {
-        if crate::theme::adwaita() && self.width < NAME_MIN + DATE_W {
+        if crate::theme::adwaita() && self.table_width < NAME_MIN + DATE_W {
             return &["name"];
         }
         if self.in_trash {
-            if crate::theme::adwaita() && self.width < NAME_MIN + ORIGIN_W + DATE_W + SIZE_W {
-                return if self.width < NAME_MIN + ORIGIN_W + DATE_W {
+            if crate::theme::adwaita() && self.table_width < NAME_MIN + ORIGIN_W + DATE_W + SIZE_W {
+                return if self.table_width < NAME_MIN + ORIGIN_W + DATE_W {
                     &["name", "deleted"]
                 } else {
                     &["name", "origin", "deleted"]
@@ -990,9 +992,9 @@ impl Tab {
             }
             return &["name", "origin", "deleted", "size"];
         }
-        if self.width - SIZE_W - KIND_W - DATE_W >= NAME_MIN {
+        if self.table_width - SIZE_W - KIND_W - DATE_W >= NAME_MIN {
             &["name", "size", "kind", "modified"]
-        } else if self.width - SIZE_W - DATE_W >= NAME_MIN {
+        } else if self.table_width - SIZE_W - DATE_W >= NAME_MIN {
             &["name", "size", "modified"]
         } else {
             &["name", "modified"]
@@ -1008,7 +1010,7 @@ impl Tab {
         };
         let ids = self.column_ids();
         if ids.len() == 1 {
-            return vec![col("name", "Name", SortKey::Name, self.width)];
+            return vec![col("name", "Name", SortKey::Name, self.table_width)];
         }
         let rest: f32 = ids
             .iter()
@@ -1023,11 +1025,11 @@ impl Tab {
         // The names grow with the window to half of it; past that the details share the rest,
         // so a wide window keeps them beside the names with no empty band at the end.
         let name = if self.in_trash {
-            (self.width - rest).max(NAME_MIN)
+            (self.table_width - rest).max(NAME_MIN)
         } else {
-            (self.width - rest).clamp(NAME_MIN, NAME_MAX.max(self.width * NAME_SHARE))
+            (self.table_width - rest).clamp(NAME_MIN, NAME_MAX.max(self.table_width * NAME_SHARE))
         };
-        let more = (self.width - rest - name).max(0.) / (ids.len() - 1).max(1) as f32;
+        let more = (self.table_width - rest - name).max(0.) / (ids.len() - 1).max(1) as f32;
         ids.iter()
             .map(|id| match *id {
                 "size" => col("size", "Size", SortKey::Size, SIZE_W + more),
@@ -1078,11 +1080,9 @@ impl Tab {
             ),
             _ => quiet(e.meta.as_ref().and_then(|m| m.modified).map(|t| self.today.modified(t)).unwrap_or_default()),
         };
-        let row = h_flex()
+        let row = crate::theme::inset_row(theme)
             .when(col_id == "name", |d| d.id(row_id(&e.name)))
             .h(px(size.height))
-            .px(theme.spacing.sm)
-            .items_center()
             .when(self.cut.contains(&id), |d| d.opacity(0.5))
             .child(content);
         self.file_events(row, id, cx).into_any_element()
@@ -1168,11 +1168,9 @@ impl Tab {
         let glyph = self.entry(&r.id).map(|e| {
             crate::thumbs::row_art(picture, icons::for_kind(e.file_kind), icons::tint(e.file_kind, theme), size)
         });
-        h_flex()
+        crate::theme::inset_row(theme)
             .h(px(size.height))
-            .px(theme.spacing.sm)
             .gap(theme.spacing.sm)
-            .items_center()
             .children(glyph)
             .child(field)
             .children(error.map(|e| div().max_w(px(260.)).child(e)))
@@ -1451,7 +1449,7 @@ impl Render for Tab {
         if self.view == View::Grid && !crate::theme::adwaita() {
             self.light_tiles(cx);
         }
-        let width = self.width;
+        let width = self.table_width;
         let theme = cx.theme();
         let me = cx.weak_entity();
         let body: AnyElement = match &self.load {
