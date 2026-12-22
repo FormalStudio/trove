@@ -416,13 +416,13 @@ pub fn pane(preview: &Entity<Preview>, visible: bool, cx: &mut App) -> Entity<Pr
 }
 
 impl Render for Preview {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(subject) = self.subject.clone() else { return v_flex().id("preview").size_full() };
         let picture = match &subject {
             Subject::Folder { path: Some(path), .. } => {
-                crate::sysicons::icon(path, true, FileKind::Folder, FOLDER_ART, cx)
+                crate::sysicons::icon(path, true, FileKind::Folder, FOLDER_ART, window, cx)
             }
-            Subject::One(item) => crate::sysicons::icon(&item.path, item.is_dir, item.kind, FOLDER_ART, cx),
+            Subject::One(item) => crate::sysicons::icon(&item.path, item.is_dir, item.kind, FOLDER_ART, window, cx),
             _ => None,
         };
         let theme = cx.theme();
@@ -432,7 +432,7 @@ impl Render for Preview {
                 .items_center()
                 .gap(theme.spacing.sm)
                 .child(art_box(px(PANE_ART)).child(match picture {
-                    Some(picture) => image(picture).contain().size(px(FOLDER_ART)).into_any_element(),
+                    Some(picture) => picture.draw(FOLDER_ART, FOLDER_ART, ""),
                     None => icon(Icon::Folder, 96.).text_color(theme.accent).into_any_element(),
                 }))
                 .child(title_text(title.clone()))
@@ -519,7 +519,7 @@ pub fn subtitle(item: &Item, loaded: &Loaded) -> String {
 /// The picture area: the file's own picture, text, listing, cover or icon.
 pub fn art(
     item: &Item,
-    system: Option<ImageSource>,
+    system: Option<crate::sysicons::Picture>,
     loaded: &Loaded,
     text: &Entity<TextView>,
     sound: Option<bool>,
@@ -547,7 +547,7 @@ pub fn art(
         match &system {
             Some(picture) => {
                 let side = if large { 256. } else { FOLDER_ART };
-                image(picture.clone()).contain().size(px(side)).alt(item.name.clone()).into_any_element()
+                picture.draw(side, side, &item.name)
             }
             None => icon(glyph, size).text_color(tint).into_any_element(),
         }
@@ -591,6 +591,7 @@ pub fn art(
                 Some(c) => {
                     image(ImageSource::path(c)).w(px(size)).h(px(size)).rounded(theme.radius.md).into_any_element()
                 }
+                None if system.is_some() => own(Icon::Music, theme.text.secondary),
                 None => div()
                     .w(px(size))
                     .h(px(size))
@@ -701,6 +702,7 @@ pub fn duration_text(seconds: f64) -> String {
 // Text and archive listings: a virtual list of lines.
 
 pub struct TextView {
+    appearance: crate::sysicons::Appearance,
     lines: Vec<SharedString>,
     numbered: bool,
     note: Option<String>,
@@ -711,6 +713,7 @@ pub struct TextView {
 impl TextView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
+            appearance: Default::default(),
             lines: Vec::new(),
             numbered: true,
             note: None,
@@ -757,7 +760,7 @@ impl TextView {
         cx.notify();
     }
 
-    fn line(&mut self, i: u32, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn line(&mut self, i: u32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let Some(line) = self.lines.get(i as usize).cloned() else { return div().into_any_element() };
         let mono = theme.fonts.mono.family.clone();
@@ -779,7 +782,11 @@ impl TextView {
                 )
             })
             .when(!self.numbered, |row| {
-                row.child(icon(icons::for_kind(FileKind::from_name(&line)), 12.).text_color(theme.text.secondary))
+                let kind = if line.ends_with('/') { FileKind::Folder } else { FileKind::from_name(&line) };
+                row.child(match crate::sysicons::named(Path::new(line.as_ref()), kind, 12, window) {
+                    Some(source) => image(source).contain().size(px(12.)).into_any_element(),
+                    None => icon(icons::for_kind(kind), 12.).text_color(theme.text.secondary).into_any_element(),
+                })
             })
             .child(text(line).text_size(theme.type_scale.caption).font_family(mono).truncate().flex_1().min_w_0())
             .into_any_element()
@@ -789,7 +796,10 @@ impl TextView {
 const LINE_HEIGHT: f32 = 18.;
 
 impl Render for TextView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.numbered && self.appearance.changed(window) {
+            self.list.invalidate_all(cx);
+        }
         let theme = cx.theme();
         let note = self.note.clone();
         v_flex()

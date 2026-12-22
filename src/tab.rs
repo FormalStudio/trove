@@ -1017,16 +1017,17 @@ impl Tab {
             .collect()
     }
 
-    fn cell(&mut self, id: EntryId, col: usize, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn cell(&mut self, id: EntryId, col: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(e) = self.entry(&id) else { return div().into_any_element() };
         let col_id = self.column_ids().get(col).copied().unwrap_or("name");
         if col_id == "name"
             && let Some(r) = self.renaming.as_ref().filter(|r| r.id == id)
         {
-            return self.rename_field(r, false, cx);
+            return self.rename_field(r, false, window, cx);
         }
         let size = self.row_size();
-        let thumb = if col_id == "name" { crate::thumbs::for_entry(self.path_of(&id), e, size.art, cx) } else { None };
+        let thumb =
+            if col_id == "name" { crate::thumbs::for_entry(self.path_of(&id), e, size.art, window, cx) } else { None };
         let theme = cx.theme();
         let info = self.trash_info.get(&id);
         let quiet = |s: String| text(s).text_color(theme.text.secondary).tabular_nums().truncate().into_any_element();
@@ -1037,7 +1038,7 @@ impl Tab {
                 h_flex()
                     .gap(theme.spacing.sm)
                     .min_w_0()
-                    .child(crate::thumbs::row_art(thumb, glyph, icons::tint(e.file_kind, theme), size, theme))
+                    .child(crate::thumbs::row_art(thumb, glyph, icons::tint(e.file_kind, theme), size))
                     .child(div().flex_1().min_w_0().child(
                         text(e.name.to_string()).truncate().when(e.hidden, |t| t.text_color(theme.text.secondary)),
                     ))
@@ -1107,7 +1108,12 @@ impl Tab {
     }
 
     /// The name field of a rename in progress, in a row or (`tile`) under a tile's picture.
-    pub(crate) fn rename_field(&self, r: &Rename, tile: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn rename_field(&self, r: &Rename, tile: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let size = self.row_size();
+        let picture = self
+            .entry(&r.id)
+            .filter(|_| !tile)
+            .and_then(|e| crate::thumbs::for_entry(self.path_of(&r.id), e, size.art, window, cx));
         let theme = cx.theme();
         let (change, end, cancel) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let folder = self.listed_folder(&r.id);
@@ -1136,15 +1142,8 @@ impl Tab {
         if tile {
             return v_flex().w_full().gap(theme.spacing.xs).child(field).children(error).into_any_element();
         }
-        let size = self.row_size();
         let glyph = self.entry(&r.id).map(|e| {
-            div()
-                .size(px(size.art))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(icons::for_kind(e.file_kind), size.glyph).text_color(icons::tint(e.file_kind, theme)))
+            crate::thumbs::row_art(picture, icons::for_kind(e.file_kind), icons::tint(e.file_kind, theme), size)
         });
         h_flex()
             .h(px(size.height))
@@ -1181,13 +1180,13 @@ impl Tab {
         self.sync_view(cx);
     }
 
-    fn tile(&mut self, id: EntryId, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let field = self.renaming.as_ref().filter(|r| r.id == id).map(|r| self.rename_field(r, true, cx));
+    fn tile(&mut self, id: EntryId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let field = self.renaming.as_ref().filter(|r| r.id == id).map(|r| self.rename_field(r, true, window, cx));
         let path = self.path_of(&id);
         let Some(e) = self.entry(&id) else { return div().into_any_element() };
         let lit = !crate::theme::adwaita() && self.lit.contains(&id);
         let size = self.tile_size();
-        let art = crate::thumbs::tile_art(path, e, lit, size, cx);
+        let art = crate::thumbs::tile_art(path, e, lit, size, window, cx);
         let theme = cx.theme();
         let label = match field {
             Some(field) => field,
@@ -1408,6 +1407,9 @@ fn recent_entries() -> flume::Receiver<Vec<(PathBuf, Entry)>> {
 
 impl Render for Tab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.extras.appearance.changed(window) {
+            self.redraw_rows(cx);
+        }
         let target = self.focus_target();
         let was = std::mem::replace(&mut self.focus_shown, target);
         if let Some(id) = self.focus_next.take() {

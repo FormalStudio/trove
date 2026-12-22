@@ -1,15 +1,6 @@
-//! The icons the OS itself shows for files and folders, where it draws them
-//! (`Feature::FileIcons`): an app's own icon, a folder's, the document icon of a file's type.
-//! A row asks for the icon it shows; one worker thread asks the OS and the answer comes back to
-//! the main thread, where every tab redraws. Until then, and where the OS draws none, a row
-//! keeps the glyph of its kind.
-//!
-//! Plain files share one icon per extension. Folders, apps and files with no extension are
-//! asked for by path, since each can carry its own. Equal pictures share their bytes.
+//! File artwork is resolved on a worker. NativeDesktop shares image decodes by source.
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use nd::platform::Feature;
@@ -18,29 +9,97 @@ use trove_fs::FileKind;
 
 use crate::pump::pump;
 
-/// The pixel sizes icons are drawn at; a row takes the first that covers it on a 2x display.
-const SIDES: [u32; 5] = [32, 64, 128, 256, 512];
+// nd-allow(cfg-target-os): only the Linux backend exports freedesktop icon lookup.
+#[cfg_attr(target_os = "linux", path = "sysicons/linux.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "sysicons/shell.rs")]
+mod platform;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Of {
-    Path(PathBuf),
-    Extension(String),
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Appearance {
+    theme: String,
+    scale: u32,
 }
 
-type Key = (Of, u32);
-type Drawn = (Key, Option<Vec<u8>>);
+impl Appearance {
+    fn current(window: &Window) -> Self {
+        let scale = window.scale_factor().ceil().max(1.) as u32;
+        let theme = if crate::pump::live() { platform::theme() } else { String::new() };
+        Self { theme, scale }
+    }
+
+    pub fn changed(&mut self, window: &Window) -> bool {
+        let next = Self::current(window);
+        let changed = self.scale != 0 && *self != next;
+        *self = next;
+        changed
+    }
+}
+
+pub fn symbol(name: &'static str, fallback: Icon) -> Icon {
+    platform::symbol(name, fallback).unwrap_or(fallback)
+}
+
+pub fn named(path: &Path, kind: FileKind, size: u32, window: &Window) -> Option<ImageSource> {
+    if !crate::pump::live() {
+        return None;
+    }
+    platform::named(path, kind, size, window.scale_factor().ceil().max(1.) as u32)
+}
+
+#[derive(Clone)]
+pub struct Picture {
+    source: ImageSource,
+    emblem: Option<ImageSource>,
+}
+
+impl Picture {
+    pub fn new(source: ImageSource) -> Self {
+        Self { source, emblem: None }
+    }
+
+    pub fn with_thumbnail(mut self, source: ImageSource) -> Self {
+        self.source = source;
+        self
+    }
+
+    pub fn draw(&self, width: f32, height: f32, alt: &str) -> AnyElement {
+        let art = image(self.source.clone()).contain().w(px(width)).h(px(height)).alt(alt.to_owned());
+        let Some(emblem) = &self.emblem else { return art.into_any_element() };
+        let side = (width.min(height) / 2.).clamp(12., 32.);
+        div()
+            .relative()
+            .w(px(width))
+            .h(px(height))
+            .child(art)
+            .child(div().absolute().left_0().bottom_0().child(image(emblem.clone()).contain().size(px(side))))
+            .into_any_element()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Key {
+    path: PathBuf,
+    kind: FileKind,
+    points: u32,
+    appearance: Appearance,
+}
+
+impl Key {
+    fn new(path: &Path, kind: FileKind, points: f32, appearance: Appearance) -> Self {
+        Self { path: platform::subject(path, kind), kind, points: points.ceil() as u32, appearance }
+    }
+}
+
+type Drawn = (Key, Option<Picture>);
 
 pub struct SysIcons {
     ask: flume::Sender<(Key, PathBuf)>,
-    done: HashMap<Key, Option<ImageSource>>,
+    done: HashMap<Key, Option<Picture>>,
     asked: HashSet<Key>,
-    /// Pictures by the hash of their bytes: a thousand plain folders hold one.
-    pictures: HashMap<u64, ImageSource>,
 }
 
 struct Shared(Entity<SysIcons>);
 
-/// The app's icons, made on first use; `None` where the OS draws none or no host pumps.
 pub fn get(cx: &mut App) -> Option<Entity<SysIcons>> {
     if !nd::platform::has(Feature::FileIcons) || !crate::pump::live() {
         return None;
@@ -51,11 +110,11 @@ pub fn get(cx: &mut App) -> Option<Entity<SysIcons>> {
     let entity = cx.new(|cx| {
         let (ask, asks) = flume::unbounded::<(Key, PathBuf)>();
         let (tx, rx) = flume::unbounded::<Drawn>();
-        let system = nd::system::system();
+        let mut load = platform::loader();
         let spawned = std::thread::Builder::new().name("trove-icons".into()).spawn(move || {
             for (key, path) in asks.iter() {
-                let png = system.shell().file_icon(&path, key.1).ok();
-                if tx.send((key, png)).is_err() {
+                let picture = load(&path, &key);
+                if tx.send((key, picture)).is_err() {
                     break;
                 }
             }
@@ -64,52 +123,30 @@ pub fn get(cx: &mut App) -> Option<Entity<SysIcons>> {
             eprintln!("trove: no thread for file icons: {e}");
         }
         pump(rx, cx.weak_entity(), |icons: &mut SysIcons, batch, cx| {
-            icons.arrive(batch, cx);
+            for (key, picture) in batch {
+                icons.asked.remove(&key);
+                icons.done.insert(key, picture);
+            }
+            cx.notify();
             true
         });
-        SysIcons { ask, done: HashMap::new(), asked: HashSet::new(), pictures: HashMap::new() }
+        SysIcons { ask, done: HashMap::new(), asked: HashSet::new() }
     });
     cx.set_global(Shared(entity.clone()));
     Some(entity)
 }
 
-impl SysIcons {
-    fn lookup(&mut self, path: &Path, is_dir: bool, kind: FileKind, points: f32) -> Option<ImageSource> {
-        let side = SIDES.into_iter().find(|s| *s as f32 >= points * 2.).unwrap_or(SIDES[SIDES.len() - 1]);
-        let extension = path.extension().and_then(|e| e.to_str()).filter(|_| !is_dir && kind != FileKind::Executable);
-        let of = match extension {
-            Some(e) => Of::Extension(e.to_ascii_lowercase()),
-            None => Of::Path(path.to_path_buf()),
-        };
-        let key = (of, side);
-        if let Some(done) = self.done.get(&key) {
+pub fn icon(path: &Path, is_dir: bool, kind: FileKind, points: f32, window: &Window, cx: &mut App) -> Option<Picture> {
+    let icons = get(cx)?;
+    let kind = if is_dir { FileKind::Folder } else { kind };
+    let key = Key::new(path, kind, points, Appearance::current(window));
+    icons.update(cx, |icons, _| {
+        if let Some(done) = icons.done.get(&key) {
             return done.clone();
         }
-        if self.asked.insert(key.clone()) {
-            let _ = self.ask.send((key, path.to_path_buf()));
+        if icons.asked.insert(key.clone()) {
+            let _ = icons.ask.send((key, path.to_path_buf()));
         }
         None
-    }
-
-    fn arrive(&mut self, batch: Vec<Drawn>, cx: &mut Context<Self>) {
-        for (key, png) in batch {
-            self.asked.remove(&key);
-            let picture = png.map(|png| {
-                let mut hasher = DefaultHasher::new();
-                png.hash(&mut hasher);
-                let hash = hasher.finish();
-                let source = || ImageSource::bytes(format!("sysicon-{hash:016x}"), png);
-                self.pictures.entry(hash).or_insert_with(source).clone()
-            });
-            self.done.insert(key, picture);
-        }
-        cx.notify();
-    }
-}
-
-/// The OS's icon for the file at `path`, for a box `points` across, once it is drawn; asks for
-/// it the first time.
-pub fn icon(path: &Path, is_dir: bool, kind: FileKind, points: f32, cx: &mut App) -> Option<ImageSource> {
-    let icons = get(cx)?;
-    icons.update(cx, |icons, _| icons.lookup(path, is_dir, kind, points))
+    })
 }

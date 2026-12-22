@@ -10,6 +10,7 @@ use crate::results::{Results, Scope};
 use crate::tab::Tab;
 
 pub struct TabExtras {
+    pub appearance: crate::sysicons::Appearance,
     pub results: Results,
     pub columns: Columns,
     /// The last thumbnail arrival this tab bumped its tiles for.
@@ -24,7 +25,14 @@ impl TabExtras {
         let watch = cx.observe(&thumbs, |tab: &mut Tab, thumbs, cx| crate::thumbs::arrived(tab, &thumbs, cx));
         let icons =
             crate::sysicons::get(cx).map(|icons| cx.observe(&icons, |tab: &mut Tab, _, cx| tab.redraw_rows(cx)));
-        Self { results: Results::new(cx), columns: Columns::new(cx), thumbs_seen: 0, _thumbs: watch, _icons: icons }
+        Self {
+            appearance: Default::default(),
+            results: Results::new(cx),
+            columns: Columns::new(cx),
+            thumbs_seen: 0,
+            _thumbs: watch,
+            _icons: icons,
+        }
     }
 }
 

@@ -332,7 +332,7 @@ pub fn step(tab: &mut Tab, by: isize, cx: &mut Context<Tab>) {
 }
 
 /// A row of any column: picture, name, and a chevron for folders.
-fn row(e: &Entry, thumb: Option<ImageSource>, size: RowSize, theme: &Theme) -> Div {
+fn row(e: &Entry, thumb: Option<crate::sysicons::Picture>, size: RowSize, theme: &Theme) -> Div {
     let symlinked = matches!(e.kind, EntryKind::Symlink { .. }) && e.is_dir();
     let glyph = if symlinked { icons::symlinked_folder() } else { icons::for_kind(e.file_kind) };
     h_flex()
@@ -341,7 +341,7 @@ fn row(e: &Entry, thumb: Option<ImageSource>, size: RowSize, theme: &Theme) -> D
         .gap(theme.spacing.sm)
         .items_center()
         .min_w_0()
-        .child(crate::thumbs::row_art(thumb, glyph, icons::tint(e.file_kind, theme), size, theme))
+        .child(crate::thumbs::row_art(thumb, glyph, icons::tint(e.file_kind, theme), size))
         .child(
             div()
                 .flex_1()
@@ -355,7 +355,7 @@ impl Tab {
     fn column_row(
         &mut self,
         (dir, id): (Arc<Path>, EntryId),
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let size = self.row_size();
@@ -365,7 +365,7 @@ impl Tab {
             return div().into_any_element();
         };
         let path = e.path_in(&dir);
-        let thumb = crate::thumbs::for_entry(Some(path.clone()), &e, size.art, cx);
+        let thumb = crate::thumbs::for_entry(Some(path.clone()), &e, size.art, window, cx);
         let r = row(&e, thumb, size, cx.theme());
         if e.is_dir() {
             return r.into_any_element();
@@ -380,14 +380,14 @@ impl Tab {
         .into_any_element()
     }
 
-    fn current_row(&mut self, id: EntryId, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn current_row(&mut self, id: EntryId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if let Some(r) = self.renaming().filter(|r| r.id == id).cloned() {
-            return self.rename_field(&r, false, cx);
+            return self.rename_field(&r, false, window, cx);
         }
         let size = self.row_size();
         let path = self.path_of(&id);
         let Some(e) = self.entry(&id) else { return div().into_any_element() };
-        let thumb = crate::thumbs::for_entry(path, e, size.art, cx);
+        let thumb = crate::thumbs::for_entry(path, e, size.art, window, cx);
         let r =
             row(e, thumb, size, cx.theme()).id(crate::tab::row_id(&e.name)).when(self.is_cut(&id), |d| d.opacity(0.5));
         self.file_events(r, id, cx).into_any_element()

@@ -3,6 +3,7 @@
 
 use std::sync::OnceLock;
 
+use crate::sysicons::symbol;
 use nd::prelude::*;
 use trove_fs::{FileKind, PlaceIcon, VolumeKind};
 
@@ -81,27 +82,27 @@ pub fn init() {
 }
 
 pub fn list_view() -> Icon {
-    extra().list
+    symbol("view-list-symbolic", extra().list)
 }
 
 pub fn grid_view() -> Icon {
-    extra().grid
+    symbol("view-grid-symbolic", extra().grid)
 }
 
 pub fn columns_view() -> Icon {
-    extra().columns
+    symbol("view-column-symbolic", extra().columns)
 }
 
 pub fn eject() -> Icon {
-    extra().eject
+    symbol("media-eject-symbolic", extra().eject)
 }
 
 pub fn recent() -> Icon {
-    extra().recent
+    symbol("document-open-recent-symbolic", extra().recent)
 }
 
 pub fn no_results() -> Icon {
-    extra().no_results
+    symbol("system-search-symbolic", extra().no_results)
 }
 
 pub fn symlinked_folder() -> Icon {
@@ -130,27 +131,28 @@ pub fn for_kind(kind: FileKind) -> Icon {
 pub fn for_place(icon: PlaceIcon) -> Icon {
     let x = extra();
     match icon {
-        PlaceIcon::Home => Icon::House,
-        PlaceIcon::Desktop => x.desktop,
-        PlaceIcon::Documents => x.documents,
+        PlaceIcon::Home => symbol("user-home-symbolic", Icon::House),
+        PlaceIcon::Desktop => symbol("user-desktop-symbolic", x.desktop),
+        PlaceIcon::Documents => symbol("folder-documents-symbolic", x.documents),
         PlaceIcon::Downloads => Icon::Download,
-        PlaceIcon::Music => Icon::Music,
-        PlaceIcon::Pictures => Icon::Image,
-        PlaceIcon::Videos => x.film,
+        PlaceIcon::Music => symbol("folder-music-symbolic", Icon::Music),
+        PlaceIcon::Pictures => symbol("folder-pictures-symbolic", Icon::Image),
+        PlaceIcon::Videos => symbol("folder-videos-symbolic", x.film),
         PlaceIcon::Folder => Icon::Folder,
-        PlaceIcon::Network => x.server,
+        PlaceIcon::Network => symbol("network-workgroup-symbolic", x.server),
         PlaceIcon::Trash => Icon::Trash,
-        PlaceIcon::Recent => x.recent,
+        PlaceIcon::Recent => recent(),
     }
 }
 
 pub fn for_volume(kind: VolumeKind) -> Icon {
     let x = extra();
     match kind {
-        VolumeKind::Root | VolumeKind::Internal => x.drive,
-        VolumeKind::Removable => x.usb,
-        VolumeKind::Network | VolumeKind::Gvfs => x.server,
-        VolumeKind::Phone => x.phone,
+        VolumeKind::Root => symbol("computer-symbolic", x.drive),
+        VolumeKind::Internal => symbol("drive-harddisk-symbolic", x.drive),
+        VolumeKind::Removable => symbol("drive-removable-media-symbolic", x.usb),
+        VolumeKind::Network | VolumeKind::Gvfs => symbol("folder-remote-symbolic", x.server),
+        VolumeKind::Phone => symbol("phone-symbolic", x.phone),
     }
 }
 

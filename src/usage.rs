@@ -67,6 +67,7 @@ pub struct UsageView {
     path: Vec<usize>,
     selected: Option<usize>,
     hovered: Option<usize>,
+    appearance: crate::sysicons::Appearance,
     list: ListState<u32>,
     /// Counts every change of the folder shown, so rows and the map know theirs are stale.
     generation: u64,
@@ -134,6 +135,7 @@ impl UsageView {
             path: Vec::new(),
             selected: None,
             hovered: None,
+            appearance: Default::default(),
             list: ListState::new(cx).estimated_row_height(px(ROW_H)),
             generation: 0,
             area: (0., 0.),
@@ -514,7 +516,7 @@ impl UsageView {
             .into_any_element()
     }
 
-    fn row(&mut self, i: u32, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&mut self, i: u32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.dev {
             return self.find_row(i, cx);
         }
@@ -525,20 +527,25 @@ impl UsageView {
                 DuKind::File(kind) => (false, kind),
                 DuKind::Rest => return None,
             };
-            crate::sysicons::icon(&path, is_dir, kind, ICON, cx)
+            crate::sysicons::icon(&path, is_dir, kind, ICON, window, cx)
         });
         let theme = cx.theme();
         let Some(folder) = self.folder() else { return div().into_any_element() };
         let Some(node) = folder.children.get(i as usize) else { return div().into_any_element() };
         let share = if folder.size > 0 { node.size as f64 / folder.size as f64 } else { 0. };
         let mark = match (picture, node.kind) {
-            (Some(picture), _) => image(picture).contain().size(px(ICON)).into_any_element(),
+            (Some(picture), _) => picture.draw(ICON, ICON, ""),
             (None, DuKind::Dir) => icon(Icon::Folder, 14.).text_color(theme.accent).into_any_element(),
             (None, DuKind::File(kind)) => {
                 icon(icons::for_kind(kind), 14.).text_color(slot_color(self.legend.slot(node))).into_any_element()
             }
             (None, DuKind::Rest) => {
-                icon(icons::for_kind(FileKind::Unknown), 14.).text_color(theme.text.tertiary).into_any_element()
+                match crate::sysicons::named(std::path::Path::new(""), FileKind::Unknown, ICON as u32, window) {
+                    Some(source) => image(source).contain().size(px(ICON)).into_any_element(),
+                    None => {
+                        icon(icons::for_kind(FileKind::Unknown), 14.).text_color(theme.text.tertiary).into_any_element()
+                    }
+                }
             }
         };
         let bar = div()
@@ -846,7 +853,7 @@ impl UsageView {
                 let map = div().flex_1().min_w_0().h_full().p(theme.spacing.sm).child(map);
                 let none = status_page("Nothing to rebuild")
                     .id("usage-no-finds")
-                    .icon(Icon::Code)
+                    .icon(crate::sysicons::symbol("applications-development-symbolic", Icon::Code))
                     .description("No worktrees, build output, dependencies or caches in here.")
                     .compact();
                 h_flex()
@@ -914,7 +921,10 @@ impl Drop for UsageView {
 }
 
 impl Render for UsageView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.appearance.changed(window) {
+            self.list.invalidate_all(cx);
+        }
         let up = self.path.len();
         let toolbar = toolbar()
             .title(format!("Disk Usage of {}", title_of(&self.root)))
@@ -934,7 +944,7 @@ impl Render for UsageView {
         // Where toolbar items share a glass capsule, the rescan button gets its own.
         let toolbar = if nd::platform::has(nd::platform::Feature::ToolbarTitle) { toolbar.space() } else { toolbar };
         let toolbar = toolbar.item(
-            icon_button("usage-rescan", Icon::RotateCw)
+            icon_button("usage-rescan", crate::sysicons::symbol("view-refresh-symbolic", Icon::RotateCw))
                 .tooltip("Measure again")
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.rescan(cx))),
         );

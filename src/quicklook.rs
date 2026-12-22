@@ -234,8 +234,8 @@ impl QuickLook {
         Some(format!("{} of {}", format::group(i + 1), format::group(tab.visible().len())))
     }
 
-    fn body(&mut self, item: &Item, room: (f32, f32), cx: &mut Context<Self>) -> AnyElement {
-        let system = crate::sysicons::icon(&item.path, item.is_dir, item.kind, 256., cx);
+    fn body(&mut self, item: &Item, room: (f32, f32), window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let system = crate::sysicons::icon(&item.path, item.is_dir, item.kind, 256., window, cx);
         let theme = cx.theme();
         if item.kind == FileKind::Video && !self.video_failed && self.loaded.info.is_some() {
             let me = cx.weak_entity();
@@ -255,7 +255,7 @@ impl QuickLook {
         }
         let sound = self.sound.read(cx).state_of(&item.path);
         let scale = Scale::Large { width: room.0, height: room.1 };
-        let art = preview::art(item, system, &self.loaded, &self.text, sound, scale, cx);
+        let art = preview::art(item, system.clone(), &self.loaded, &self.text, sound, scale, cx);
         match &self.loaded.content {
             Some(Content::Audio { title, artist, album, .. }) => {
                 let title = title.clone().unwrap_or_else(|| item.name.clone());
@@ -282,7 +282,10 @@ impl QuickLook {
                 .items_center()
                 .justify_center()
                 .gap(theme.spacing.md)
-                .child(icon(Icon::Folder, 160.).text_color(theme.accent))
+                .child(match system {
+                    Some(picture) => picture.draw(160., 160., &item.name),
+                    None => icon(Icon::Folder, 160.).text_color(theme.accent).into_any_element(),
+                })
                 .child(text(format::items(*items as usize)).text_color(theme.text.secondary))
                 .into_any_element(),
             _ => art,
@@ -324,7 +327,7 @@ impl Render for QuickLook {
             let card = ((viewport.width - edge).min(CARD.0), (viewport.height - edge).min(CARD.1));
             (card.0 - inset, card.1 - f32::from(theme.control.large) - FOOTER - inset)
         };
-        let body = self.body(&item, room, cx);
+        let body = self.body(&item, room, window, cx);
         let theme = cx.theme();
         let me = cx.weak_entity();
         let open_label = match &self.loaded.app {

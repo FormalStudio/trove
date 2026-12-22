@@ -302,7 +302,7 @@ pub fn segments(location: &Location, volumes: &[Volume]) -> Vec<Segment> {
         };
         (v.mount_point.clone(), label, icons::for_volume(v.kind))
     } else if path.starts_with(&env.home) {
-        (env.home.clone(), "Home".to_owned(), Icon::House)
+        (env.home.clone(), "Home".to_owned(), icons::for_place(trove_fs::PlaceIcon::Home))
     } else {
         (PathBuf::from("/"), "Computer".to_owned(), icons::for_volume(trove_fs::VolumeKind::Root))
     };
@@ -414,7 +414,11 @@ impl PathBar {
                 .flex_shrink_0()
                 .gap(theme.spacing.xs)
                 .child(chevron())
-                .child(menu_button("measure-more", Icon::Ellipsis, |menu, _, _| menu))
+                .child(menu_button(
+                    "measure-more",
+                    crate::sysicons::symbol("view-more-symbolic", Icon::Ellipsis),
+                    |menu, _, _| menu,
+                ))
                 .on_resize(move |e, _, cx| {
                     let _ = at.update(cx, |this, cx| this.set_more(e.width + gap, cx));
                 }),
@@ -486,12 +490,16 @@ impl Render for PathBar {
                     folded.iter().filter_map(|s| Some((s.label.clone(), s.location.dir()?.to_path_buf()))).collect();
                 row = row
                     .child(
-                        menu_button("crumb-more", Icon::Ellipsis, move |mut menu, _, _| {
-                            for (label, path) in &items {
-                                menu = menu.item(label.clone(), GoTo(path.clone()));
-                            }
-                            menu
-                        })
+                        menu_button(
+                            "crumb-more",
+                            crate::sysicons::symbol("view-more-symbolic", Icon::Ellipsis),
+                            move |mut menu, _, _| {
+                                for (label, path) in &items {
+                                    menu = menu.item(label.clone(), GoTo(path.clone()));
+                                }
+                                menu
+                            },
+                        )
                         .tooltip("Enclosing folders"),
                     )
                     .child(icon(Icon::ChevronRight, 12.).text_color(theme.text.tertiary));

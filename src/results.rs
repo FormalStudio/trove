@@ -542,10 +542,10 @@ fn plain(s: &str, hidden: bool) -> Span {
 }
 
 impl Tab {
-    fn result_cell(&mut self, (id, col): (EntryId, usize), _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn result_cell(&mut self, (id, col): (EntryId, usize), window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let size = self.row_size();
         let picture = match self.extras.results.by_id.get(&id) {
-            Some(row) if col == 0 => crate::sysicons::icon(&row.path, row.is_dir, row.kind, size.art, cx),
+            Some(row) if col == 0 => crate::sysicons::icon(&row.path, row.is_dir, row.kind, size.art, window, cx),
             _ => None,
         };
         let theme = cx.theme();
@@ -562,13 +562,7 @@ impl Tab {
             0 => h_flex()
                 .gap(theme.spacing.sm)
                 .min_w_0()
-                .child(crate::thumbs::row_art(
-                    picture,
-                    icons::for_kind(row.kind),
-                    icons::tint(row.kind, theme),
-                    size,
-                    theme,
-                ))
+                .child(crate::thumbs::row_art(picture, icons::for_kind(row.kind), icons::tint(row.kind, theme), size))
                 .child(
                     div()
                         .flex_1()
@@ -630,14 +624,16 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
     let hint_open = r.hint;
     let (toggle, dismiss) = (me.clone(), me.clone());
     let info = div()
-        .child(icon_button("search-help", Icon::Info).tooltip("Search syntax").on_click(
-            move |_: &ClickEvent, _, cx| {
-                let _ = toggle.update(cx, |t, cx| {
-                    t.extras.results.hint = !t.extras.results.hint;
-                    cx.notify();
-                });
-            },
-        ))
+        .child(
+            icon_button("search-help", crate::sysicons::symbol("dialog-information-symbolic", Icon::Info))
+                .tooltip("Search syntax")
+                .on_click(move |_: &ClickEvent, _, cx| {
+                    let _ = toggle.update(cx, |t, cx| {
+                        t.extras.results.hint = !t.extras.results.hint;
+                        cx.notify();
+                    });
+                }),
+        )
         .when(hint_open, |d| {
             d.child(
                 popover("search-hint")
@@ -736,7 +732,10 @@ fn state_line(scope: &Path, home: &Path, done: Option<Done>, index: &IndexState,
             .id("results-state")
             .gap(theme.spacing.sm)
             .items_center()
-            .child(icon(Icon::Info, 12.).text_color(theme.text.secondary))
+            .child(
+                icon(crate::sysicons::symbol("dialog-information-symbolic", Icon::Info), 12.)
+                    .text_color(theme.text.secondary),
+            )
             .child(text(message).text_size(theme.type_scale.footnote).text_color(theme.text.secondary).truncate())
             .into_any_element(),
     )
