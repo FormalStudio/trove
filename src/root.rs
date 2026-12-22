@@ -660,9 +660,10 @@ impl Root {
         .tooltip("View")
     }
 
-    /// The tabs share the band's width up to [`TAB_W`] each; the band runs the files' whole
-    /// width on the strip's own surface, its hairline carried on past the last tab.
     fn tab_strip(&self, cx: &App) -> impl IntoElement + use<> {
+        if crate::theme::adwaita() {
+            return div().id("tab-strip").w_full().child(self.tab_bar());
+        }
         let theme = cx.theme();
         let count = self.tabs.len();
         h_flex()
