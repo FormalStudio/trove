@@ -11,11 +11,14 @@ use crate::location::Location;
 use crate::root::{Root, Start};
 use crate::settings::TroveSettings;
 
-actions!(trove, [NewWindow, Preferences, KeyboardShortcuts, About, ReopenClosedTab]);
+actions!(trove, [NewWindow, Preferences, KeyboardShortcuts, About, ReopenClosedTab, MainMenu]);
 
 /// The keys GNOME Files and Finder give these commands.
 pub fn bind(cx: &mut App) {
     let w = Some(WINDOW);
+    if crate::theme::adwaita() {
+        cx.bind_keys([KeyBinding::new("f10", MainMenu, w)]);
+    }
     cx.bind_keys([
         KeyBinding::new("secondary-n", NewWindow, w),
         KeyBinding::new("secondary-shift-t", ReopenClosedTab, w),
@@ -77,7 +80,16 @@ pub fn set_menu_bar(cx: &mut App) {
 
 /// The window's handlers for the menu's commands.
 pub fn on_root(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
-    root.on_action(cx.listener(|this, _: &NewWindow, _, cx| {
+    root.on_action(cx.listener(|_, _: &MainMenu, window, _| {
+        let id = window.id();
+        // The window's tree is out on loan until key dispatch returns.
+        nd::system::spawn(async {}, move |_, cx| {
+            if let Some((button, _)) = cx.node_with_id(id, "app-menu") {
+                cx.events().emitter(button).emit(ClickEvent);
+            }
+        });
+    }))
+    .on_action(cx.listener(|this, _: &NewWindow, _, cx| {
         let start = match this.active_tab().read(cx).location() {
             Location::Dir(dir) => dir.clone(),
             Location::Recent => crate::env::get().home.clone(),
@@ -112,7 +124,13 @@ pub struct PreferencesWindow;
 impl Render for PreferencesWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        v_flex().id("preferences").size_full().p(theme.spacing.lg).child(settings_form::<TroveSettings>())
+        let content =
+            v_flex().id("preferences").size_full().p(theme.spacing.lg).child(settings_form::<TroveSettings>());
+        if crate::theme::adwaita() {
+            crate::theme::framed(scaffold().toolbar(toolbar().title("Preferences")).content(content))
+        } else {
+            content.into_any_element()
+        }
     }
 }
 
@@ -153,6 +171,7 @@ pub fn shortcuts(cx: &App) -> Vec<Group> {
             vec![
                 ("Open", &Open),
                 ("Parent folder", &Parent),
+                ("Home", &GoHome),
                 ("Back", &Back),
                 ("Forward", &Forward),
                 ("Open the selected folder", &IntoFolder),
@@ -166,6 +185,7 @@ pub fn shortcuts(cx: &App) -> Vec<Group> {
             "Files",
             vec![
                 ("Quick Look", &QuickLook),
+                ("Properties", &Properties),
                 ("Rename", &Rename),
                 ("Copy", &Copy),
                 ("Cut", &Cut),
@@ -188,6 +208,7 @@ pub fn shortcuts(cx: &App) -> Vec<Group> {
                 ("Grid", &GridView),
                 ("Columns", &ColumnsView),
                 ("Show hidden files", &ToggleHidden),
+                ("Sidebar", &nd::actions::ToggleSidebar),
                 ("Preview pane", &TogglePreview),
                 ("Zoom in", &ZoomIn),
                 ("Zoom out", &ZoomOut),
@@ -204,6 +225,7 @@ pub fn shortcuts(cx: &App) -> Vec<Group> {
                 ("Next tab", &NextTab),
                 ("Previous tab", &PreviousTab),
                 ("First tab", &SelectTab(0)),
+                ("Main menu", &MainMenu),
                 ("Preferences", &Preferences),
                 ("Keyboard shortcuts", &KeyboardShortcuts),
             ],
@@ -259,6 +281,9 @@ fn keystroke(control: bool, alt: bool, shift: bool, platform: bool, key: &str) -
         "right" => "Right",
         "up" => "Up",
         "down" => "Down",
+        "home" => "Home",
+        "pageup" => "Page Up",
+        "pagedown" => "Page Down",
         _ => "",
     };
     parts.push(if named.is_empty() { key.to_uppercase() } else { named.to_owned() });

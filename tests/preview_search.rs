@@ -302,7 +302,12 @@ fn the_scope_row_marks_the_scope_searched() {
     h.search("report");
     let window = h.window.id();
     let shown = |h: &mut Harness| by_test_id(&mut h.cx, window, "search-scope-switch").expect("the switch").value;
-    assert_eq!(shown(&mut h).as_deref(), Some("This folder \u{201c}look\u{201d}"));
+    let folder = if nd::theme::Preset::current() == nd::theme::Preset::Adwaita {
+        "This Folder"
+    } else {
+        "This folder \u{201c}look\u{201d}"
+    };
+    assert_eq!(shown(&mut h).as_deref(), Some(folder));
     let node = by_test_id(&mut h.cx, window, "search-scope-switch").expect("the switch").id;
     h.cx.perform(node, &nd::test::SemanticAction::SetValue("Home".into())).expect("Home is an option");
     h.settle();

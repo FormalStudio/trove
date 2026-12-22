@@ -318,8 +318,9 @@ fn real_right_click_in_the_sidebar_opens_only_the_menu() {
     let mut rig = Rig::start();
     assert_eq!(rig.status(), "10 items");
     let places = rig.app.get_by_test_id("places").bounding_box().unwrap().unwrap();
-    // Documents is the fourth place: 38 pt rows under the Favourites heading.
-    let documents = (rig.origin.0 + f64::from(places.x) + 70., rig.origin.1 + f64::from(places.y) + 170.);
+    // Source rows have no individual bounds. On Adwaita the Trash and a separator precede the folders.
+    let y = if nd::theme::Preset::current() == nd::theme::Preset::Adwaita { 202. } else { 170. };
+    let documents = (rig.origin.0 + f64::from(places.x) + 70., rig.origin.1 + f64::from(places.y) + y);
     rig.input.right_click(documents.0, documents.1).unwrap();
     settle(600);
     assert_eq!(rig.status(), "10 items", "the window still shows Home");

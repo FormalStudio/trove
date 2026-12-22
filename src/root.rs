@@ -27,6 +27,8 @@ const CLOSED_MAX: usize = 16;
 const ADD_W: f32 = 44.;
 /// The sidebar's width until the user drags it.
 const SIDEBAR_W: f32 = 232.;
+const SIDEBAR_MIN: f32 = 180.;
+const ADWAITA_CONTENT_MIN: f32 = 360.;
 /// The least the files get beside the preview pane while the pane can still narrow.
 const FILES_MIN: f32 = 440.;
 /// The header over the files keeps its search field from this width up.
@@ -91,6 +93,8 @@ pub struct Root {
     show_preview: bool,
     show_hidden: bool,
     sidebar_w: f32,
+    content_w: f32,
+    drawn_preview_w: f32,
     preview_w: f32,
     chrome: Option<Chrome>,
     titles: Vec<String>,
@@ -167,6 +171,8 @@ impl Root {
             show_preview: false,
             show_hidden: prefs.show_hidden,
             sidebar_w: SIDEBAR_W,
+            content_w: 0.,
+            drawn_preview_w: 0.,
             preview_w: crate::preview::PANE_W,
             chrome: None,
             titles: Vec::new(),
@@ -644,7 +650,13 @@ impl Root {
             View::Grid => icons::grid_view(),
             View::Columns => icons::columns_view(),
         };
-        menu_button("view", glyph, |menu, _, _| {
+        menu_button("view", glyph, move |menu, _, _| {
+            if crate::theme::adwaita() {
+                return menu
+                    .entry(MenuItem::action("List", ListView).checked(view == View::List))
+                    .entry(MenuItem::action("Grid", GridView).checked(view == View::Grid))
+                    .entry(MenuItem::action("Columns", crate::keys::ColumnsView).checked(view == View::Columns));
+            }
             menu.item("List", ListView).item("Grid", GridView).item("Columns", crate::keys::ColumnsView)
         })
         .tooltip("View")
@@ -732,9 +744,28 @@ impl Root {
         let (can_back, can_forward) = chrome.as_ref().map_or((false, false), |c| (c.can_back, c.can_forward));
         let title = chrome.as_ref().map(|c| c.title.clone()).unwrap_or_default();
         let search = self.active_tab().read(cx).search().clone();
-        let field =
-            search_field("search", &search).placeholder(format!("Search {title}")).key_context(SEARCH).w(px(240.));
-        let toolbar = toolbar()
+        let field = search_field("search", &search)
+            .label("Search")
+            .placeholder(format!("Search {title}"))
+            .key_context(SEARCH)
+            .w(px(240.));
+        let adwaita = crate::theme::adwaita();
+        let mut menu = if self.picker.is_some() { None } else { crate::app_menu::header_button(self.me()) };
+        let mut bar = toolbar();
+        if adwaita {
+            bar = bar.sidebar_toggle();
+            let inspector = if self.preview_visible() { self.shown_preview_w() } else { 0. };
+            if self.size.0 - self.content_w - inspector >= SIDEBAR_MIN
+                && let Some(button) = menu.take()
+            {
+                bar = bar
+                    .flexible_space()
+                    .leading(text("Trove").font_weight(FontWeight::BOLD))
+                    .flexible_space()
+                    .leading(button);
+            }
+        }
+        let toolbar = bar
             .navigation(icon_button("back", Icon::ChevronLeft).tooltip("Back").disabled(!can_back).dispatch(Back))
             .navigation(
                 icon_button("forward", Icon::ChevronRight).tooltip("Forward").disabled(!can_forward).dispatch(Forward),
@@ -749,16 +780,24 @@ impl Root {
         } else {
             toolbar.hide_title().flexible_item(self.pathbar.clone())
         };
-        let toolbar =
-            if self.files_w() >= VIEW_ROOM { toolbar.item(self.view_switch()) } else { toolbar.item(self.view_menu()) };
+        let toolbar = if !adwaita && self.files_w() >= VIEW_ROOM {
+            toolbar.item(self.view_switch())
+        } else {
+            toolbar.item(self.view_menu())
+        };
         // A header too narrow for the field keeps libadwaita's search toggle instead, its bar
         // opening under the header (Ctrl+F opens it too).
         let toolbar = group(toolbar);
-        let toolbar =
-            if self.files_w() >= SEARCH_ROOM { toolbar.persistent_search(field) } else { toolbar.item(field) };
+        let toolbar = if !adwaita && self.files_w() >= SEARCH_ROOM {
+            toolbar.persistent_search(field)
+        } else {
+            toolbar.item(field)
+        };
         // The system's inspector toggle sits over the preview pane, at the window's trailing edge.
         let toolbar = if titled {
             toolbar.inspector_toggle()
+        } else if !self.preview_fits() {
+            toolbar
         } else {
             toolbar.item(
                 icon_button("preview-toggle", Icon::PanelRight)
@@ -767,23 +806,41 @@ impl Root {
                     .dispatch(TogglePreview),
             )
         };
-        let menu = if self.picker.is_some() { None } else { crate::app_menu::header_button(self.me()) };
         match menu {
             Some(button) => toolbar.item(button),
             None => toolbar,
         }
     }
 
+    /// The width the files and the preview pane share. On Adwaita it is measured, since a hidden
+    /// or overlaid sidebar takes none of the window; the content's own width lags the preview
+    /// pane's by a frame, so the pane's drawn width is added back.
+    fn beside_sidebar_w(&self) -> f32 {
+        if crate::theme::adwaita() && self.content_w > 0. {
+            self.content_w + self.drawn_preview_w
+        } else {
+            self.size.0 - self.sidebar_w
+        }
+    }
+
+    fn preview_fits(&self) -> bool {
+        !crate::theme::adwaita() || self.beside_sidebar_w() >= crate::preview::PANE_MIN + ADWAITA_CONTENT_MIN
+    }
+
+    fn preview_visible(&self) -> bool {
+        self.show_preview && self.preview_fits()
+    }
+
     /// The preview pane's width as drawn: it gives up its own width, down to its least, before
     /// the files beside it go under [`FILES_MIN`].
     fn shown_preview_w(&self) -> f32 {
-        self.preview_w.min((self.size.0 - self.sidebar_w - FILES_MIN).max(crate::preview::PANE_MIN))
+        self.preview_w.min((self.beside_sidebar_w() - FILES_MIN).max(crate::preview::PANE_MIN))
     }
 
     /// The width the files and their header bar get between the sidebar and the preview pane.
     fn files_w(&self) -> f32 {
         let preview = if self.show_preview { self.shown_preview_w() } else { 0. };
-        self.size.0 - self.sidebar_w - preview
+        self.beside_sidebar_w() - preview
     }
 
     fn actions(&self, root: Scaffold, cx: &mut Context<Self>) -> Scaffold {
@@ -817,6 +874,9 @@ impl Root {
                 this.focus_files(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusFiles, window, cx| this.focus_files(window, cx)))
+            .on_action(cx.listener(|this, _: &GoHome, window, cx| {
+                this.go(Location::Dir(crate::env::get().home.clone()), window, cx)
+            }))
             .on_action(cx.listener(|this, _: &Parent, window, cx| this.with_tab(cx, |t, cx| t.go_up(window, cx))))
             .on_action(cx.listener(|this, _: &Reload, _, cx| this.with_tab(cx, |t, cx| t.reload(cx))))
             .on_action(
@@ -837,7 +897,12 @@ impl Root {
             .on_action(cx.listener(|this, _: &PickCancel, _, cx| this.pick_end(Outcome::Cancelled, cx)))
             .on_action(cx.listener(|this, _: &ListView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::List, cx))))
             .on_action(cx.listener(|this, _: &GridView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::Grid, cx))))
-            .on_action(cx.listener(|this, _: &TogglePreview, _, cx| {
+            .on_action(cx.listener(|this, _: &TogglePreview, window, cx| {
+                if !this.preview_fits() {
+                    let tab = this.active_tab().clone();
+                    this.quicklook.update(cx, |q, cx| q.toggle(&tab, window, cx));
+                    return;
+                }
                 this.show_preview = !this.show_preview;
                 this.save_session(cx);
                 cx.notify();
@@ -996,6 +1061,7 @@ impl Render for Root {
             self.save_session(cx);
         }
         let preview_w = self.shown_preview_w();
+        self.drawn_preview_w = if self.preview_visible() { preview_w } else { 0. };
         if self.preview.read(cx).width() != preview_w {
             self.preview.update(cx, |p, cx| p.set_width(preview_w, cx));
         }
@@ -1014,9 +1080,15 @@ impl Render for Root {
         });
         // The toolbar is built from the window's size, which a resize changes without asking
         // this view to render.
+        let resized = cx.weak_entity();
         let content = v_flex()
             .size_full()
-            .on_resize(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_resize(move |e, _, cx| {
+                let _ = resized.update(cx, |this, cx| {
+                    this.content_w = e.width;
+                    cx.notify();
+                });
+            })
             .on_navigate(|e: &NavigateEvent, window, cx| history(e, window, cx))
             .children(tabs)
             .child(div().flex_1().min_h_0().child(self.active_tab().clone()))
@@ -1025,11 +1097,12 @@ impl Render for Root {
             .children(self.picker.clone());
         let root = scaffold()
             .key_context(WINDOW)
+            .content_min_width(if crate::theme::adwaita() { ADWAITA_CONTENT_MIN } else { 0. })
             .toolbar(self.toolbar(cx))
             .sidebar(
                 sidebar()
                     .resizable()
-                    .min_w(px(180.))
+                    .min_w(px(SIDEBAR_MIN))
                     .max_w(px(400.))
                     .width(px(self.sidebar_w))
                     .on_resize(cx.listener(|this, e: &nd::components::PaneResized, _, cx| {
@@ -1051,17 +1124,17 @@ impl Render for Root {
                         this.save_session(cx);
                         cx.notify();
                     }))
-                    .collapsed(!self.show_preview)
+                    .collapsed(!self.preview_visible())
                     .on_collapse_change(cx.listener(|this, e: &PaneCollapsed, _, cx| {
                         this.show_preview = !e.collapsed;
                         this.save_session(cx);
                         cx.notify();
                     }))
-                    .child(crate::preview::pane(&self.preview, self.show_preview, cx)),
+                    .child(crate::preview::pane(&self.preview, self.preview_visible(), cx)),
             )
             // Over the whole window, so its scrim dims the sidebar and the toolbar too.
             .overlay(self.quicklook.clone());
-        self.actions(root, cx)
+        crate::theme::framed(self.actions(root, cx))
     }
 }
 

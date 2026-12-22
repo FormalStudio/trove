@@ -70,8 +70,18 @@ impl Zoom {
         ROWS[self.list.min(ROWS.len() - 1)]
     }
 
+    pub(crate) fn file_row(&self) -> RowSize {
+        let row = self.row();
+        if crate::theme::adwaita() {
+            RowSize { height: row.height + 16., art: row.art + 8., glyph: row.glyph + 8. }
+        } else {
+            row
+        }
+    }
+
     pub fn tile(&self) -> TileSize {
-        TILES[self.grid.min(TILES.len() - 1)]
+        let tile = TILES[self.grid.min(TILES.len() - 1)];
+        if crate::theme::adwaita() { TileSize { tile: (tile.tile.0, tile.tile.1 + 8.), ..tile } } else { tile }
     }
 
     /// One step bigger (`by` 1) or smaller (-1) in `view`, held at the ends.

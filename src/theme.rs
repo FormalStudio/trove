@@ -7,6 +7,21 @@ use trove_fs::DevTag;
 
 use crate::treemap::SLOTS;
 
+pub fn adwaita() -> bool {
+    nd::theme::Preset::current() == nd::theme::Preset::Adwaita
+}
+
+pub fn framed(mut view: Scaffold) -> AnyElement {
+    if adwaita() {
+        let mut frame = div().relative().size_full();
+        // Without a focused child, nd sends shortcuts only to the outermost element.
+        *frame.dispatch_props() = std::mem::take(view.dispatch_props());
+        frame.child(view).child(window_controls()).into_any_element()
+    } else {
+        view.into_any_element()
+    }
+}
+
 /// Mid tones, so each reads against the light and the dark surface alike. The last is the one
 /// every unranked file shares.
 const MAP: [u32; SLOTS + 1] = [0x4c9be8, 0xe0a13a, 0x4fb37a, 0xb07ae6, 0xd9744a, 0x3fb4b0, 0xe36fa8, 0x8a93a3];

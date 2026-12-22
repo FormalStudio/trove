@@ -19,7 +19,7 @@ use crate::location::Location;
 use crate::preview::{Item, Preview};
 use crate::pump::pump;
 use crate::tab::Tab;
-use crate::zoom::{ROWS, RowSize};
+use crate::zoom::{RowSize, Zoom};
 
 const COLUMN_W: f32 = 220.;
 const PREVIEW_MIN: f32 = 280.;
@@ -58,7 +58,7 @@ struct Level {
 impl Columns {
     pub fn new<T: 'static>(cx: &mut Context<T>) -> Self {
         Self {
-            current: ListState::new(cx).estimated_row_height(px(ROWS[0].height)),
+            current: ListState::new(cx).estimated_row_height(px(Zoom::default().file_row().height)),
             levels: Vec::new(),
             child: None,
             preview: None,
@@ -166,7 +166,7 @@ impl Level {
             dir,
             entries: Vec::new(),
             index: HashMap::new(),
-            list: ListState::new(cx).estimated_row_height(px(ROWS[0].height)),
+            list: ListState::new(cx).estimated_row_height(px(Zoom::default().file_row().height)),
             events: Some(events),
             _listing: Some(listing),
             on_path: None,
@@ -448,6 +448,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         let dir_of_act = dir.clone();
         list(id.to_owned(), &level.list, move |key, w, cx| render((dir.clone(), key), w, cx))
             .inset()
+            .estimated_row_height(px(tab.row_size().height))
             .selection(Selection::single())
             .on_select(move |e: &SelectEvent<EntryId>, window, cx| {
                 let to = at.to_path_buf();
@@ -477,7 +478,9 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         let id = format!("column-{i}");
         row_items.push(column(&id, level_list(level, &id, me.clone(), cx)));
     }
-    let current = list(CURRENT, &tab.extras.columns.current, cx.processor(Tab::current_row)).inset();
+    let current = list(CURRENT, &tab.extras.columns.current, cx.processor(Tab::current_row))
+        .inset()
+        .estimated_row_height(px(tab.row_size().height));
     let current = tab.file_list(current, &tab.extras.columns.current, cx).into_any_element();
     row_items.push(column(CURRENT, current));
     if let Some(child) = &tab.extras.columns.child {

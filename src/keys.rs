@@ -34,11 +34,15 @@ pub const QUICKLOOK: &str = "QuickLook";
 pub const RESULTS: &str = "Results";
 
 pub fn bind(cx: &mut App) {
+    if !crate::theme::adwaita() {
+        cx.bind_keys([
+            KeyBinding::new("alt-enter", ShowInFolder, Some(FILES)),
+            KeyBinding::new("alt-enter", ShowInFolder, Some(SEARCH)),
+        ]);
+    }
     cx.bind_keys([
         KeyBinding::new("space", QuickLook, Some(FILES)),
         KeyBinding::new("secondary-3", ColumnsView, Some(WINDOW)),
-        KeyBinding::new("alt-enter", ShowInFolder, Some(FILES)),
-        KeyBinding::new("alt-enter", ShowInFolder, Some(SEARCH)),
         KeyBinding::new("secondary-enter", ShowInFolder, Some(RESULTS)),
         KeyBinding::new("secondary-enter", ShowInFolder, Some(SEARCH)),
         KeyBinding::new("down", FocusResults, Some(SEARCH)),

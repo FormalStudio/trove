@@ -83,13 +83,19 @@ pub fn init(cx: &mut App) {
     }
 }
 
+fn minimum_width() -> f32 {
+    if theme::adwaita() { 480. } else { 640. }
+}
+
 /// Opens a window. Under `TROVE_DEMO=1` it shows the demo fixture, wherever `start` points.
 pub fn open(cx: &mut App, start: Start) -> WindowHandle<Root> {
     init(cx);
     let start = if demo::enabled() { demo_start(start) } else { start };
     let (start, (w, h)) = restore(start, cx);
-    let options =
-        WindowOptions::main("main").title("Trove").size(size(px(w), px(h))).min_size(size(px(640.), px(400.)));
+    let options = WindowOptions::main("main")
+        .title("Trove")
+        .size(size(px(w), px(h)))
+        .min_size(size(px(minimum_width()), px(400.)));
     let window = cx.open_window(options, move |window, cx| cx.new(|cx| Root::new(start, window, cx)));
     focus_listing(window.clone(), 30);
     window
@@ -106,7 +112,7 @@ pub fn open_picker(
     let mut options = WindowOptions::main("picker")
         .title(request.window_title())
         .size(size(px(960.), px(620.)))
-        .min_size(size(px(640.), px(400.)));
+        .min_size(size(px(minimum_width()), px(400.)));
     if let Some(parent) = request.parent() {
         options = options.child_of(parent);
         if request.modal {
@@ -221,7 +227,8 @@ fn restore(start: Start, cx: &mut App) -> (Start, (f32, f32)) {
     if session.tabs.is_empty() {
         return (start, SIZE);
     }
-    let size = if session.width >= 640. && session.height >= 400. { (session.width, session.height) } else { SIZE };
+    let size =
+        if session.width >= minimum_width() && session.height >= 400. { (session.width, session.height) } else { SIZE };
     (Start::Restore(session), size)
 }
 

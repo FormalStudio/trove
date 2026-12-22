@@ -233,7 +233,7 @@ impl Render for StatusBar {
                 h_flex()
                     .id("status")
                     .w_full()
-                    .h(theme.control.small)
+                    .h(if crate::theme::adwaita() { theme.control.regular } else { theme.control.small })
                     .px(theme.spacing.md)
                     .gap(theme.spacing.md)
                     .items_center()

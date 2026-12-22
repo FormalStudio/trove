@@ -86,7 +86,7 @@ pub struct Results {
 impl Results {
     pub fn new<T: 'static>(cx: &mut Context<T>) -> Self {
         Self {
-            list: ListState::new(cx).estimated_row_height(px(crate::zoom::ROWS[0].height)),
+            list: ListState::new(cx).estimated_row_height(px(crate::zoom::Zoom::default().file_row().height)),
             rows: Vec::new(),
             by_id: HashMap::new(),
             query: String::new(),
@@ -497,15 +497,17 @@ pub fn set_scope(tab: &mut Tab, scope: Scope, cx: &mut Context<Tab>) {
 /// The columns across `width`: Kind and Modified fixed, Folder taking up to a third of the rest
 /// so a narrow window still shows whole names.
 fn columns(width: f32) -> Vec<Column> {
-    let rest = (width - KIND_W - DATE_W).max(NAME_MIN + PLACE_MIN);
+    let compact = crate::theme::adwaita() && width < NAME_MIN + PLACE_MIN + KIND_W + DATE_W;
+    let rest = if compact { width } else { (width - KIND_W - DATE_W).max(NAME_MIN + PLACE_MIN) };
     let place = (rest / 3.).clamp(PLACE_MIN, PLACE_W);
     let name = rest - place;
-    vec![
-        column("name", "Name").width(name).min_width(120.),
-        column("place", "Folder").width(place).min_width(80.),
-        column("kind", "Kind").width(KIND_W).min_width(60.),
-        column("modified", "Modified").width(DATE_W).min_width(60.),
-    ]
+    let mut columns =
+        vec![column("name", "Name").width(name).min_width(120.), column("place", "Folder").width(place).min_width(80.)];
+    if !compact {
+        columns.push(column("kind", "Kind").width(KIND_W).min_width(60.));
+        columns.push(column("modified", "Modified").width(DATE_W).min_width(60.));
+    }
+    columns
 }
 
 /// The name with its matched ranges in the accent.
@@ -600,14 +602,19 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
 
     let switch = folder.map(|name| {
         let to = me.clone();
+        let folder = if crate::theme::adwaita() {
+            "This Folder".to_owned()
+        } else {
+            format!("This folder \u{201c}{name}\u{201d}")
+        };
         h_flex()
             .id("search-scope")
             .gap(theme.spacing.sm)
             .items_center()
             .flex_shrink_0()
-            .child(text("Search:").text_color(theme.text.secondary))
+            .when(!crate::theme::adwaita(), |d| d.child(text("Search:").text_color(theme.text.secondary)))
             .child(
-                segmented(SCOPE_SWITCH, [format!("This folder \u{201c}{name}\u{201d}"), "Home".to_owned()])
+                segmented(SCOPE_SWITCH, [folder, "Home".to_owned()])
                     .label("Search in")
                     .selected(match scope {
                         Scope::Folder => 0,

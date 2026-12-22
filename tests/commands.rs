@@ -266,6 +266,26 @@ fn type_select_takes_capitals_dashes_and_underscores() {
     assert_eq!(h.selected(), ["trove-0.1.0.tar.gz"], "a capital starts a name in either case");
 }
 
+#[test]
+fn adwaita_folder_and_tab_shortcuts() {
+    if nd::theme::Preset::current() != nd::theme::Preset::Adwaita {
+        return;
+    }
+    let mut h = Harness::new();
+    h.go("Documents");
+    h.act(NewTab);
+    h.key("alt-home");
+    assert_eq!(h.tab().read(&h.cx).location(), &trove::Location::Dir(h.root.clone()));
+    h.key("ctrl-pageup");
+    assert_eq!(h.tab().read(&h.cx).location(), &trove::Location::Dir(h.p("Documents")));
+    h.key("ctrl-pagedown");
+    h.act(FocusFiles);
+    h.pick(&["todo.txt"]);
+    h.key("alt-enter");
+    let sheet = h.sheet();
+    assert!(nd::test::text(&mut h.cx, sheet).contains("todo.txt"));
+}
+
 #[cfg(unix)]
 #[test]
 fn properties_change_permissions_and_undo_takes_them_back() {

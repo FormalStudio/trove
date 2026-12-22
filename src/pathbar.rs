@@ -431,12 +431,14 @@ impl Render for PathBar {
         if self.editing {
             let (change, submit) = (cx.weak_entity(), cx.weak_entity());
             return h_flex()
-                .min_w(px(200.))
+                .min_w(if crate::theme::adwaita() { px(0.) } else { px(200.) })
                 .flex_1()
                 .child(
                     text_field(FIELD)
                         .text(self.typed.clone())
+                        .label("Location")
                         .placeholder("Go to a folder")
+                        .when(crate::theme::adwaita(), |f| f.select_on_focus(0..self.typed.chars().count()))
                         .key_context(PATH_EDIT)
                         .flex_1()
                         .on_change(move |e: &TextChanged, _, cx| {
@@ -457,6 +459,12 @@ impl Render for PathBar {
         let resized = cx.weak_entity();
         let mut row = h_flex()
             .id("pathbar")
+            .when(crate::theme::adwaita(), |d| {
+                d.h(theme.control.regular)
+                    .rounded(theme.radius.md)
+                    .bg(theme.hover(theme.surface.base))
+                    .px(theme.spacing.sm)
+            })
             .min_w(px(120.))
             .flex_1()
             .overflow_hidden()
@@ -493,6 +501,7 @@ impl Render for PathBar {
                 row = row.child(
                     h_flex()
                         .id("crumb-current")
+                        .min_w_0()
                         .when_some(menu, |d, menu| d.context_menu(menu))
                         .gap(theme.spacing.xs)
                         .px(theme.spacing.xs)

@@ -319,8 +319,10 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
 
 - Toolbar: back, forward, the path bar (breadcrumb segments; click one to go there, right-click
   for its siblings, Ctrl+L or a click on the empty end turns it into a text field with path
-  completion), view switch (list, grid, columns), the search field, always there as in Finder
-  (scoped to the current folder, a toggle to search everywhere), the preview toggle.
+  completion), view switch (list, grid, columns), search in the current folder
+  or Home, and the preview toggle. Adwaita puts the main menu and sidebar toggle above the
+  places, uses a checked view menu and opens search in a bar below the header. The main menu
+  moves to the trailing edge when the sidebar folds or is hidden.
 - Tabs, Explorer-style: Ctrl+T new tab at the current folder, Ctrl+W close, Ctrl+Tab and
   Ctrl+Shift+Tab, Alt+1..9, middle-click a folder or Ctrl+Enter to open it in a new tab, drag a
   file onto a tab to move it there. Middle-click a tab to close it; right-click it for Duplicate,
@@ -339,7 +341,9 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
 - Grid view: icons with thumbnails, filled in as they arrive.
 - Header: the path bar gives its room back first; under 620 of header over the files the
   search field folds into libadwaita's toggle (Ctrl+F opens its bar), and the preview pane
-  narrows to 220 before the files go under 440.
+  narrows to 220 before the files go under 440. On Adwaita, the sidebar overlays the files below
+  540. The preview hides when fewer than 360 points would remain for files and returns when
+  there is room. Ctrl+I opens Quick Look while the pane is hidden for space.
 - Columns view: Finder's Miller columns, one `list` per level, the last column the preview,
   scrolling sideways to keep the active column in view.
 - Preview pane: the selection's preview and its info, loaded 60 ms after the selection settles;
@@ -379,7 +383,11 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
 | Ctrl+F | search; Escape clears and returns to the folder |
 | Ctrl+U | Disk Usage of the selected folder, else the folder shown |
 | Down, in the search field | into the results |
-| Ctrl+Enter, Alt+Enter, on a result | show in its enclosing folder, selected |
+| Ctrl+Enter on a result | show in its enclosing folder, selected (also Alt+Enter outside Adwaita) |
+| Alt+Enter on Adwaita | properties of the selection |
+| Alt+Home on Adwaita | Home |
+| Ctrl+Page Up, Ctrl+Page Down on Adwaita | previous and next tab |
+| F10 on Adwaita | main menu |
 | Ctrl+L | edit the path |
 | Ctrl+H | show hidden files (per window, remembered) |
 | Ctrl+1, Ctrl+2, Ctrl+3 | list, grid, columns view |

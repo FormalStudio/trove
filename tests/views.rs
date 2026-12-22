@@ -142,6 +142,24 @@ fn a_wide_list_grows_the_names_and_leaves_no_empty_band() {
 }
 
 #[test]
+fn adwaita_keeps_the_listing_inside_a_narrow_pane() {
+    if nd::theme::Preset::current() != nd::theme::Preset::Adwaita {
+        return;
+    }
+    let mut h = Harness::new();
+    for dir in ["Documents", ".local/share/Trash/files"] {
+        h.go(dir);
+        for width in [360., 420., 620., 840.] {
+            h.tab().update(&mut h.cx, |t, cx| t.set_width(width, cx));
+            let columns = h.tab().read(&h.cx).columns();
+            assert_eq!(columns[0].id.as_ref(), "name");
+            assert!(columns[0].width >= 200.);
+            assert!((columns.iter().map(|c| c.width).sum::<f32>() - width).abs() < 0.5);
+        }
+    }
+}
+
+#[test]
 fn an_empty_trash_says_so_without_the_empty_button() {
     let mut h = Harness::new();
     h.go(".local/share/Trash/files");

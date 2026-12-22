@@ -159,7 +159,7 @@ pub struct Tab {
 impl Tab {
     pub fn new(location: Location, show_hidden: bool, view: View, cx: &mut Context<Self>) -> Self {
         let zoom = Zoom::of(&crate::settings::get(cx));
-        let table = ListState::new(cx).estimated_row_height(px(zoom.row().height));
+        let table = ListState::new(cx).estimated_row_height(px(zoom.file_row().height));
         let grid = ListState::new(cx).estimated_row_height(px(zoom.tile().tile.1));
         let search = cx.new(|_| TextFieldState::default().placeholder("Search"));
         cx.observe(&search, |this: &mut Tab, search, cx| {
@@ -758,7 +758,7 @@ impl Tab {
     }
 
     pub(crate) fn row_size(&self) -> RowSize {
-        self.zoom.row()
+        self.zoom.file_row()
     }
 
     pub(crate) fn tile_size(&self) -> TileSize {
@@ -954,7 +954,17 @@ impl Tab {
     /// it was deleted instead of its kind and date.
     /// A narrow pane drops Kind, then Size, before the names get too short to read.
     fn column_ids(&self) -> &'static [&'static str] {
+        if crate::theme::adwaita() && self.width < NAME_MIN + DATE_W {
+            return &["name"];
+        }
         if self.in_trash {
+            if crate::theme::adwaita() && self.width < NAME_MIN + ORIGIN_W + DATE_W + SIZE_W {
+                return if self.width < NAME_MIN + ORIGIN_W + DATE_W {
+                    &["name", "deleted"]
+                } else {
+                    &["name", "origin", "deleted"]
+                };
+            }
             return &["name", "origin", "deleted", "size"];
         }
         if self.width - SIZE_W - KIND_W - DATE_W >= NAME_MIN {
@@ -973,33 +983,34 @@ impl Tab {
             let c = column(id, title).width(width).min_width(60.);
             if sort.key == key { c.sorted(dir) } else { c.sortable() }
         };
-        if self.in_trash {
-            let name = (self.width - ORIGIN_W - DATE_W - SIZE_W).max(NAME_MIN);
-            return vec![
-                col("name", "Name", SortKey::Name, name),
-                column("origin", "Original location").width(ORIGIN_W).min_width(60.),
-                column("deleted", "Date deleted").width(DATE_W).min_width(60.),
-                col("size", "Size", SortKey::Size, SIZE_W),
-            ];
-        }
         let ids = self.column_ids();
+        if ids.len() == 1 {
+            return vec![col("name", "Name", SortKey::Name, self.width)];
+        }
         let rest: f32 = ids
             .iter()
             .map(|id| match *id {
                 "size" => SIZE_W,
                 "kind" => KIND_W,
-                "modified" => DATE_W,
+                "modified" | "deleted" => DATE_W,
+                "origin" => ORIGIN_W,
                 _ => 0.,
             })
             .sum();
         // The names grow with the window to half of it; past that the details share the rest,
         // so a wide window keeps them beside the names with no empty band at the end.
-        let name = (self.width - rest).clamp(NAME_MIN, NAME_MAX.max(self.width * NAME_SHARE));
+        let name = if self.in_trash {
+            (self.width - rest).max(NAME_MIN)
+        } else {
+            (self.width - rest).clamp(NAME_MIN, NAME_MAX.max(self.width * NAME_SHARE))
+        };
         let more = (self.width - rest - name).max(0.) / (ids.len() - 1).max(1) as f32;
         ids.iter()
             .map(|id| match *id {
                 "size" => col("size", "Size", SortKey::Size, SIZE_W + more),
                 "kind" => col("kind", "Kind", SortKey::Kind, KIND_W + more),
+                "origin" => column("origin", "Original location").width(ORIGIN_W).min_width(60.),
+                "deleted" => column("deleted", "Date deleted").width(DATE_W).min_width(60.),
                 "modified" => col("modified", "Modified", SortKey::Modified, DATE_W + more),
                 _ => col("name", "Name", SortKey::Name, name),
             })
@@ -1174,7 +1185,7 @@ impl Tab {
         let field = self.renaming.as_ref().filter(|r| r.id == id).map(|r| self.rename_field(r, true, cx));
         let path = self.path_of(&id);
         let Some(e) = self.entry(&id) else { return div().into_any_element() };
-        let lit = self.lit.contains(&id);
+        let lit = !crate::theme::adwaita() && self.lit.contains(&id);
         let size = self.tile_size();
         let art = crate::thumbs::tile_art(path, e, lit, size, cx);
         let theme = cx.theme();
@@ -1192,7 +1203,11 @@ impl Tab {
                         .when(lit, |d| d.bg(theme.accent_fill))
                         .child(
                             text(e.name.to_string())
-                                .text_size(theme.type_scale.footnote)
+                                .text_size(if crate::theme::adwaita() {
+                                    theme.type_scale.body
+                                } else {
+                                    theme.type_scale.footnote
+                                })
                                 .text_center()
                                 .line_clamp(2)
                                 .when(lit, |t| t.text_color(theme.text.on_accent))
@@ -1260,7 +1275,14 @@ impl Tab {
             }
             ListError::Io(why) => ("Could not read the folder", Icon::TriangleAlert, why.to_string()),
         };
-        status_page(title).id("listing-error").icon(icon).description(description).into_any_element()
+        status_page(title)
+            .id("listing-error")
+            .icon(icon)
+            .description(description)
+            .when(crate::theme::adwaita(), |page| {
+                page.child(button("retry", "Try Again").dispatch(crate::actions::Reload))
+            })
+            .into_any_element()
     }
 }
 
@@ -1401,7 +1423,7 @@ impl Render for Tab {
             self.names_traced = self.generation;
             crate::trace::mark("names");
         }
-        if self.view == View::Grid {
+        if self.view == View::Grid && !crate::theme::adwaita() {
             self.light_tiles(cx);
         }
         let width = self.width;

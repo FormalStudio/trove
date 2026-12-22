@@ -945,7 +945,7 @@ impl Render for UsageView {
             .child(div().flex_1().min_h_0().child(self.body(cx)))
             .child(separator())
             .child(self.legend(cx));
-        scaffold()
+        let root = scaffold()
             .key_context(crate::actions::WINDOW)
             .toolbar(toolbar)
             .content(content)
@@ -954,6 +954,7 @@ impl Render for UsageView {
                 nd::clipboard::write_text(cx, path.display().to_string());
             }))
             .on_action(cx.listener(|this, TrashMeasured(path): &TrashMeasured, _, cx| this.ask_trash(path.clone(), cx)))
-            .on_action(|_: &nd::actions::Cancel, window, cx| cx.close_window(window.id()))
+            .on_action(|_: &nd::actions::Cancel, window, cx| cx.close_window(window.id()));
+        crate::theme::framed(root)
     }
 }

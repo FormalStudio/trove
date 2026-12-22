@@ -253,21 +253,29 @@ impl Sidebar {
     }
 
     fn nodes(&self) -> Vec<SourceNode> {
-        let mut nodes = vec![source_section("favourites", "Favourites")];
-        let place = |p: &Place, section: &str| {
-            source_node(place_id(&p.path), p.label.clone()).icon(icons::for_place(p.icon)).parent(section.to_owned())
-        };
-        let mut places = self.places.iter();
-        if let Some(home) = places.next() {
-            nodes.push(place(home, "favourites"));
+        let adwaita = crate::theme::adwaita();
+        let mut nodes = Vec::new();
+        let place = |p: &Place| source_node(place_id(&p.path), p.label.clone()).icon(icons::for_place(p.icon));
+        let recent = source_node(RECENT, "Recent").icon(icons::recent());
+        let trash = source_node(TRASH, "Trash").icon(Icon::Trash);
+        let mut places = self.places.iter().map(place);
+        if adwaita {
+            nodes.extend(places.next());
+            nodes.extend([recent, trash]);
+            if places.len() > 0 {
+                nodes.push(nd::components::source_separator("folders", ""));
+                nodes.extend(places);
+            }
+        } else {
+            nodes.push(source_section("favourites", "Favourites"));
+            nodes.extend(
+                places.next().into_iter().chain([recent]).chain(places).chain([trash]).map(|n| n.parent("favourites")),
+            );
         }
-        nodes.push(source_node(RECENT, "Recent").icon(icons::recent()).parent("favourites"));
-        nodes.extend(places.map(|p| place(p, "favourites")));
-        nodes.push(source_node(TRASH, "Trash").icon(Icon::Trash).parent("favourites"));
 
         if !self.bookmarks.is_empty() {
             nodes.push(source_section("bookmarks", "Bookmarks"));
-            nodes.extend(self.bookmarks.iter().map(|p| place(p, "bookmarks")));
+            nodes.extend(self.bookmarks.iter().map(|p| place(p).parent("bookmarks")));
         }
         for (section, title, wanted) in [("devices", "Devices", true), ("network", "Network", false)] {
             let vols: Vec<&Volume> = self.volumes.iter().filter(|v| is_device(v.kind) == wanted).collect();

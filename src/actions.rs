@@ -11,6 +11,7 @@ actions!(
         Open,
         OpenInNewTab,
         Parent,
+        GoHome,
         Back,
         Forward,
         IntoFolder,
@@ -225,6 +226,14 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("escape", CancelPathEdit, Some(PATH_EDIT)),
         KeyBinding::new("tab", CompletePath, Some(PATH_EDIT)),
     ];
+    if crate::theme::adwaita() {
+        keys.extend([
+            KeyBinding::new("alt-home", GoHome, w),
+            KeyBinding::new("alt-enter", Properties, f),
+            KeyBinding::new("ctrl-pageup", PreviousTab, w),
+            KeyBinding::new("ctrl-pagedown", NextTab, w),
+        ]);
+    }
     let tabs = ["alt-1", "alt-2", "alt-3", "alt-4", "alt-5", "alt-6", "alt-7", "alt-8", "alt-9"];
     for (n, key) in tabs.into_iter().enumerate() {
         keys.push(KeyBinding::new(key, SelectTab(n), w));
