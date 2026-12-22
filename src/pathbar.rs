@@ -50,6 +50,7 @@ pub struct PathBar {
     /// button's, read off an invisible copy of the whole path; `None` until laid out.
     crumbs: Vec<Option<f32>>,
     more: Option<f32>,
+    metrics: Option<(u64, f32)>,
 }
 
 impl PathBar {
@@ -66,6 +67,7 @@ impl PathBar {
             width: None,
             crumbs: Vec::new(),
             more: None,
+            metrics: None,
         }
     }
 
@@ -104,7 +106,11 @@ impl PathBar {
     /// The mounts a path can start in, so a path on a volume begins with the volume's name.
     pub fn set_volumes(&mut self, volumes: &[Volume], cx: &mut Context<Self>) {
         if self.volumes != volumes {
+            let previous = self.segments();
             self.volumes = volumes.to_vec();
+            if self.segments() != previous {
+                self.crumbs.clear();
+            }
             cx.notify();
         }
     }
@@ -446,9 +452,6 @@ impl PathBar {
 impl Render for PathBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.read_siblings(cx);
-        let all = self.segments();
-        let measuring = self.measuring(&all, window, cx);
-        let theme = cx.theme();
         if self.editing {
             let (change, submit) = (cx.weak_entity(), cx.weak_entity());
             return h_flex()
@@ -471,10 +474,20 @@ impl Render for PathBar {
                 )
                 .into_any_element();
         }
+        let generation = cx.try_global::<nd::theme::ThemeState>().map_or(0, |state| state.0.generation());
+        let metrics = (generation, window.scale_factor());
+        if self.metrics != Some(metrics) {
+            self.metrics = Some(metrics);
+            self.crumbs.clear();
+            self.more = None;
+        }
         let segments = self.segments();
         let measured: Option<Vec<f32>> =
             (self.crumbs.len() == segments.len()).then(|| self.crumbs.iter().copied().collect()).flatten();
         let fit = self.width.zip(measured).zip(self.more).map(|((bar, crumbs), more)| Fit { bar, crumbs, more });
+        // AT-SPI exposes the clipped measurement buttons while they are mounted.
+        let measuring = (segments.len() > 1 && fit.is_none()).then(|| self.measuring(&segments, window, cx));
+        let theme = cx.theme();
         let (shown, folded) = fold(&segments, fit.as_ref());
         let last = segments.len().saturating_sub(1);
         let resized = cx.weak_entity();
@@ -494,7 +507,7 @@ impl Render for PathBar {
             .on_resize(move |e, _, cx| {
                 let _ = resized.update(cx, |this, cx| this.set_width(e.width, cx));
             });
-        row = row.child(measuring);
+        row = row.children(measuring);
         let mut previous: Option<usize> = None;
         for (n, (i, seg)) in shown.iter().enumerate() {
             if n > 0 {
