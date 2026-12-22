@@ -188,7 +188,7 @@ impl Level {
                 ListEvent::Meta(metas) => {
                     for (id, meta) in metas {
                         if let Some(&i) = self.index.get(&id) {
-                            self.entries[i].meta = Some(meta);
+                            self.entries[i].set_meta(meta);
                         }
                     }
                 }
@@ -204,7 +204,7 @@ impl Level {
                             Change::Removed(id) => self.entries.retain(|e| e.id != id),
                             Change::Updated(id, meta) => {
                                 if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
-                                    e.meta = Some(meta);
+                                    e.set_meta(meta);
                                 }
                             }
                             Change::Renamed { from, to } => {

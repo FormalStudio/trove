@@ -603,7 +603,7 @@ impl Tab {
         let Some(&i) = self.index.get(&id) else { return false };
         let entry = &mut self.entries[i];
         let was_dir = entry.is_dir();
-        entry.meta = Some(meta);
+        entry.set_meta(meta);
         *self.versions.entry(id).or_insert(0) += 1;
         was_dir != entry.is_dir() || !matches!(sort.key, SortKey::Name | SortKey::Kind)
     }
@@ -1388,7 +1388,7 @@ fn recent_entries() -> flume::Receiver<Vec<(PathBuf, Entry)>> {
                 let mut entry = Entry::new(path.file_name()?, kind);
                 entry.id = EntryId::of(&path);
                 let (mode, uid, gid) = trove_fs::os::mode_uid_gid(&md);
-                entry.meta = Some(Meta {
+                entry.set_meta(Meta {
                     size: md.len(),
                     modified: md.modified().ok(),
                     created: md.created().ok(),

@@ -167,7 +167,7 @@ fn stat(path: &Path) -> io::Result<(EntryKind, Meta)> {
 fn make_entry(dir: &Path, name: &OsStr) -> io::Result<Entry> {
     let (raw, meta) = stat(&dir.join(name))?;
     let mut entry = Entry::new(name, raw);
-    entry.meta = Some(meta);
+    entry.set_meta(meta);
     Ok(entry)
 }
 
@@ -584,6 +584,12 @@ mod tests {
         assert_eq!(by_name["broken"].1.kind, EntryKind::Symlink { to_dir: false, broken: true });
         assert!(by_name["to_dir"].1.kind.is_dir() && !by_name["broken"].1.kind.is_dir());
         assert!(by_name["a.txt"].1.modified.is_some());
+        let mut link = by_name["to_dir"].0.clone();
+        let original = link.file_kind;
+        link.set_meta(by_name["to_dir"].1.clone());
+        assert_eq!(link.file_kind, crate::FileKind::Folder);
+        link.set_meta(by_name["to_file"].1.clone());
+        assert_eq!(link.file_kind, original);
     }
 
     /// APFS and NTFS refuse names that are not Unicode.

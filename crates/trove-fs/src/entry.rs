@@ -128,6 +128,13 @@ impl Entry {
         self.meta.as_ref().map_or(self.kind, |m| m.kind).is_dir()
     }
 
+    pub fn set_meta(&mut self, meta: Meta) {
+        if self.is_dir() != meta.kind.is_dir() {
+            self.file_kind = if meta.kind.is_dir() { FileKind::Folder } else { FileKind::from_name(&self.name) };
+        }
+        self.meta = Some(meta);
+    }
+
     pub fn path_in(&self, dir: &Path) -> PathBuf {
         dir.join(self.raw_name())
     }
