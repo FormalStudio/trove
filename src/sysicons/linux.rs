@@ -1,5 +1,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::Duration;
 
+use futures_lite::future;
 use notify::{RecursiveMode, Watcher};
 
 use super::*;
@@ -58,12 +60,35 @@ impl Artwork {
     }
 }
 
+// NativeDesktop checks the theme index at most every two seconds. Refresh immediately
+// for changed artwork and once more after the last event for a changed index.
+async fn refresh_theme(changes: flume::Receiver<()>, refresh: flume::Sender<()>, quiet: Duration) {
+    while changes.recv_async().await.is_ok() {
+        loop {
+            let _ = refresh.try_send(());
+            let next = future::or(async { Some(changes.recv_async().await) }, async {
+                async_io::Timer::after(quiet).await;
+                None
+            })
+            .await;
+            match next {
+                Some(Ok(())) => continue,
+                Some(Err(_)) => return,
+                None => break,
+            }
+        }
+        let _ = refresh.try_send(());
+    }
+}
+
 pub fn loader(refresh: flume::Sender<()>) -> impl FnMut(&Path, &Key) -> Option<Picture> {
+    let (events, changes) = flume::bounded(1);
+    nd::system::spawn_detached(refresh_theme(changes, refresh, Duration::from_millis(2100)));
     let mut revision = None;
     let mut artwork = Artwork::default();
     move |path, key| {
         if revision != Some(key.revision) || artwork.sources.len() >= CAPACITY {
-            artwork = Artwork::new(refresh.clone());
+            artwork = Artwork::new(events.clone());
             revision = Some(key.revision);
         }
         load(path, key, &mut artwork)
@@ -126,6 +151,22 @@ pub fn named(path: &Path, kind: FileKind, size: u32, scale: u32) -> Option<Image
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_burst_of_theme_events_has_one_trailing_refresh() -> Result<(), Box<dyn std::error::Error>> {
+        let (events, changes) = flume::unbounded();
+        let (refresh, rx) = flume::unbounded();
+        for _ in 0..3 {
+            events.send(())?;
+        }
+        nd::system::spawn_detached(refresh_theme(changes, refresh, Duration::from_millis(100)));
+        for _ in 0..4 {
+            rx.recv_timeout(Duration::from_secs(5))?;
+        }
+        drop(events);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Err(flume::RecvTimeoutError::Disconnected));
+        Ok(())
+    }
 
     #[test]
     fn overwriting_the_same_icon_wakes_the_cache_and_rekeys_the_decode() -> std::io::Result<()> {
