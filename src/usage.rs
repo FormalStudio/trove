@@ -526,7 +526,7 @@ impl UsageView {
                 DuKind::File(kind) => (false, kind),
                 DuKind::Rest => return None,
             };
-            crate::sysicons::icon(&path, is_dir, kind, ICON, window, cx)
+            crate::sysicons::icon(&path, is_dir, kind, ICON, window, cx)?.decoded((ICON, ICON), window, cx)
         });
         let theme = cx.theme();
         let Some(folder) = self.folder() else { return div().into_any_element() };

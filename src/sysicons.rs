@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use nd::components::{DecodeRequest, ImageFit, ImagePipeline};
 use nd::platform::Feature;
 use nd::prelude::*;
 use trove_fs::FileKind;
@@ -66,6 +67,26 @@ impl Picture {
         self
     }
 
+    pub fn decoded(self, size: (f32, f32), window: &Window, cx: &mut App) -> Option<Self> {
+        let Some(icons) = get(cx) else { return Some(self) };
+        let request = DecodeRequest::at(self.source.clone(), size.0, size.1, window.scale_factor(), ImageFit::Contain);
+        let pipeline = ImagePipeline::global();
+        if pipeline.get(&request).is_some() {
+            return Some(self);
+        }
+        if pipeline.failed(&request).is_none() {
+            icons.update(cx, |icons, _| {
+                if icons.decoding.insert(request.clone()) {
+                    let done = icons.decoded.clone();
+                    pipeline.load(request.clone(), move |_| {
+                        let _ = done.send(request);
+                    });
+                }
+            });
+        }
+        None
+    }
+
     pub fn draw(&self, width: f32, height: f32, alt: &str) -> AnyElement {
         let art = image(self.source.clone()).contain().w(px(width)).h(px(height)).alt(alt.to_owned());
         let Some(emblem) = &self.emblem else { return art.into_any_element() };
@@ -100,6 +121,8 @@ pub struct SysIcons {
     ask: flume::Sender<(Key, PathBuf)>,
     done: HashMap<Key, Option<Picture>>,
     asked: HashSet<Key>,
+    decoding: HashSet<DecodeRequest>,
+    decoded: flume::Sender<DecodeRequest>,
 }
 
 struct Shared(Entity<SysIcons>);
@@ -134,7 +157,15 @@ pub fn get(cx: &mut App) -> Option<Entity<SysIcons>> {
             cx.notify();
             true
         });
-        SysIcons { ask, done: HashMap::new(), asked: HashSet::new() }
+        let (decoded, ready) = flume::unbounded();
+        pump(ready, cx.weak_entity(), |icons: &mut SysIcons, batch, cx| {
+            for request in batch {
+                icons.decoding.remove(&request);
+            }
+            cx.notify();
+            true
+        });
+        SysIcons { ask, done: HashMap::new(), asked: HashSet::new(), decoding: HashSet::new(), decoded }
     });
     cx.set_global(Shared(entity.clone()));
     Some(entity)

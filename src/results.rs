@@ -545,7 +545,8 @@ impl Tab {
     fn result_cell(&mut self, (id, col): (EntryId, usize), window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let size = self.row_size();
         let picture = match self.extras.results.by_id.get(&id) {
-            Some(row) if col == 0 => crate::sysicons::icon(&row.path, row.is_dir, row.kind, size.art, window, cx),
+            Some(row) if col == 0 => crate::sysicons::icon(&row.path, row.is_dir, row.kind, size.art, window, cx)
+                .and_then(|picture| picture.decoded((size.art, size.art), window, cx)),
             _ => None,
         };
         let theme = cx.theme();

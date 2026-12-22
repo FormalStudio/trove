@@ -192,31 +192,36 @@ impl Thumbs {
 }
 
 /// The picture of a listed file: its thumbnail once it is made, else the OS's icon for it where
-/// the OS draws one. Both are asked for the first time a row or tile showing the file at a
-/// picture `long_side` points across is drawn.
+/// the OS draws one. Keep the glyph until the picture has decoded at its display size.
 pub fn for_entry(
     path: Option<PathBuf>,
     e: &Entry,
-    long_side: f32,
+    art: (f32, f32),
     window: &Window,
     cx: &mut App,
 ) -> Option<crate::sysicons::Picture> {
     let mtime = e.meta.as_ref().and_then(|m| m.modified);
+    let long_side = art.0.max(art.1);
     let size = crate::zoom::thumb_size(long_side);
     let path = path?;
     let network = crate::settings::get(cx).network_thumbnails;
     let thumbs = get(cx);
     let thumb = thumbs.update(cx, |t, _| t.lookup(&path, e.file_kind, mtime, network, size));
-    let Some(thumb) = thumb else {
-        return crate::sysicons::icon(&path, e.is_dir(), e.file_kind, long_side, window, cx);
+    let system = |cx: &mut App| crate::sysicons::icon(&path, e.is_dir(), e.file_kind, long_side, window, cx);
+    let picture = match thumb {
+        Some(thumb) => {
+            let source = ImageSource::path(thumb);
+            if matches!(e.kind, trove_fs::EntryKind::Symlink { .. })
+                && let Some(icon) = system(cx)
+            {
+                icon.with_thumbnail(source)
+            } else {
+                crate::sysicons::Picture::new(source)
+            }
+        }
+        None => system(cx)?,
     };
-    let source = ImageSource::path(thumb);
-    if matches!(e.kind, trove_fs::EntryKind::Symlink { .. })
-        && let Some(icon) = crate::sysicons::icon(&path, e.is_dir(), e.file_kind, long_side, window, cx)
-    {
-        return Some(icon.with_thumbnail(source));
-    }
-    Some(crate::sysicons::Picture::new(source))
+    picture.decoded(art, window, cx)
 }
 
 /// The picture of a grid tile: the thumbnail once it exists, the kind's icon until then.
@@ -228,7 +233,7 @@ pub fn tile_art(
     window: &Window,
     cx: &mut Context<Tab>,
 ) -> AnyElement {
-    let picture = for_entry(path, e, size.art.0.max(size.art.1), window, cx);
+    let picture = for_entry(path, e, size.art, window, cx);
     let theme = cx.theme();
     let art = match picture {
         Some(picture) => picture.draw(size.art.0, size.art.1, &e.name),

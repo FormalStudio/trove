@@ -363,7 +363,7 @@ impl Tab {
             return div().into_any_element();
         };
         let path = e.path_in(&dir);
-        let thumb = crate::thumbs::for_entry(Some(path.clone()), &e, size.art, window, cx);
+        let thumb = crate::thumbs::for_entry(Some(path.clone()), &e, (size.art, size.art), window, cx);
         let r = row(&e, thumb, size, cx.theme());
         if e.is_dir() {
             return r.into_any_element();
@@ -385,7 +385,7 @@ impl Tab {
         let size = self.row_size();
         let path = self.path_of(&id);
         let Some(e) = self.entry(&id) else { return div().into_any_element() };
-        let thumb = crate::thumbs::for_entry(path, e, size.art, window, cx);
+        let thumb = crate::thumbs::for_entry(path, e, (size.art, size.art), window, cx);
         let r =
             row(e, thumb, size, cx.theme()).id(crate::tab::row_id(&e.name)).when(self.is_cut(&id), |d| d.opacity(0.5));
         self.file_events(r, id, cx).into_any_element()
