@@ -409,7 +409,7 @@ fn read_dir(shared: &Shared, id: u32, parent: u32, path: &Path) -> (DirRec, Vec<
     shared.items.fetch_add(rec.items, Relaxed);
     shared.bytes.fetch_add(rec.size, Relaxed);
     if rec.files.len() > NAMED_FILES {
-        rec.files.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+        rec.files.sort_unstable_by_key(|file| std::cmp::Reverse(file.1));
         let rest = rec.files.split_off(NAMED_FILES);
         rec.rest = (rest.len() as u64, rest.iter().map(|f| f.1).sum());
     }
