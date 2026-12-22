@@ -67,13 +67,7 @@ impl Picture {
     pub fn decoded(mut self, size: (f32, f32), window: &Window, cx: &mut App) -> Option<Self> {
         let Some(icons) = get(cx) else { return Some(self) };
         let scale = window.scale_factor();
-        icons.update(cx, |icons, _| {
-            let ready = icons.ready(&self.source, size, scale);
-            let side = (size.0.min(size.1) / 2.).clamp(12., 32.);
-            self.link = self.link.filter(|s| icons.ready(s, (side, side), scale));
-            self.emblem = self.emblem.filter(|s| icons.ready(s, (side, side), scale));
-            ready.then_some(self)
-        })
+        icons.update(cx, |icons, _| icons.decodes.ready(&mut self, size, scale).then_some(self))
     }
 
     pub fn draw(&self, width: f32, height: f32, alt: &str) -> AnyElement {
@@ -112,9 +106,19 @@ impl Key {
 
 const CAPACITY: usize = 4096;
 
+#[derive(Default)]
 struct Slot {
     request: u64,
+    stale: bool,
     picture: Option<Picture>,
+    replacement: Option<Picture>,
+}
+
+impl Slot {
+    fn invalidate(&mut self) {
+        self.stale = true;
+        self.replacement = None;
+    }
 }
 
 #[derive(Default)]
@@ -127,29 +131,69 @@ struct Cache {
 impl Cache {
     fn reset(&mut self) {
         self.revision += 1;
-        self.entries.clear();
+        self.entries = self
+            .entries
+            .drain()
+            .map(|(mut key, mut slot)| {
+                key.revision = self.revision;
+                slot.invalidate();
+                (key, slot)
+            })
+            .collect();
     }
 
-    fn invalidate(&mut self, dir: &Path, changes: &[Change]) {
-        let mut ids = IdSet::default();
+    fn invalidate(&mut self, dir: &Path, changes: &[Change]) -> bool {
+        let mut removed = IdSet::default();
+        let mut stale = IdSet::default();
         for change in changes {
             match change {
-                Change::Added(e) => ids.insert(e.id),
-                Change::Removed(id) | Change::Updated(id, _) => ids.insert(*id),
+                Change::Added(e) => stale.insert(e.id),
+                Change::Updated(id, _) => stale.insert(*id),
+                Change::Removed(id) => removed.insert(*id),
                 Change::Renamed { from, to } => {
-                    ids.insert(*from);
-                    ids.insert(to.id)
+                    removed.insert(*from);
+                    removed.insert(to.id)
                 }
             };
         }
-        self.entries.retain(|key, _| {
-            key.path.parent() != Some(dir) || key.path.file_name().is_none_or(|name| !ids.contains(&EntryId::of(name)))
+        let mut changed = false;
+        self.entries.retain(|key, slot| {
+            if key.path.parent() != Some(dir) {
+                return true;
+            }
+            let Some(name) = key.path.file_name() else { return true };
+            let id = EntryId::of(name);
+            if removed.contains(&id) {
+                changed = true;
+                return false;
+            }
+            if stale.contains(&id) {
+                slot.invalidate();
+                changed = true;
+            }
+            true
         });
+        changed
     }
 
-    fn lookup(&mut self, mut key: Key, send: impl FnOnce(Key, u64) -> bool) -> Option<Picture> {
+    fn lookup(
+        &mut self,
+        mut key: Key,
+        send: impl FnOnce(Key, u64) -> bool,
+        ready: impl FnOnce(&mut Picture) -> bool,
+    ) -> Option<Picture> {
         key.revision = self.revision;
-        if let Some(slot) = self.entries.get(&key) {
+        if let Some(slot) = self.entries.get_mut(&key) {
+            if slot.stale {
+                self.next += 1;
+                if send(key, self.next) {
+                    slot.request = self.next;
+                    slot.stale = false;
+                }
+            }
+            if slot.replacement.as_mut().is_some_and(ready) {
+                slot.picture = slot.replacement.take();
+            }
             return slot.picture.clone();
         }
         self.next += 1;
@@ -158,16 +202,17 @@ impl Cache {
                 let cutoff = self.next - CAPACITY as u64 / 2;
                 self.entries.retain(|_, slot| slot.request >= cutoff);
             }
-            self.entries.insert(key, Slot { request: self.next, picture: None });
+            self.entries.insert(key, Slot { request: self.next, ..Slot::default() });
         }
         None
     }
 
     fn arrive(&mut self, key: Key, request: u64, picture: Option<Picture>) {
         if let Some(slot) = self.entries.get_mut(&key)
+            && !slot.stale
             && slot.request == request
         {
-            slot.picture = picture;
+            slot.replacement = picture;
         }
     }
 }
@@ -175,13 +220,32 @@ impl Cache {
 pub struct SysIcons {
     ask: flume::Sender<(Key, u64, PathBuf)>,
     cache: Cache,
+    decodes: Decodes,
+}
+
+struct Decodes {
     decoding: HashSet<DecodeRequest>,
     decoded: flume::Sender<DecodeRequest>,
 }
 
-impl SysIcons {
-    fn ready(&mut self, source: &ImageSource, size: (f32, f32), scale: f32) -> bool {
-        let request = DecodeRequest::at(source.clone(), size.0, size.1, scale, ImageFit::Contain);
+impl Decodes {
+    fn ready(&mut self, picture: &mut Picture, size: (f32, f32), scale: f32) -> bool {
+        let mut ready =
+            self.decode(DecodeRequest::at(picture.source.clone(), size.0, size.1, scale, ImageFit::Contain));
+        let side = (size.0.min(size.1) / 2.).clamp(12., 32.);
+        for badge in [&mut picture.link, &mut picture.emblem] {
+            let Some(source) = badge else { continue };
+            let request = DecodeRequest::at(source.clone(), side, side, scale, ImageFit::Contain);
+            if ImagePipeline::global().failed(&request).is_some() {
+                *badge = None;
+            } else {
+                ready &= self.decode(request);
+            }
+        }
+        ready
+    }
+
+    fn decode(&mut self, request: DecodeRequest) -> bool {
         let pipeline = ImagePipeline::global();
         if pipeline.get(&request).is_some() {
             return true;
@@ -210,9 +274,7 @@ pub fn reload(cx: &mut App) {
 pub fn changed(dir: &Path, changes: &[Change], cx: &mut App) {
     if let Some(icons) = get(cx) {
         icons.update(cx, |icons, cx| {
-            let count = icons.cache.entries.len();
-            icons.cache.invalidate(dir, changes);
-            if icons.cache.entries.len() != count {
+            if icons.cache.invalidate(dir, changes) {
                 cx.notify();
             }
         });
@@ -257,12 +319,12 @@ pub fn get(cx: &mut App) -> Option<Entity<SysIcons>> {
         let (decoded, ready) = flume::unbounded();
         pump(ready, cx.weak_entity(), |icons: &mut SysIcons, batch, cx| {
             for request in batch {
-                icons.decoding.remove(&request);
+                icons.decodes.decoding.remove(&request);
             }
             cx.notify();
             true
         });
-        SysIcons { ask, cache: Cache::default(), decoding: HashSet::new(), decoded }
+        SysIcons { ask, cache: Cache::default(), decodes: Decodes { decoding: HashSet::new(), decoded } }
     });
     cx.set_global(Shared(entity.clone()));
     Some(entity)
@@ -273,7 +335,11 @@ pub fn icon(path: &Path, is_dir: bool, kind: FileKind, points: f32, window: &Win
     let kind = if is_dir { FileKind::Folder } else { kind };
     let key = Key::new(path, kind, points, Appearance::current(window));
     icons.update(cx, |icons, _| {
-        icons.cache.lookup(key, |key, request| icons.ask.try_send((key, request, path.to_owned())).is_ok())
+        icons.cache.lookup(
+            key,
+            |key, request| icons.ask.try_send((key, request, path.to_owned())).is_ok(),
+            |picture| icons.decodes.ready(picture, (points, points), window.scale_factor()),
+        )
     })
 }
 
@@ -285,25 +351,89 @@ mod tests {
         Key::new(Path::new(path), FileKind::Folder, 24., Appearance::default())
     }
 
+    fn updated() -> Change {
+        Change::Updated(
+            EntryId::of("one"),
+            trove_fs::Meta {
+                size: 12,
+                modified: None,
+                created: None,
+                accessed: None,
+                mode: 0,
+                uid: 0,
+                gid: 0,
+                kind: trove_fs::EntryKind::Dir,
+                child_count: None,
+            },
+        )
+    }
+
+    fn source(cache: &mut Cache, ready: bool) -> Option<ImageSource> {
+        cache.lookup(key("dir/one"), |_, _| true, |_| ready).map(|p| p.source)
+    }
+
+    fn loaded() -> Cache {
+        let mut cache = Cache::default();
+        assert_eq!(source(&mut cache, false), None);
+        cache.arrive(key("dir/one"), cache.next, Some(Picture::new(ImageSource::path("old"))));
+        assert_eq!(source(&mut cache, true), Some(ImageSource::path("old")));
+        cache
+    }
+
+    #[test]
+    fn updates_keep_the_old_picture_through_resolution_and_decode() {
+        let mut cache = loaded();
+        let old = Some(ImageSource::path("old"));
+        assert!(cache.invalidate(Path::new("dir"), &[updated()]));
+        assert_eq!(source(&mut cache, false), old);
+        cache.arrive(key("dir/one"), cache.next, Some(Picture::new(ImageSource::path("new"))));
+        assert_eq!(source(&mut cache, false), old);
+        assert_eq!(source(&mut cache, true), Some(ImageSource::path("new")));
+    }
+
+    #[test]
+    fn reset_retains_the_picture_and_retries_a_full_queue() {
+        let mut cache = loaded();
+        let folder = key("dir/one");
+        cache.reset();
+        let old = cache.lookup(folder.clone(), |_, _| false, |_| true);
+        assert_eq!(old.map(|p| p.source), Some(ImageSource::path("old")));
+        let mut sent = None;
+        let old = cache.lookup(
+            folder.clone(),
+            |next, id| {
+                sent = Some((next, id));
+                true
+            },
+            |_| true,
+        );
+        assert_eq!(old.map(|p| p.source), Some(ImageSource::path("old")));
+        let Some((next, id)) = sent else { panic!("refresh was not retried") };
+        assert_ne!(next.revision, folder.revision);
+        cache.arrive(next, id, Some(Picture::new(ImageSource::path("new"))));
+        assert_eq!(source(&mut cache, false), Some(ImageSource::path("old")));
+        assert_eq!(source(&mut cache, true), Some(ImageSource::path("new")));
+    }
+
     #[test]
     fn a_late_result_cannot_replace_a_changed_folder() {
-        let mut cache = Cache::default();
+        let mut cache = loaded();
         let folder = key("dir/one");
-        cache.lookup(folder.clone(), |_, _| true);
+        let old = Some(ImageSource::path("old"));
+        cache.invalidate(Path::new("dir"), &[updated()]);
+        assert_eq!(source(&mut cache, true), old);
         let first = cache.next;
-        cache.lookup(key("dir/two"), |_, _| true);
-        cache.invalidate(Path::new("dir"), &[Change::Removed(EntryId::of("one"))]);
-        assert!(cache.entries.contains_key(&key("dir/two")));
-        cache.lookup(folder.clone(), |_, _| true);
-        cache.arrive(folder.clone(), first, Some(Picture::new(ImageSource::path("old"))));
-        assert!(cache.lookup(folder.clone(), |_, _| unreachable!()).is_none());
+        cache.invalidate(Path::new("dir"), &[updated()]);
+        cache.arrive(folder.clone(), first, Some(Picture::new(ImageSource::path("late"))));
+        assert_eq!(source(&mut cache, true), old);
+        cache.arrive(folder.clone(), first, Some(Picture::new(ImageSource::path("late"))));
+        assert_eq!(source(&mut cache, true), old);
         cache.arrive(folder.clone(), cache.next, Some(Picture::new(ImageSource::path("new"))));
-        assert!(cache.lookup(folder.clone(), |_, _| unreachable!()).is_some());
-        cache.reset();
-        cache.lookup(folder.clone(), |next, _| {
-            assert_ne!(next.revision, folder.revision);
-            true
-        });
+        assert_eq!(source(&mut cache, true), Some(ImageSource::path("new")));
+        cache.lookup(key("dir/two"), |_, _| true, |_| true);
+        cache.invalidate(Path::new("dir"), &[Change::Removed(EntryId::of("one"))]);
+        assert!(!cache.entries.contains_key(&folder));
+        assert!(cache.entries.contains_key(&key("dir/two")));
     }
 
     #[test]
@@ -311,7 +441,7 @@ mod tests {
         let mut cache = Cache::default();
         for i in 0..CAPACITY * 2 {
             let key = key(&i.to_string());
-            cache.lookup(key.clone(), |_, _| true);
+            cache.lookup(key.clone(), |_, _| true, |_| true);
             if i % 2 == 0 {
                 cache.arrive(key, cache.next, None);
             }

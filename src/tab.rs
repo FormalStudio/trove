@@ -101,6 +101,7 @@ pub struct Tab {
     search: Entity<TextFieldState>,
     query: SharedString,
     load: Load,
+    reloading: bool,
     listing: Option<Listing>,
     events: Option<flume::Receiver<ListEvent>>,
     recent: Option<flume::Receiver<Vec<(PathBuf, Entry)>>>,
@@ -197,6 +198,7 @@ impl Tab {
             search,
             query: SharedString::default(),
             load: Load::Loading,
+            reloading: false,
             listing: None,
             events: None,
             recent: None,
@@ -402,22 +404,36 @@ impl Tab {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         crate::sysicons::reload(cx);
         let keep = self.selected();
-        let at = self.location.clone();
-        self.load(at, cx);
+        self.reloading = true;
+        self.start_listing(self.location.clone(), cx);
         self.reveal = keep.first().copied();
     }
 
     fn load(&mut self, location: Location, cx: &mut Context<Self>) {
-        self.listing = None;
-        self.events = None;
-        self.recent = None;
-        self.usage = None;
-        self.generation += 1;
+        self.clear_listing(cx);
+        self.start_listing(location, cx);
+    }
+
+    fn clear_listing(&mut self, cx: &mut Context<Self>) {
+        self.reloading = false;
         self.entries.clear();
         self.index.clear();
         self.versions.clear();
         self.paths.clear();
         self.visible.clear();
+        self.synced.1.clear();
+        for state in [&mut self.table, &mut self.grid] {
+            state.set_items(Vec::new(), cx);
+            state.scroll_to_top(cx);
+        }
+    }
+
+    fn start_listing(&mut self, location: Location, cx: &mut Context<Self>) {
+        self.listing = None;
+        self.events = None;
+        self.recent = None;
+        self.usage = None;
+        self.generation += 1;
         self.cursor = None;
         self.typed.clear();
         self.renaming = None;
@@ -430,11 +446,6 @@ impl Tab {
         self.free = None;
         self.today = Today::now();
         crate::thumbs::cancel(cx);
-        self.synced.1.clear();
-        for state in [&mut self.table, &mut self.grid] {
-            state.set_items(Vec::new(), cx);
-            state.scroll_to_top(cx);
-        }
         let generation = self.generation;
         crate::trace::mark("load");
         let me = cx.weak_entity();
@@ -516,6 +527,9 @@ impl Tab {
     // The listing's events.
 
     fn apply(&mut self, batch: Vec<ListEvent>, cx: &mut Context<Self>) -> bool {
+        if self.reloading {
+            self.clear_listing(cx);
+        }
         let mut resort = false;
         for event in batch {
             match event {
@@ -583,6 +597,9 @@ impl Tab {
     }
 
     fn apply_recent(&mut self, batch: Vec<(PathBuf, Entry)>, cx: &mut Context<Self>) {
+        if self.reloading {
+            self.clear_listing(cx);
+        }
         for (path, entry) in batch {
             self.paths.insert(entry.id, path);
             self.insert(entry);

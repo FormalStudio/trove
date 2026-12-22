@@ -239,6 +239,19 @@ fn sort_by_created_and_both_directions() {
 }
 
 #[test]
+fn reload_keeps_rows_until_the_first_listing_batch() {
+    let mut h = Harness::private();
+    let tab = h.tab();
+    let rows = tab.read(&h.cx).visible().to_vec();
+    assert!(!rows.is_empty());
+    std::fs::write(h.p("added.txt"), "").unwrap();
+    h.cx.dispatch_action(h.window.id(), &Reload);
+    assert_eq!(tab.read(&h.cx).visible(), rows);
+    h.settle();
+    assert_eq!(tab.read(&h.cx).visible().len(), rows.len() + 1);
+}
+
+#[test]
 fn type_select_takes_capitals_dashes_and_underscores() {
     let mut h = Harness::private();
     std::fs::write(h.p("snake_case.md"), "").unwrap();
