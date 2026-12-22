@@ -93,8 +93,7 @@ pub struct Root {
     show_preview: bool,
     show_hidden: bool,
     sidebar_w: f32,
-    content_w: f32,
-    drawn_preview_w: f32,
+    sidebar_collapsed: bool,
     preview_w: f32,
     chrome: Option<Chrome>,
     titles: Vec<String>,
@@ -171,8 +170,7 @@ impl Root {
             show_preview: false,
             show_hidden: prefs.show_hidden,
             sidebar_w: SIDEBAR_W,
-            content_w: 0.,
-            drawn_preview_w: 0.,
+            sidebar_collapsed: false,
             preview_w: crate::preview::PANE_W,
             chrome: None,
             titles: Vec::new(),
@@ -754,10 +752,7 @@ impl Root {
         let mut bar = toolbar();
         if adwaita {
             bar = bar.sidebar_toggle();
-            let inspector = if self.preview_visible() { self.shown_preview_w() } else { 0. };
-            if self.size.0 - self.content_w - inspector >= SIDEBAR_MIN
-                && let Some(button) = menu.take()
-            {
+            if let Some(button) = menu.take() {
                 bar = bar
                     .flexible_space()
                     .leading(text("Trove").font_weight(FontWeight::BOLD))
@@ -812,15 +807,8 @@ impl Root {
         }
     }
 
-    /// The width the files and the preview pane share. On Adwaita it is measured, since a hidden
-    /// or overlaid sidebar takes none of the window; the content's own width lags the preview
-    /// pane's by a frame, so the pane's drawn width is added back.
     fn beside_sidebar_w(&self) -> f32 {
-        if crate::theme::adwaita() && self.content_w > 0. {
-            self.content_w + self.drawn_preview_w
-        } else {
-            self.size.0 - self.sidebar_w
-        }
+        if self.sidebar_collapsed { self.size.0 } else { self.size.0 - self.sidebar_w }
     }
 
     fn preview_fits(&self) -> bool {
@@ -839,7 +827,7 @@ impl Root {
 
     /// The width the files and their header bar get between the sidebar and the preview pane.
     fn files_w(&self) -> f32 {
-        let preview = if self.show_preview { self.shown_preview_w() } else { 0. };
+        let preview = if self.preview_visible() { self.shown_preview_w() } else { 0. };
         self.beside_sidebar_w() - preview
     }
 
@@ -1041,7 +1029,6 @@ impl Root {
     }
 }
 
-/// The mouse's back and forward buttons drive the active tab's history.
 pub fn history(e: &NavigateEvent, window: &mut Window, cx: &mut App) {
     let action: &dyn Action = match e.direction {
         SwipeDirection::Back => &Back,
@@ -1061,7 +1048,6 @@ impl Render for Root {
             self.save_session(cx);
         }
         let preview_w = self.shown_preview_w();
-        self.drawn_preview_w = if self.preview_visible() { preview_w } else { 0. };
         if self.preview.read(cx).width() != preview_w {
             self.preview.update(cx, |p, cx| p.set_width(preview_w, cx));
         }
@@ -1078,18 +1064,9 @@ impl Render for Root {
                     .child(self.pathbar.clone()),
             )
         });
-        // The toolbar is built from the window's size, which a resize changes without asking
-        // this view to render.
-        let resized = cx.weak_entity();
         let content = v_flex()
             .size_full()
-            .on_resize(move |e, _, cx| {
-                let _ = resized.update(cx, |this, cx| {
-                    this.content_w = e.width;
-                    cx.notify();
-                });
-            })
-            .on_navigate(|e: &NavigateEvent, window, cx| history(e, window, cx))
+            .on_navigate(history)
             .children(tabs)
             .child(div().flex_1().min_h_0().child(self.active_tab().clone()))
             .children(path_row)
@@ -1105,6 +1082,16 @@ impl Render for Root {
                     .min_w(px(SIDEBAR_MIN))
                     .max_w(px(400.))
                     .width(px(self.sidebar_w))
+                    .collapsed(self.sidebar_collapsed)
+                    .on_collapse_change(cx.listener(|this, e: &PaneCollapsed, _, cx| {
+                        this.sidebar_collapsed = e.collapsed;
+                        cx.notify();
+                    }))
+                    .on_reveal_change(cx.listener(|this, e: &nd::components::SidebarRevealed, window, cx| {
+                        if !e.revealed {
+                            window.focus_if_lost(this.first_focus(cx));
+                        }
+                    }))
                     .on_resize(cx.listener(|this, e: &nd::components::PaneResized, _, cx| {
                         this.sidebar_w = e.width;
                         this.save_session(cx);
@@ -1134,7 +1121,7 @@ impl Render for Root {
             )
             // Over the whole window, so its scrim dims the sidebar and the toolbar too.
             .overlay(self.quicklook.clone());
-        crate::theme::framed(self.actions(root, cx))
+        self.actions(root, cx)
     }
 }
 

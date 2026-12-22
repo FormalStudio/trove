@@ -362,10 +362,6 @@ impl Render for Sidebar {
             .on_drop(move |e: &Dropped, window, cx| {
                 let _ = drop.update(cx, |this, cx| this.dropped(e, window, cx));
             });
-        div()
-            .id("places-menu")
-            .size_full()
-            .on_navigate(|e: &NavigateEvent, window, cx| crate::root::history(e, window, cx))
-            .child(tree)
+        div().id("places-menu").size_full().on_navigate(crate::root::history).child(tree)
     }
 }

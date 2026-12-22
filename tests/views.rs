@@ -391,3 +391,40 @@ fn dragged_rows_carry_their_files_out() {
     assert!(h.tab().read(&h.cx).showing_results());
     check(&h, "search results");
 }
+
+#[test]
+fn pinch_accumulates_and_cancellation_restores_the_original_zoom() {
+    let mut h = Harness::new();
+    let pinch = |h: &mut Harness, phase, scale| {
+        let files = h.node("files");
+        h.cx.emit(files, PinchEvent { position: nd::core::Point { x: 40., y: 40. }, phase, scale });
+        h.settle();
+    };
+    let zoom = |h: &Harness| h.tab().read(&h.cx).zoom();
+    let original = zoom(&h);
+    pinch(&mut h, GesturePhase::Began, 1.);
+    pinch(&mut h, GesturePhase::Changed, 1.1);
+    assert_eq!(zoom(&h), original);
+    pinch(&mut h, GesturePhase::Changed, 1.1);
+    assert_eq!(zoom(&h).list, original.list + 1);
+    pinch(&mut h, GesturePhase::Cancelled, 1.);
+    assert_eq!(zoom(&h), original);
+    h.act(GridView);
+    pinch(&mut h, GesturePhase::Began, 1.);
+    pinch(&mut h, GesturePhase::Changed, 0.75);
+    pinch(&mut h, GesturePhase::Ended, 1.);
+    assert_eq!(zoom(&h).grid, original.grid - 1);
+    assert_eq!(zoom(&h).list, original.list);
+}
+
+#[test]
+fn swiping_over_places_navigates_the_active_tab() {
+    let mut h = Harness::new();
+    h.go("Documents");
+    for (direction, path) in [(SwipeDirection::Back, ""), (SwipeDirection::Forward, "Documents")] {
+        let places = h.node("places-menu");
+        h.cx.emit(places, NavigateEvent { direction });
+        h.settle();
+        assert_eq!(h.location(), Location::Dir(h.home.join(path)));
+    }
+}

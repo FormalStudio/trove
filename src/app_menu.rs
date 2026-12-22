@@ -127,7 +127,7 @@ impl Render for PreferencesWindow {
         let content =
             v_flex().id("preferences").size_full().p(theme.spacing.lg).child(settings_form::<TroveSettings>());
         if crate::theme::adwaita() {
-            crate::theme::framed(scaffold().toolbar(toolbar().title("Preferences")).content(content))
+            scaffold().toolbar(toolbar().title("Preferences")).content(content).into_any_element()
         } else {
             content.into_any_element()
         }

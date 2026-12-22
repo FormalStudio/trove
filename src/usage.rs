@@ -281,7 +281,6 @@ impl UsageView {
     fn relist(&mut self, cx: &mut Context<Self>) {
         let rows = if self.dev { self.finds.len() } else { self.folder().map_or(0, |f| f.children.len()) } as u32;
         let generation = self.generation;
-        self.list.set_selected(Vec::new(), cx);
         self.list.set_items_versioned((0..rows).map(|i| (i, generation)), cx);
     }
 
@@ -356,20 +355,20 @@ impl UsageView {
 
     pub fn select(&mut self, child: usize, cx: &mut Context<Self>) {
         self.selected = Some(child);
-        let row = if self.dev {
-            let at = self.path_of(child).and_then(|p| Some(p.strip_prefix(&self.root).ok()?.to_path_buf()));
-            at.and_then(|at| self.finds.iter().position(|f| f.path == at))
-        } else {
-            Some(child)
-        };
-        match row {
-            Some(row) => {
-                self.list.set_selected(vec![row as u32], cx);
-                self.list.scroll_to(row as u32, Align::Center, px(0.), cx);
-            }
-            None => self.list.set_selected(Vec::new(), cx),
+        if let Some(row) = self.selected_row() {
+            self.list.scroll_to(row, Align::Center, px(0.), cx);
         }
         cx.notify();
+    }
+
+    fn selected_row(&self) -> Option<u32> {
+        let child = self.selected?;
+        if !self.dev {
+            return Some(child as u32);
+        }
+        let path = self.path_of(child)?;
+        let at = path.strip_prefix(&self.root).ok()?;
+        self.finds.iter().position(|f| f.path == at).map(|i| i as u32)
     }
 
     fn ask_trash(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -866,7 +865,8 @@ impl UsageView {
             Scan::Done => {
                 let (select, enter) = (cx.weak_entity(), cx.weak_entity());
                 let rows = list("usage-list", &self.list, cx.processor(Self::row))
-                    .selection(Selection::single())
+                    .inset()
+                    .selected_opt(self.selected_row())
                     .estimated_row_height(px(ROW_H))
                     .on_select(move |e: &SelectEvent<u32>, _, cx| {
                         let _ = select.update(cx, |this, cx| {
@@ -955,7 +955,7 @@ impl Render for UsageView {
             .child(div().flex_1().min_h_0().child(self.body(cx)))
             .child(separator())
             .child(self.legend(cx));
-        let root = scaffold()
+        scaffold()
             .key_context(crate::actions::WINDOW)
             .toolbar(toolbar)
             .content(content)
@@ -964,7 +964,6 @@ impl Render for UsageView {
                 nd::clipboard::write_text(cx, path.display().to_string());
             }))
             .on_action(cx.listener(|this, TrashMeasured(path): &TrashMeasured, _, cx| this.ask_trash(path.clone(), cx)))
-            .on_action(|_: &nd::actions::Cancel, window, cx| cx.close_window(window.id()));
-        crate::theme::framed(root)
+            .on_action(|_: &nd::actions::Cancel, window, cx| cx.close_window(window.id()))
     }
 }

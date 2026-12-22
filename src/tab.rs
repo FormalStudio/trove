@@ -150,6 +150,7 @@ pub struct Tab {
     zoom: Zoom,
     /// Ctrl+scroll not yet a whole zoom step: a trackpad sends fractions of a notch.
     zoom_scroll: f32,
+    pinch: Option<(usize, f32)>,
     /// When a single click last opened something, on the frame clock.
     tapped_at: f64,
     _clip: Subscription,
@@ -229,6 +230,7 @@ impl Tab {
             zoom,
             tapped_at: f64::NEG_INFINITY,
             zoom_scroll: 0.,
+            pinch: None,
             _clip: watch_clip,
             extras: crate::extras::TabExtras::new(cx),
         };
@@ -1468,7 +1470,7 @@ impl Render for Tab {
                 View::Columns => crate::columns::render(self, cx),
             },
         };
-        let (resize, menu, zoom) = (me.clone(), me.clone(), me);
+        let (resize, menu, zoom, pinch) = (me.clone(), me.clone(), me.clone(), me);
         let banner = (self.in_trash && !self.entries.is_empty()).then(|| {
             banner("trash-banner", "Items stay in the Trash until you empty it.").action("Empty Trash").on_action(
                 |_: &BannerActionClicked, window, cx| {
@@ -1487,6 +1489,11 @@ impl Render for Tab {
             .flex_col()
             .on_resize(move |r, _, cx| {
                 let _ = resize.update(cx, |t, cx| t.set_width(r.width, cx));
+            })
+            .on_pinch(move |e: &PinchEvent, window, cx| {
+                if let Some(Some(at)) = pinch.update(cx, |t, _| t.pinch_zoom(e)) {
+                    cx.dispatch_action(window.id(), &crate::actions::ZoomTo(at));
+                }
             })
             .on_scroll_zoom(move |e: &ScrollZoomEvent, window, cx| {
                 let Some(steps) = zoom.update(cx, |t, _| t.scroll_zoom(e.steps)) else { return };
@@ -1508,6 +1515,14 @@ impl Render for Tab {
 }
 
 impl Tab {
+    pub(crate) fn selection_mode(&self, list: List<EntryId>, state: &ListState<EntryId>) -> List<EntryId> {
+        if self.pick.as_ref().is_some_and(|p| !p.multiple) {
+            list.selected_opt(state.selected().first().copied())
+        } else {
+            list.selection(Selection::multiple())
+        }
+    }
+
     /// A listing's list: multiple selection reported back, rows dragging their paths, and drops
     /// on folders and on empty space.
     pub(crate) fn file_list(
@@ -1518,9 +1533,8 @@ impl Tab {
     ) -> List<EntryId> {
         let me = cx.weak_entity();
         let (sel, act, drop) = (me.clone(), me.clone(), me);
-        let single = self.pick.as_ref().is_some_and(|p| !p.multiple);
-        let list = list
-            .selection(if single { Selection::single() } else { Selection::multiple() })
+        let list = self
+            .selection_mode(list, state)
             .on_selection_change(move |e: &SelectionChanged<EntryId>, _, cx| {
                 let _ = sel.update(cx, |t, cx| t.on_selection_change(e, cx));
             })
@@ -1542,6 +1556,31 @@ impl Tab {
                     cx.dispatch_action(window.id(), &action);
                 }
             })
+    }
+
+    fn pinch_zoom(&mut self, event: &PinchEvent) -> Option<usize> {
+        let (current, max) = self.zoom.step_of(self.view);
+        match event.phase {
+            GesturePhase::Began => {
+                self.pinch = Some((current, 1.));
+                None
+            }
+            GesturePhase::Changed => {
+                let (start, scale) = self.pinch.as_mut()?;
+                if !event.scale.is_finite() || event.scale <= 0. {
+                    return None;
+                }
+                *scale *= event.scale;
+                let steps = scale.log(1.3).round() as isize;
+                let next = start.saturating_add_signed(steps).min(max);
+                (next != current).then_some(next)
+            }
+            GesturePhase::Ended => {
+                self.pinch = None;
+                None
+            }
+            GesturePhase::Cancelled => self.pinch.take().map(|(start, _)| start),
+        }
     }
 
     /// The whole zoom steps `steps` more of Ctrl+scroll makes, keeping the remainder.

@@ -226,23 +226,21 @@ impl Level {
         self.index = self.entries.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
         let keys: Vec<EntryId> = self.entries.iter().filter(|e| show_hidden || !e.hidden).map(|e| e.id).collect();
         self.list.set_items(keys, cx);
-        self.mark(cx);
+        self.reveal_path(cx);
     }
 
-    fn mark(&mut self, cx: &mut App) {
-        let keys: Vec<EntryId> = self.on_path.into_iter().filter(|id| self.index.contains_key(id)).collect();
-        if self.list.selected() != keys {
-            self.list.set_selected(keys.clone(), cx);
-            if let Some(id) = keys.first() {
-                self.list.scroll_to(*id, Align::Nearest, px(0.), cx);
-            }
+    fn reveal_path(&mut self, cx: &mut App) {
+        if let Some(id) = self.on_path
+            && self.list.selected().first() != Some(&id)
+        {
+            self.list.scroll_to(id, Align::Nearest, px(0.), cx);
         }
     }
 
     fn set_on_path(&mut self, id: Option<EntryId>, cx: &mut App) {
         if self.on_path != id {
             self.on_path = id;
-            self.mark(cx);
+            self.reveal_path(cx);
         }
     }
 }
@@ -449,7 +447,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         list(id.to_owned(), &level.list, move |key, w, cx| render((dir.clone(), key), w, cx))
             .inset()
             .estimated_row_height(px(tab.row_size().height))
-            .selection(Selection::single())
+            .selected_opt(level.on_path)
             .on_select(move |e: &SelectEvent<EntryId>, window, cx| {
                 let to = at.to_path_buf();
                 let key = e.key;
