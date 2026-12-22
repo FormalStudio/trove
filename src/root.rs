@@ -789,7 +789,7 @@ impl Root {
         let toolbar = if !adwaita && self.files_w() >= SEARCH_ROOM {
             toolbar.persistent_search(field)
         } else {
-            toolbar.item(field)
+            toolbar.item(field.tooltip("Search"))
         };
         // The system's inspector toggle sits over the preview pane, at the window's trailing edge.
         let toolbar = if titled {
