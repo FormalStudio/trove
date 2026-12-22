@@ -207,19 +207,11 @@ pub fn for_entry(
     let network = crate::settings::get(cx).network_thumbnails;
     let thumbs = get(cx);
     let thumb = thumbs.update(cx, |t, _| t.lookup(&path, e.file_kind, mtime, network, size));
-    let system = |cx: &mut App| crate::sysicons::icon(&path, e.is_dir(), e.file_kind, long_side, window, cx);
-    let picture = match thumb {
-        Some(thumb) => {
-            let source = ImageSource::path(thumb);
-            if matches!(e.kind, trove_fs::EntryKind::Symlink { .. })
-                && let Some(icon) = system(cx)
-            {
-                icon.with_thumbnail(source)
-            } else {
-                crate::sysicons::Picture::new(source)
-            }
-        }
-        None => system(cx)?,
+    let system = crate::sysicons::icon(&path, e.is_dir(), e.file_kind, long_side, window, cx);
+    let picture = match (thumb, system) {
+        (Some(path), Some(icon)) => icon.with_thumbnail(ImageSource::path(path)),
+        (Some(path), None) => crate::sysicons::Picture::new(ImageSource::path(path)),
+        (None, icon) => icon?,
     };
     picture.decoded(art, window, cx)
 }

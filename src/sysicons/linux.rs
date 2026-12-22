@@ -18,8 +18,20 @@ fn load(path: &Path, key: &Key) -> Option<Picture> {
         return named(path, key.kind, size, scale).map(Picture::new);
     };
     let badge = (size / 2).clamp(12, 32);
-    let emblem = file.emblems.iter().rev().find_map(|name| nd::icons::themed(name, badge, scale));
-    Some(Picture { source: ImageSource::path(file.path), emblem: emblem.map(ImageSource::path) })
+    let mut picture = Picture::new(ImageSource::path(file.path));
+    picture.add_emblems(&file.emblems, |name| nd::icons::themed(name, badge, scale).map(ImageSource::path));
+    Some(picture)
+}
+
+impl Picture {
+    fn add_emblems(&mut self, names: &[String], mut resolve: impl FnMut(&str) -> Option<ImageSource>) {
+        for name in names {
+            let slot = if name == "emblem-symbolic-link" { &mut self.link } else { &mut self.emblem };
+            if slot.is_none() {
+                *slot = resolve(name);
+            }
+        }
+    }
 }
 
 pub fn path_separator(scale: u32) -> Option<ImageSource> {
@@ -86,6 +98,15 @@ pub fn symbol(name: &'static str, fallback: Icon) -> Option<Icon> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_preserves_the_first_available_custom_emblem() {
+        let mut picture = Picture::new(ImageSource::path("folder"));
+        let names = ["missing", "favorite", "shared", "emblem-symbolic-link"].map(String::from);
+        picture.add_emblems(&names, |name| (name != "missing").then(|| ImageSource::path(name)));
+        assert_eq!(picture.emblem, Some(ImageSource::path("favorite")));
+        assert_eq!(picture.link, Some(ImageSource::path("emblem-symbolic-link")));
+    }
 
     #[test]
     fn file_cache_distinguishes_overrides_and_display_settings() {

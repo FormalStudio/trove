@@ -54,12 +54,13 @@ pub fn named(path: &Path, kind: FileKind, size: u32, window: &Window) -> Option<
 #[derive(Clone)]
 pub struct Picture {
     source: ImageSource,
+    link: Option<ImageSource>,
     emblem: Option<ImageSource>,
 }
 
 impl Picture {
     pub fn new(source: ImageSource) -> Self {
-        Self { source, emblem: None }
+        Self { source, link: None, emblem: None }
     }
 
     pub fn with_thumbnail(mut self, source: ImageSource) -> Self {
@@ -89,14 +90,19 @@ impl Picture {
 
     pub fn draw(&self, width: f32, height: f32, alt: &str) -> AnyElement {
         let art = image(self.source.clone()).contain().w(px(width)).h(px(height)).alt(alt.to_owned());
-        let Some(emblem) = &self.emblem else { return art.into_any_element() };
+        if self.link.is_none() && self.emblem.is_none() {
+            return art.into_any_element();
+        }
         let side = (width.min(height) / 2.).clamp(12., 32.);
+        let badge =
+            |source: &ImageSource| div().absolute().bottom_0().child(image(source.clone()).contain().size(px(side)));
         div()
             .relative()
             .w(px(width))
             .h(px(height))
             .child(art)
-            .child(div().absolute().left_0().bottom_0().child(image(emblem.clone()).contain().size(px(side))))
+            .when_some(self.link.as_ref(), |d, link| d.child(badge(link).left_0()))
+            .when_some(self.emblem.as_ref(), |d, emblem| d.child(badge(emblem).right_0()))
             .into_any_element()
     }
 }
