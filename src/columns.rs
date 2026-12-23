@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use nd::core::NodeId;
 use nd::prelude::*;
+use nd::theme::Ground;
 use trove_fs::{Change, Entry, EntryId, EntryKind, IdMap, ListEvent, ListOptions, Listing, SortOrder};
 
 use crate::actions::COLUMNS;
@@ -451,7 +452,7 @@ impl Tab {
         };
         let path = e.path_in(&dir);
         let thumb = crate::thumbs::for_entry(Some(path.clone()), &e, size.art, window, cx);
-        let r = row(&e, thumb, size, cx.theme());
+        let r = row(&e, thumb, size, &crate::theme::on_view(cx));
         if e.is_dir() {
             return r.into_any_element();
         }
@@ -473,8 +474,9 @@ impl Tab {
         let path = self.path_of(&id);
         let Some(e) = self.entry(&id) else { return div().into_any_element() };
         let thumb = crate::thumbs::for_entry(path, e, size.art, window, cx);
-        let r =
-            row(e, thumb, size, cx.theme()).id(crate::tab::row_id(&e.name)).when(self.is_cut(&id), |d| d.opacity(0.5));
+        let r = row(e, thumb, size, &crate::theme::on_view(cx))
+            .id(crate::tab::row_id(&e.name))
+            .when(self.is_cut(&id), |d| d.opacity(0.5));
         self.file_events(r, id, cx).into_any_element()
     }
 }
@@ -483,7 +485,7 @@ impl Tab {
 fn preview_of(tab: &mut Tab, item: Option<Item>, cx: &mut Context<Tab>) -> Option<Entity<Preview>> {
     let columns = &mut tab.extras.columns;
     if item.is_some() && columns.preview.is_none() {
-        columns.preview = Some(cx.new(Preview::new));
+        columns.preview = Some(cx.new(|cx| Preview::new(Ground::View, cx)));
     }
     let preview = columns.preview.clone()?;
     let some = item.is_some();
@@ -521,7 +523,7 @@ pub fn render_results(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyEl
     let width = if preview.is_some() { width - PREVIEW_MIN } else { width };
     let results = crate::results::render(tab, width, cx);
     let Some(preview) = preview else { return results };
-    let line = cx.theme().separator;
+    let line = crate::theme::on_view(cx).separator;
     h_flex()
         .size_full()
         .child(div().flex_1().min_w_0().h_full().border_r_1().border_color(line).child(results))
@@ -585,7 +587,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
             });
         })
         .into_any_element();
-    let separator = cx.theme().separator;
+    let separator = crate::theme::on_view(cx).separator;
     let column = |index: usize, content: AnyElement| {
         div()
             .id(format!("column-box-{index}"))

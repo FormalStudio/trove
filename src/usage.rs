@@ -480,7 +480,7 @@ impl UsageView {
 
     /// A row of the developer's view: what the folder is, where, and how much it holds.
     fn find_row(&self, i: u32, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let Some(find) = self.finds.get(i as usize) else { return div().into_any_element() };
         let name = find.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let inside = find.path.parent().map(|p| p.display().to_string()).filter(|p| !p.is_empty());
@@ -526,7 +526,7 @@ impl UsageView {
             };
             crate::sysicons::icon(&path, is_dir, kind, ICON, window, cx)?.decoded((ICON, ICON), window, cx)
         });
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let Some(folder) = self.folder() else { return div().into_any_element() };
         let Some(node) = folder.children.get(i as usize) else { return div().into_any_element() };
         let share = if folder.size > 0 { node.size as f64 / folder.size as f64 } else { 0. };
@@ -646,7 +646,7 @@ impl UsageView {
     }
 
     fn map(&mut self, cx: &mut Context<Self>) -> Div {
-        let theme = &cx.theme().on(nd::theme::Ground::View);
+        let theme = &crate::theme::on_view(cx);
         let (w, h) = self.area;
         if self.map_of != (self.generation, w, h) {
             let by = if self.dev { Colouring::Developer } else { Colouring::Extensions(&self.legend) };
@@ -702,7 +702,7 @@ impl UsageView {
     }
 
     fn crumb_bar(&self, cx: &mut Context<Self>) -> Div {
-        let theme = &cx.theme().on(nd::theme::Ground::View);
+        let theme = &crate::theme::on_view(cx);
         let names = self.crumbs();
         let last = names.len() - 1;
         let mut bar = h_flex()
@@ -748,7 +748,7 @@ impl UsageView {
     }
 
     fn legend(&self, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let key = |color: Hsla, label: String, bytes: Option<u64>| {
             h_flex()
                 .gap(theme.spacing.xs)
@@ -815,7 +815,7 @@ impl UsageView {
     }
 
     fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let name = title_of(&self.root);
         match &self.scan {
             Scan::Running(p) => {
@@ -843,7 +843,7 @@ impl UsageView {
             }
             Scan::Done if self.dev && self.finds.is_empty() => {
                 let map = self.map(cx);
-                let theme = cx.theme();
+                let theme = &crate::theme::on_view(cx);
                 let map = div().flex_1().min_w_0().h_full().p(theme.spacing.sm).child(map);
                 let none = status_page("Nothing to rebuild")
                     .id("usage-no-finds")

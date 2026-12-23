@@ -552,7 +552,7 @@ impl Tab {
                 .and_then(|picture| picture.decoded((size.art, size.art), window, cx)),
             _ => None,
         };
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let Some(row) = self.extras.results.by_id.get(&id) else { return div().into_any_element() };
         let quiet = |s: String| {
             text(s)
@@ -589,7 +589,7 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
         tab.extras.results.list.invalidate_all(cx);
     }
     let index = crate::search::get(cx).index_state();
-    let theme = cx.theme();
+    let theme = &crate::theme::on_view(cx);
     let me = cx.weak_entity();
     let home = crate::env::get().home.clone();
     let folder = match tab.location() {
@@ -720,7 +720,7 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
 /// One quiet line while it matters: the index still being built, or a live walk of a network
 /// folder.
 fn state_line(scope: &Path, home: &Path, done: Option<Done>, index: &IndexState, cx: &App) -> Option<AnyElement> {
-    let theme = cx.theme();
+    let theme = &crate::theme::on_view(cx);
     let remote = trove_fs::is_network_path(scope, &crate::env::volumes());
     let message = if remote {
         Some(if done.is_some_and(|d| d.truncated) {

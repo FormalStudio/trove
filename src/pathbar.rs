@@ -414,7 +414,7 @@ impl PathBar {
     /// wide each crumb is.
     fn measuring(&self, segments: &[Segment], window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let weak = cx.weak_entity();
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let chevron = || separator(theme.text.tertiary, window);
         let gap = f32::from(theme.spacing.xs);
         let last = segments.len().saturating_sub(1);
@@ -494,7 +494,7 @@ impl Render for PathBar {
         let fit = self.width.zip(measured).zip(self.more).map(|((bar, crumbs), more)| Fit { bar, crumbs, more });
         // AT-SPI exposes the clipped measurement buttons while they are mounted.
         let measuring = (segments.len() > 1 && fit.is_none()).then(|| self.measuring(&segments, window, cx));
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let (shown, folded) = fold(&segments, fit.as_ref());
         let last = segments.len().saturating_sub(1);
         let resized = cx.weak_entity();

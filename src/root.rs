@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use nd::core::WindowId;
 use nd::prelude::*;
+use nd::theme::Ground;
 
 use crate::actions::*;
 use crate::icons;
@@ -169,7 +170,7 @@ impl Root {
             sidebar,
             pathbar,
             status: cx.new(|cx| StatusBar::new(window.id(), cx)),
-            preview: cx.new(Preview::new),
+            preview: cx.new(|cx| Preview::new(Ground::SecondarySidebar, cx)),
             quicklook: cx.new(crate::quicklook::QuickLook::new),
             preview_choice: None,
             show_hidden: prefs.show_hidden,
