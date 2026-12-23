@@ -1303,7 +1303,7 @@ impl Tab {
         // The grid fills a selected cell whole; a lit tile covers that with the listing's own
         // background and draws Finder's selection instead: a plate behind the picture and the
         // name on an accent pill.
-        let tile = div().id(row_id(&e.name)).w_full().h(px(size.tile.1)).when(lit, |d| d.bg(theme.surface.base)).child(
+        let tile = div().id(row_id(&e.name)).w_full().h(px(size.tile.1)).when(lit, |d| d.bg(theme.surface.view)).child(
             v_flex()
                 .size_full()
                 .items_center()

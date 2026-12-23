@@ -583,7 +583,7 @@ pub fn art(
                 .rounded(theme.radius.md)
                 .border_1()
                 .border_color(theme.border.subtle)
-                .bg(theme.surface.base)
+                .bg(theme.surface.view)
                 .overflow_hidden()
                 .child(text.clone())
                 .into_any_element()

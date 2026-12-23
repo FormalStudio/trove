@@ -1133,6 +1133,7 @@ impl Render for Root {
                     .child(self.sidebar.clone()),
             )
             .content(content)
+            .content_on_view_ground()
             .inspector(
                 inspector()
                     .resizable()

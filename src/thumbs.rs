@@ -247,7 +247,7 @@ pub fn tile_art(
     let plate = div()
         .p(theme.spacing.xs)
         .rounded(theme.radius.md)
-        .when(lit, |d| d.bg(theme.pressed(theme.surface.base)))
+        .when(lit, |d| d.bg(theme.pressed(theme.surface.view)))
         .child(art);
     div().flex_1().w_full().flex().items_center().justify_center().child(plate).into_any_element()
 }

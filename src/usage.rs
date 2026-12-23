@@ -599,7 +599,7 @@ impl UsageView {
             .w(px(c.rect.w))
             .h(px(c.rect.h))
             .border_1()
-            .border_color(theme.surface.base)
+            .border_color(theme.surface.view)
             .hover(|s| s.border_color(theme.text.primary))
             .when(self.selected == Some(child), |d| d.border_2().border_color(theme.accent))
             .on_hover(move |over: &bool, _, cx| {
@@ -657,7 +657,7 @@ impl UsageView {
             self.map_of = (self.generation, w, h);
         }
         let fills = self.map.clone();
-        let (frame, frame_odd, closed) = (theme.surface.raised, theme.surface.base, theme.border.strong);
+        let (frame, frame_odd, closed) = (theme.surface.raised, theme.surface.view, theme.border.strong);
         let drawing = canvas(move |_, paint, _| {
             for f in &fills.fills {
                 let color = match f.paint {

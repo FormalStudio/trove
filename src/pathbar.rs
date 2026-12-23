@@ -503,7 +503,7 @@ impl Render for PathBar {
             .when(crate::theme::adwaita(), |d| {
                 d.h(theme.control.regular)
                     .rounded(theme.radius.md)
-                    .bg(theme.hover(theme.surface.base))
+                    .bg(theme.hover(theme.surface.view))
                     .px(theme.spacing.sm)
             })
             .min_w(px(120.))
