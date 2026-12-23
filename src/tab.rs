@@ -12,8 +12,7 @@ use nd::core::WindowId;
 use nd::prelude::*;
 use nd::virtual_list::{List, RowDropped, SelectionChanged};
 use trove_fs::{
-    Change, Entry, EntryId, EntryKind, IdMap, IdSet, ListError, ListEvent, ListOptions, Listing, Meta, SortKey,
-    SortOrder, Usage,
+    Change, Entry, EntryId, EntryKind, IdMap, IdSet, ListError, ListEvent, Listing, Meta, SortKey, SortOrder, Usage,
 };
 
 use crate::actions::{DRAG_FILES, DropOnto, FILES, OpenPlaceInNewTab, RENAMING};
@@ -405,13 +404,13 @@ impl Tab {
         crate::sysicons::reload(cx);
         let keep = self.selected();
         self.reloading = true;
-        self.start_listing(self.location.clone(), cx);
+        self.start_listing(self.location.clone(), None, cx);
         self.reveal = keep.first().copied();
     }
 
     fn load(&mut self, location: Location, cx: &mut Context<Self>) {
         self.clear_listing(cx);
-        self.start_listing(location, cx);
+        self.start_listing(location, None, cx);
     }
 
     fn clear_listing(&mut self, cx: &mut Context<Self>) {
@@ -428,7 +427,7 @@ impl Tab {
         }
     }
 
-    fn start_listing(&mut self, location: Location, cx: &mut Context<Self>) {
+    fn start_listing(&mut self, location: Location, existing: Option<crate::columns::Level>, cx: &mut Context<Self>) {
         self.listing = None;
         self.events = None;
         self.recent = None;
@@ -451,11 +450,19 @@ impl Tab {
         let me = cx.weak_entity();
         match &location {
             Location::Dir(dir) => {
-                let listing = trove_fs::list(dir.clone(), ListOptions { show_hidden: self.show_hidden });
+                let listing = if let Some(level) = existing {
+                    self.entries = level.entries;
+                    self.index = level.index;
+                    self.load = level.load;
+                    self.extras.columns.current = level.list;
+                    self.extras.columns.current.set_selected(Vec::new(), cx);
+                    self.extras.columns.current.invalidate_all(cx);
+                    self.refresh(cx);
+                    level.listing
+                } else {
+                    crate::columns::watch(dir.clone(), self.show_hidden, me.clone())
+                };
                 self.events = Some(listing.events.clone());
-                pump(listing.events.clone(), me.clone(), move |tab: &mut Tab, batch, cx| {
-                    tab.generation == generation && crate::trace::timed("apply", || tab.apply(batch, cx))
-                });
                 self.listing = Some(listing);
                 let usage = crate::env::usage(dir.clone(), Duration::from_secs(2));
                 self.usage = Some(usage.clone());
@@ -525,6 +532,23 @@ impl Tab {
     }
 
     // The listing's events.
+
+    pub(crate) fn receive_listing(
+        &mut self,
+        rx: &flume::Receiver<ListEvent>,
+        batch: Vec<ListEvent>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.events.as_ref().is_some_and(|current| current.same_channel(rx)) {
+            return crate::trace::timed("apply", || self.apply(batch, cx));
+        }
+        let sort = self.sort();
+        let found = self.extras.columns.receive(rx, batch, self.show_hidden, sort, cx);
+        if found {
+            cx.notify();
+        }
+        found
+    }
 
     fn apply(&mut self, batch: Vec<ListEvent>, cx: &mut Context<Self>) -> bool {
         if self.reloading {
@@ -2031,10 +2055,28 @@ impl Tab {
         if to == self.location {
             return;
         }
+        let existing = match (self.location.dir(), to.dir(), self.listing.take()) {
+            (Some(from), Some(dest), Some(listing)) => {
+                let fresh = ListState::new(cx).estimated_row_height(px(self.row_size().height));
+                let mut list = std::mem::replace(&mut self.extras.columns.current, fresh);
+                list.invalidate_all(cx);
+                let old = crate::columns::Level {
+                    dir: from.into(),
+                    entries: std::mem::take(&mut self.entries),
+                    index: std::mem::take(&mut self.index),
+                    list,
+                    listing,
+                    load: self.load.clone(),
+                    on_path: self.cursor,
+                };
+                self.extras.columns.exchange(dest, old)
+            }
+            _ => None,
+        };
         self.location = to.clone();
-        self.load(to, cx);
         self.reveal = select;
-        self.apply_reveal(cx);
+        self.clear_listing(cx);
+        self.start_listing(to, existing, cx);
     }
 
     /// Whether `path` is in the listing, and if so whether it is a folder.

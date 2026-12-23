@@ -5,20 +5,19 @@
 //! columns changes the tab's folder without adding to its history. The columns scroll sideways
 //! from the start folder on, the keyboard's column and what follows it kept in view.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use nd::prelude::*;
-use trove_fs::{Change, Entry, EntryId, EntryKind, ListEvent, ListOptions, Listing, SortOrder};
+use trove_fs::{Change, Entry, EntryId, EntryKind, IdMap, ListEvent, ListOptions, Listing, SortOrder};
 
 use crate::actions::COLUMNS;
 use crate::icons;
 use crate::location::Location;
 use crate::preview::{Item, Preview};
 use crate::pump::pump;
-use crate::tab::Tab;
+use crate::tab::{Load, Tab};
 use crate::zoom::{RowSize, Zoom};
 
 const COLUMN_W: f32 = 220.;
@@ -38,21 +37,36 @@ pub struct Columns {
     levels: Vec<Level>,
     child: Option<Level>,
     preview: Option<Entity<Preview>>,
-    /// What the last frame showed past the start: the tab's folder, the folder under the
-    /// cursor and the file previewed. A change scrolls the end of the row into view.
+    /// The tab's folder, the folder under the cursor and the file previewed, as last drawn. A
+    /// change scrolls the end of the row into view.
     shown: Option<(PathBuf, Option<PathBuf>, Option<PathBuf>)>,
+    reveal: Reveal,
 }
 
-struct Level {
-    dir: Arc<Path>,
-    entries: Vec<Entry>,
-    index: HashMap<EntryId, usize>,
-    list: ListState<EntryId>,
-    events: Option<flume::Receiver<ListEvent>>,
-    _listing: Option<Listing>,
+/// A scroll to the end of the row, in two frames: the first lays the new column out, and nd
+/// takes the row's new scroll range from it only as it builds the next. A scroll asked for
+/// after one frame alone stops at the old range.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Reveal {
+    turn: usize,
+    laid_out: bool,
+}
+
+impl Reveal {
+    fn again(&mut self) {
+        *self = Self { turn: self.turn + 1, laid_out: false };
+    }
+}
+
+pub(crate) struct Level {
+    pub dir: Arc<Path>,
+    pub entries: Vec<Entry>,
+    pub index: IdMap<usize>,
+    pub list: ListState<EntryId>,
+    pub listing: Listing,
+    pub load: Load,
     /// The entry on the way down to the tab's folder, or under the cursor.
-    on_path: Option<EntryId>,
-    done: bool,
+    pub on_path: Option<EntryId>,
 }
 
 impl Columns {
@@ -63,6 +77,7 @@ impl Columns {
             child: None,
             preview: None,
             shown: None,
+            reveal: Reveal::default(),
         }
     }
 
@@ -105,6 +120,34 @@ impl Columns {
         }
     }
 
+    /// Move the entire list with its directory. The old active column can become an
+    /// ancestor or the child. `sync` prunes it if the new path goes elsewhere.
+    pub(crate) fn exchange(&mut self, to: &Path, old: Level) -> Option<Level> {
+        let next = if self.child.as_ref().is_some_and(|c| &*c.dir == to) {
+            self.child.take()
+        } else {
+            self.levels.iter().position(|l| &*l.dir == to).map(|p| self.levels.remove(p))
+        };
+        self.levels.push(old);
+        next
+    }
+
+    pub(crate) fn receive(
+        &mut self,
+        rx: &flume::Receiver<ListEvent>,
+        batch: Vec<ListEvent>,
+        show_hidden: bool,
+        sort: SortOrder,
+        cx: &mut App,
+    ) -> bool {
+        let Some(level) = self.levels.iter_mut().chain(self.child.as_mut()).find(|l| l.listing.events.same_channel(rx))
+        else {
+            return false;
+        };
+        level.apply(batch, show_hidden, sort, cx);
+        true
+    }
+
     /// Redraws the rows of the columns above and below the tab's own whose thumbnail arrived;
     /// the tab's own column is the tab's listing, which redraws its own.
     pub fn thumbnails_arrived(&mut self, paths: &[PathBuf], cx: &mut App) {
@@ -122,10 +165,8 @@ impl Columns {
         for level in self.levels.iter_mut().chain(self.child.as_mut()) {
             // nd-allow(clock-in-ui): a test drain's deadline, run with no executor
             let deadline = std::time::Instant::now() + timeout;
-            while let Some(rx) = level.events.clone() {
-                if level.done {
-                    break;
-                }
+            let rx = level.listing.events.clone();
+            while !matches!(level.load, Load::Complete | Load::Failed(_)) {
                 // nd-allow(clock-in-ui): as above
                 let left = deadline.saturating_duration_since(std::time::Instant::now());
                 let Ok(first) = rx.recv_timeout(left) else { break };
@@ -148,29 +189,15 @@ impl Columns {
 impl Level {
     fn new(dir: &Path, show_hidden: bool, me: WeakEntity<Tab>, cx: &mut Context<Tab>) -> Self {
         let dir: Arc<Path> = Arc::from(dir);
-        let listing = trove_fs::list(dir.to_path_buf(), ListOptions { show_hidden });
-        let events = listing.events.clone();
-        let at = dir.clone();
-        pump(events.clone(), me, move |tab: &mut Tab, batch, cx| {
-            let (show_hidden, sort) = (tab.show_hidden(), tab.sort());
-            match tab.extras.columns.level_mut(&at) {
-                Some(level) => {
-                    level.apply(batch, show_hidden, sort, cx);
-                    cx.notify();
-                    true
-                }
-                None => false,
-            }
-        });
+        let listing = watch(dir.to_path_buf(), show_hidden, me);
         Self {
             dir,
             entries: Vec::new(),
-            index: HashMap::new(),
+            index: IdMap::default(),
             list: ListState::new(cx).estimated_row_height(px(Zoom::default().file_row().height)),
-            events: Some(events),
-            _listing: Some(listing),
+            listing,
             on_path: None,
-            done: false,
+            load: Load::Loading,
         }
     }
 
@@ -215,8 +242,10 @@ impl Level {
                         }
                     }
                 }
-                ListEvent::Complete | ListEvent::Error(_) => self.done = true,
-                ListEvent::Listed { .. } | ListEvent::Slow => {}
+                ListEvent::Complete => self.load = Load::Complete,
+                ListEvent::Listed { .. } => self.load = Load::Listed,
+                ListEvent::Error(e) => self.load = Load::Failed(e),
+                ListEvent::Slow => {}
             }
         }
         self.order(show_hidden, sort, cx);
@@ -244,6 +273,15 @@ impl Level {
             self.reveal_path(cx);
         }
     }
+}
+
+/// One pump per directory, even when a click changes which column owns the keyboard.
+/// Match the channel rather than the path, since a reload replaces the watcher in place.
+pub(crate) fn watch(dir: PathBuf, show_hidden: bool, me: WeakEntity<Tab>) -> Listing {
+    let listing = trove_fs::list(dir, ListOptions { show_hidden });
+    let rx = listing.events.clone();
+    pump(rx.clone(), me, move |tab, batch, cx| tab.receive_listing(&rx, batch, cx));
+    listing
 }
 
 fn id_of(name: &std::ffi::OsStr) -> EntryId {
@@ -416,19 +454,37 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         file_path,
     );
     if tab.extras.columns.shown.as_ref() != Some(&shown) {
-        let end = match &shown {
-            (_, _, Some(_)) => PREVIEW_ID.to_owned(),
-            (_, Some(_), _) => format!("{NEXT}-box"),
-            _ => format!("{CURRENT}-box"),
-        };
-        reveal(tab, end);
         tab.extras.columns.shown = Some(shown);
+        tab.extras.columns.reveal.again();
     }
-
+    let depth = tab.extras.columns.levels.len();
+    let end = if file.is_some() {
+        PREVIEW_ID.to_owned()
+    } else {
+        format!("column-box-{}", depth + usize::from(tab.extras.columns.child.is_some()))
+    };
+    let reveal = tab.extras.columns.reveal;
+    let (laid, resized_row) = (me.clone(), me.clone());
+    // Mounted anew for each frame waited on: its size report says that frame is laid out.
+    let marker = div()
+        .id(format!("columns-reveal-{}-{}", reveal.turn, reveal.laid_out))
+        .absolute()
+        .size(px(1.))
+        .on_resize(move |_, window, cx| {
+            window.scroll_into_view(cx, &end);
+            let _ = laid.update(cx, |t, cx| {
+                let now = &mut t.extras.columns.reveal;
+                if *now == reveal && !now.laid_out {
+                    now.laid_out = true;
+                    cx.notify();
+                }
+            });
+        })
+        .into_any_element();
     let separator = cx.theme().separator;
-    let column = |id: &str, content: AnyElement| {
+    let column = |index: usize, content: AnyElement| {
         div()
-            .id(format!("{id}-box"))
+            .id(format!("column-box-{index}"))
             .flex_shrink_0()
             .w(px(COLUMN_W))
             .h_full()
@@ -473,15 +529,15 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     let mut row_items: Vec<AnyElement> = Vec::new();
     for (i, level) in tab.extras.columns.levels.iter().enumerate() {
         let id = format!("column-{i}");
-        row_items.push(column(&id, level_list(level, &id, me.clone(), cx)));
+        row_items.push(column(i, level_list(level, &id, me.clone(), cx)));
     }
     let current = list(CURRENT, &tab.extras.columns.current, cx.processor(Tab::current_row))
         .inset()
         .estimated_row_height(px(tab.row_size().height));
     let current = tab.file_list(current, &tab.extras.columns.current, cx).into_any_element();
-    row_items.push(column(CURRENT, current));
+    row_items.push(column(depth, current));
     if let Some(child) = &tab.extras.columns.child {
-        row_items.push(column(NEXT, level_list(child, NEXT, me.clone(), cx)));
+        row_items.push(column(depth + 1, level_list(child, NEXT, me.clone(), cx)));
     }
     if file.is_some()
         && let Some(preview) = &tab.extras.columns.preview
@@ -512,23 +568,19 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     }
     h_flex()
         .id("columns")
+        .on_resize(move |_, _, cx| {
+            let _ = resized_row.update(cx, |t, cx| {
+                t.extras.columns.reveal.again();
+                cx.notify();
+            });
+        })
         .when(tab.renaming().is_none(), |d| d.key_context(COLUMNS))
         .size_full()
         // nd-allow(scroll-list): one column per folder from the start folder down, a handful
         .overflow_x_scroll()
         .children(row_items)
+        .child(marker)
         .into_any_element()
-}
-
-/// Scrolls the column row to `id` once the frame being built has laid it out.
-fn reveal(tab: &Tab, id: String) {
-    let Some(window) = tab.window_id() else { return };
-    if !crate::pump::live() {
-        return;
-    }
-    nd::system::spawn(async {}, move |_, cx| {
-        cx.scroll_into_view(window, &id);
-    });
 }
 
 impl Tab {

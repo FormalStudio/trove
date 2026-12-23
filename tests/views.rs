@@ -430,3 +430,76 @@ fn swiping_over_places_navigates_the_active_tab() {
         assert_eq!(h.location(), Location::Dir(h.home.join(path)));
     }
 }
+
+#[test]
+fn clicking_between_columns_keeps_each_folders_list_and_scroll_anchor() {
+    use nd::virtual_list::{ListHandle, ListProps};
+
+    let mut h = Harness::with(|home| {
+        for n in 0..80 {
+            fs::create_dir_all(home.join(format!("Library/Album {n}"))).unwrap();
+            fs::create_dir_all(home.join(format!("Library/Album 30/Photo {n}"))).unwrap();
+        }
+    });
+    h.go("Library");
+    h.act(ColumnsView);
+    let list = |h: &mut Harness, name: &str| -> ListHandle {
+        let node = h.node(name);
+        h.cx.backend().props(node).unwrap().downcast_ref::<ListProps>().unwrap().handle.clone()
+    };
+    let click = |h: &mut Harness, name: &str, index: usize| {
+        let handle = list(h, name);
+        let row = handle.0.borrow().ids()[index];
+        let node = h.node(name);
+        h.cx.emit(node, RowsSelected { rows: vec![row], cursor: Some(row) });
+    };
+    let scroll = |handle: &ListHandle, offset| {
+        let mut core = handle.0.borrow_mut();
+        core.set_viewport(220., 500.);
+        core.scroll_to_offset(offset);
+        assert_eq!(core.scroll_top(), offset);
+    };
+    let library = list(&mut h, "files-columns");
+    scroll(&library, 1100.);
+    click(&mut h, "files-columns", 30);
+    h.settle();
+    let album = list(&mut h, "column-next");
+    scroll(&album, 660.);
+    click(&mut h, "column-next", 20);
+    assert_eq!(h.tab().read(&h.cx).selected_names(), ["Photo 20"], "selection is ready on the click frame");
+    assert_eq!(list(&mut h, "files-columns"), album);
+    assert_eq!(list(&mut h, "column-1"), library);
+    h.settle();
+    assert_eq!(h.tab().read(&h.cx).column_view().child(), Some(h.home.join("Library/Album 30/Photo 20")));
+    assert_eq!(library.0.borrow().scroll_top(), 1100.);
+    assert_eq!(album.0.borrow().scroll_top(), 660.);
+    click(&mut h, "column-1", 30);
+    h.settle();
+    assert_eq!(list(&mut h, "files-columns"), library);
+    assert_eq!(list(&mut h, "column-next"), album);
+    assert_eq!(album.0.borrow().scroll_top(), 660.);
+    assert_eq!(library.0.borrow().scroll_top(), 1100.);
+}
+
+/// nd takes the row's new scroll range one frame after a column is laid out, so the reveal
+/// goes on to a second frame each time the last column changes.
+#[test]
+fn opening_a_column_reveals_it_on_the_frame_after_its_layout() {
+    let mut h = Harness::with(|home| fs::create_dir_all(home.join("Library/Album/Photos/Raw")).unwrap());
+    h.go("Library");
+    h.act(ColumnsView);
+    let marker = |h: &mut Harness| {
+        let tree = h.cx.semantic_tree().snapshot();
+        let at = tree.find("columns-reveal-").expect("the reveal marker");
+        tree[at..].split(']').next().unwrap().to_owned()
+    };
+    let mut last = marker(&mut h);
+    for name in ["Album", "Photos", "Raw"] {
+        h.select(&[name]);
+        let now = marker(&mut h);
+        assert_ne!(now, last, "{name}");
+        assert!(now.ends_with("-true"), "{name}: {now}");
+        last = now;
+        h.act(MoveRight);
+    }
+}
