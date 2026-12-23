@@ -181,11 +181,11 @@ fn real_docs_images() {
     assert_preview_over_main(&compositor, app.pid(), "Fjord.png");
     grab("quicklook");
 
-    keys("space ctrl-3", 1500);
+    keys("space ctrl-3 ctrl-i", 1500);
     grab("columns");
 
     // The gallery's search, switched to all of Home.
-    keys("ctrl-1 ctrl-f", 400);
+    keys("ctrl-i ctrl-1 ctrl-f", 400);
     app.get_by_test_id("search").type_text("re").unwrap();
     std::thread::sleep(Duration::from_millis(600));
     app.get_by_test_id("search-scope-switch").fill("Home").unwrap();

@@ -121,6 +121,11 @@ impl Rig {
         self.settle();
     }
 
+    fn toggle_preview(&mut self) {
+        let window = self.window;
+        self.with_app(|app| app.dispatch_action(window, &trove::actions::TogglePreview));
+    }
+
     fn resize(&mut self, width: f32) {
         let was = self.bounds("columns").size.width;
         let handle = self.host.window_handle(self.window).unwrap();
@@ -233,4 +238,57 @@ fn a_new_width_keeps_the_last_column_in_view_and_a_row_scrolled_back_where_it_is
     assert_eq!(rig.left("column-box-0"), 0., "a wider window");
     rig.resize(WIDTH - 240.);
     assert_eq!(rig.left("column-box-0"), 0., "a narrower window");
+}
+
+/// Four folders down with a file in the last, more columns than the row has room for.
+fn deep_file() -> Rig {
+    let mut rig = Rig::library(|library| {
+        fs::create_dir_all(library.join("Album/One/Deep/Deeper")).unwrap();
+        fs::write(library.join("Album/One/Deep/Deeper/notes.txt"), "notes").unwrap();
+    });
+    for name in ["Album", "One", "Deep", "Deeper"] {
+        rig.with_tab(|t, cx| t.select_names(&[name], cx));
+        rig.key("right");
+    }
+    rig.with_tab(|t, cx| t.select_names(&["notes.txt"], cx));
+    rig
+}
+
+#[test]
+fn the_preview_button_adds_and_takes_the_last_column() {
+    let mut rig = deep_file();
+    let files = "column-box-5";
+    assert!(rig.node("column-preview").is_none());
+    rig.assert_shows(files);
+    rig.toggle_preview();
+    rig.assert_shows("column-preview");
+    let row = rig.bounds("columns").size.width;
+    assert!((row - (WIDTH - rig.bounds("columns").origin.x)).abs() < 2., "no pane takes from the row's {row}");
+    rig.toggle_preview();
+    assert!(rig.node("column-preview").is_none());
+    rig.assert_shows(files);
+    let end = rig.left(files) + rig.bounds(files).size.width;
+    assert!((end - row).abs() < 2., "the files' column ends the row again, at {end} of {row}");
+}
+
+#[test]
+fn taking_the_preview_away_leaves_a_row_scrolled_back_where_it_is() {
+    let mut rig = deep_file();
+    rig.toggle_preview();
+    let window = rig.window;
+    assert!(rig.with_app(|app| app.scroll_into_view(window, "column-box-0")));
+    assert_eq!(rig.left("column-box-0"), 0.);
+    rig.toggle_preview();
+    assert_eq!(rig.left("column-box-0"), 0.);
+    rig.toggle_preview();
+    rig.assert_shows("column-preview");
+}
+
+#[test]
+fn in_a_narrow_window_the_button_still_works_the_column() {
+    let mut rig = deep_file();
+    rig.resize(520.);
+    rig.toggle_preview();
+    rig.assert_shows("column-preview");
+    assert!(!rig.host.read(|app| rig.root.read(app).quicklook().read(app).is_open()), "no Quick Look in its place");
 }

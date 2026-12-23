@@ -1000,7 +1000,6 @@ impl Tab {
         }
         self.table_width = width;
         self.table.invalidate_all(cx);
-        self.extras.results.list.invalidate_all(cx);
         cx.notify();
     }
 
@@ -1503,6 +1502,9 @@ impl Render for Tab {
         let theme = cx.theme();
         let me = cx.weak_entity();
         let body: AnyElement = match &self.load {
+            _ if self.extras.results.shown() && self.view == View::Columns => {
+                crate::columns::render_results(self, width, cx)
+            }
             _ if self.extras.results.shown() => crate::results::render(self, width, cx),
             Load::Failed(e) => self.failure(e),
             Load::Slow => h_flex()

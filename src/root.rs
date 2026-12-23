@@ -785,7 +785,7 @@ impl Root {
         } else {
             toolbar.hide_title().flexible_item(self.pathbar.clone())
         };
-        let toolbar = if !adwaita && self.files_w() >= VIEW_ROOM {
+        let toolbar = if !adwaita && self.files_w(cx) >= VIEW_ROOM {
             toolbar.item(self.view_switch())
         } else {
             toolbar.item(self.view_menu())
@@ -793,15 +793,15 @@ impl Root {
         // A header too narrow for the field keeps libadwaita's search toggle instead, its bar
         // opening under the header (Ctrl+F opens it too).
         let toolbar = group(toolbar);
-        let toolbar = if !adwaita && self.files_w() >= SEARCH_ROOM {
+        let toolbar = if !adwaita && self.files_w(cx) >= SEARCH_ROOM {
             toolbar.persistent_search(field)
         } else {
             toolbar.item(field.tooltip("Search"))
         };
         // The system's inspector toggle sits over the preview pane, at the window's trailing edge.
-        let toolbar = if titled {
+        let toolbar = if titled && !self.in_columns(cx) {
             toolbar.inspector_toggle()
-        } else if !self.preview_fits() {
+        } else if !self.in_columns(cx) && !self.preview_fits() {
             toolbar
         } else {
             toolbar.item(
@@ -825,8 +825,14 @@ impl Root {
         !crate::theme::adwaita() || self.beside_sidebar_w() >= crate::preview::PANE_MIN + ADWAITA_CONTENT_MIN
     }
 
-    fn preview_visible(&self) -> bool {
-        self.show_preview && self.preview_fits()
+    fn in_columns(&self, cx: &App) -> bool {
+        self.active_tab().read(cx).view() == View::Columns
+    }
+
+    /// Whether the preview pane shows. The columns view never has it: there the preview is the
+    /// row's last column, under the same button.
+    fn preview_visible(&self, cx: &App) -> bool {
+        self.show_preview && self.preview_fits() && !self.in_columns(cx)
     }
 
     /// The preview pane's width as drawn: it gives up its own width, down to its least, before
@@ -836,8 +842,8 @@ impl Root {
     }
 
     /// The width the files and their header bar get between the sidebar and the preview pane.
-    fn files_w(&self) -> f32 {
-        let preview = if self.preview_visible() { self.shown_preview_w() } else { 0. };
+    fn files_w(&self, cx: &App) -> f32 {
+        let preview = if self.preview_visible(cx) { self.shown_preview_w() } else { 0. };
         self.beside_sidebar_w() - preview
     }
 
@@ -900,7 +906,7 @@ impl Root {
             .on_action(cx.listener(|this, _: &ListView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::List, cx))))
             .on_action(cx.listener(|this, _: &GridView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::Grid, cx))))
             .on_action(cx.listener(|this, _: &TogglePreview, window, cx| {
-                if !this.preview_fits() {
+                if !this.in_columns(cx) && !this.preview_fits() {
                     let tab = this.active_tab().clone();
                     this.quicklook.update(cx, |q, cx| q.toggle(&tab, window, cx));
                     return;
@@ -1066,6 +1072,12 @@ impl Render for Root {
         if self.preview.read(cx).width() != preview_w {
             self.preview.update(cx, |p, cx| p.set_width(preview_w, cx));
         }
+        let show_preview = self.show_preview;
+        self.active_tab().clone().update(cx, |t, cx| {
+            if t.extras.columns.set_show_preview(show_preview) {
+                cx.notify();
+            }
+        });
         let tabs = (self.tabs.len() > 1).then(|| self.tab_strip(cx));
         let path_row = titled_toolbar().then(|| {
             let theme = cx.theme();
@@ -1126,13 +1138,17 @@ impl Render for Root {
                         this.save_session(cx);
                         cx.notify();
                     }))
-                    .collapsed(!self.preview_visible())
+                    .collapsed(!self.preview_visible(cx))
                     .on_collapse_change(cx.listener(|this, e: &PaneCollapsed, _, cx| {
+                        // Entering the columns view collapses the pane and leaves the preview on.
+                        if this.in_columns(cx) {
+                            return;
+                        }
                         this.show_preview = !e.collapsed;
                         this.save_session(cx);
                         cx.notify();
                     }))
-                    .child(crate::preview::pane(&self.preview, self.preview_visible(), cx)),
+                    .child(crate::preview::pane(&self.preview, self.preview_visible(cx), cx)),
             );
         self.actions(root, cx)
     }

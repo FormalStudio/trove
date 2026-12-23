@@ -81,6 +81,8 @@ pub struct Results {
     hint: bool,
     typed: String,
     typed_at: f64,
+    /// The table's width as last drawn.
+    width: f32,
 }
 
 impl Results {
@@ -102,6 +104,7 @@ impl Results {
             hint: false,
             typed: String::new(),
             typed_at: f64::NEG_INFINITY,
+            width: 0.,
         }
     }
 
@@ -582,6 +585,9 @@ impl Tab {
 
 /// The results in place of the listing: the scope switch and a quiet state line over the table.
 pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
+    if std::mem::replace(&mut tab.extras.results.width, width) != width {
+        tab.extras.results.list.invalidate_all(cx);
+    }
     let index = crate::search::get(cx).index_state();
     let theme = cx.theme();
     let me = cx.weak_entity();

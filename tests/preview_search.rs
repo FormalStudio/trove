@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use nd::components::PaneProps;
 use nd::prelude::gpui::Keystroke;
 use nd::prelude::*;
 use nd::test::{Size, TestApp, TextProps, by_test_id};
@@ -152,6 +153,15 @@ impl Harness {
     }
 }
 
+/// Whether the pane beside the files shows, and whether the columns' last column does.
+fn previews(h: &mut Harness) -> (bool, bool) {
+    let window = h.window.id();
+    let pane = by_test_id(&mut h.cx, window, "nd-inspector").expect("the inspector").id;
+    let props = h.cx.backend().props(pane).unwrap();
+    let collapsed = props.downcast_ref::<PaneProps>().expect("a pane").collapsed;
+    (!collapsed, h.has("column-preview"))
+}
+
 #[test]
 fn preview_pane_follows_the_selection() {
     let mut h = Harness::at(look());
@@ -185,6 +195,39 @@ fn preview_pane_follows_the_selection() {
     let want =
         fs::metadata(look().join("photo.png")).unwrap().len() + fs::metadata(look().join("second.png")).unwrap().len();
     assert_eq!(total, Some(want));
+}
+
+#[test]
+fn one_preview_shows_and_keeps_its_state_across_views() {
+    let mut h = Harness::at(look());
+    h.select(&["photo.png"]);
+    h.act(ColumnsView);
+    assert_eq!(previews(&mut h), (false, false), "off, the columns end at the files");
+    h.act(TogglePreview);
+    assert_eq!(previews(&mut h), (false, true), "on, the last column is the only preview");
+    h.act(ListView);
+    h.select(&["photo.png"]);
+    assert_eq!(previews(&mut h), (true, false), "the same state is the pane in the list");
+    h.act(ColumnsView);
+    h.select(&["photo.png"]);
+    assert_eq!(previews(&mut h), (false, true), "{}", h.snapshot());
+    h.act(TogglePreview);
+    assert_eq!(previews(&mut h), (false, false));
+    h.act(GridView);
+    assert_eq!(previews(&mut h), (false, false), "off in the columns is off in the grid");
+}
+
+#[test]
+fn results_over_the_columns_keep_the_preview_in_the_last_column() {
+    let mut h = Harness::at(look());
+    h.act(ColumnsView);
+    h.act(TogglePreview);
+    h.search("draft");
+    h.act(FocusResults);
+    assert_eq!(previews(&mut h), (false, true), "{}", h.snapshot());
+    assert!(h.snapshot().contains("Where"), "a result's preview says where it is");
+    h.act(TogglePreview);
+    assert_eq!(previews(&mut h), (false, false));
 }
 
 #[test]
@@ -472,6 +515,7 @@ fn columns_view_walks_folders_left_and_right() {
     assert_eq!(h.location(), Location::Dir(look().join("sub")));
     assert_eq!(h.tab().read(&h.cx).column_view().ancestors(), [home().to_path_buf(), look()]);
 
+    h.act(TogglePreview);
     h.select(&["notes.md"]);
     assert!(h.has("column-preview"), "a file shows its preview in the last column");
 

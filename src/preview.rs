@@ -680,13 +680,7 @@ pub fn info_section(item: &Item, loaded: &Loaded, today: &Today, cx: &App) -> Di
                 .w_full()
                 .gap(theme.spacing.sm)
                 .items_start()
-                .child(
-                    text(label)
-                        .text_size(theme.type_scale.footnote)
-                        .text_color(theme.text.secondary)
-                        .flex_none()
-                        .w(px(72.)),
-                )
+                .child(text(label).text_size(theme.type_scale.footnote).text_color(theme.text.secondary).flex_none())
                 .child(
                     div().flex_1().min_w_0().flex().justify_end().child(
                         text(value).text_size(theme.type_scale.footnote).tabular_nums().text_right().line_clamp(3),

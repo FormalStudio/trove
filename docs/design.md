@@ -344,8 +344,10 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
   narrows to 220 before the files go under 440. On Adwaita, the sidebar overlays the files below
   540. The preview hides when fewer than 360 points would remain for files and returns when
   there is room. Ctrl+I opens Quick Look while the pane is hidden for space.
-- Columns view: Finder's Miller columns, one `list` per level, the last column the preview,
-  scrolling sideways to keep the active column in view.
+- Columns view: Finder's Miller columns, one `list` per level, scrolling sideways to keep the
+  active column in view. The preview button and Ctrl+I show or hide the selected file's preview
+  as the last column, at every window width; the preview pane never shows here. The button's
+  state carries over between views. Search results keep that column while 360 remain for them.
 - Preview pane: the selection's preview and its info, loaded 60 ms after the selection settles;
   several selected show their count and total size. Space opens Quick Look (a window of
   its own, sized to the same content larger, with "Open with <app>" in its header bar; arrows
@@ -394,7 +396,7 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
 | Ctrl+H | show hidden files (per window, remembered) |
 | Ctrl+1, Ctrl+2, Ctrl+3 | list, grid, columns view |
 | Ctrl+=, Ctrl+-, Ctrl+0 | bigger, smaller, default rows (list, columns) or tiles (grid), remembered |
-| Ctrl+I | show the preview pane |
+| Ctrl+I | show the preview: the pane, or the last column in the columns view |
 | Ctrl+A | select all |
 | F5, Ctrl+R | reload |
 | typing letters | type-select: jump to the first name starting with what was typed |

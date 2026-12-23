@@ -26,6 +26,8 @@ const PREVIEW_MIN: f32 = 280.;
 /// The preview column's content, centred in whatever room is left: a wide window does not
 /// stretch its information rows apart.
 const PREVIEW_MAX: f32 = 420.;
+/// The least the search results keep beside the preview.
+const RESULTS_MIN: f32 = 360.;
 /// The tab's own column.
 pub const CURRENT: &str = "files-columns";
 /// The folder under the cursor.
@@ -37,9 +39,11 @@ pub struct Columns {
     pub current: ListState<EntryId>,
     levels: Vec<Level>,
     child: Option<Level>,
+    /// The window's preview button is on: the preview takes the row's last column.
+    show_preview: bool,
     preview: Option<Entity<Preview>>,
     /// The tab's folder, the folder under the cursor and the file previewed, as last drawn. A
-    /// change scrolls the end of the row into view.
+    /// change scrolls the end of the row into view, except a preview that only went away.
     shown: Option<(PathBuf, Option<PathBuf>, Option<PathBuf>)>,
     reveal: Reveal,
     /// The row as last laid out: its node, another one each time the view mounts, and its width.
@@ -79,6 +83,7 @@ impl Columns {
             current: ListState::new(cx).estimated_row_height(px(Zoom::default().file_row().height)),
             levels: Vec::new(),
             child: None,
+            show_preview: false,
             preview: None,
             shown: None,
             reveal: Reveal::default(),
@@ -94,6 +99,11 @@ impl Columns {
     /// The folder listed after the tab's own, for tests.
     pub fn child(&self) -> Option<PathBuf> {
         self.child.as_ref().map(|l| l.dir.to_path_buf())
+    }
+
+    /// Whether the row ends in the preview of the file under the cursor. True when that changed.
+    pub fn set_show_preview(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.show_preview, on) != on
     }
 
     /// The names a column shows, for tests: the column of `dir`.
@@ -460,36 +470,76 @@ impl Tab {
     }
 }
 
+/// The preview showing `item`, or `None` with nothing to show and what it held let go.
+fn preview_of(tab: &mut Tab, item: Option<Item>, cx: &mut Context<Tab>) -> Option<Entity<Preview>> {
+    let columns = &mut tab.extras.columns;
+    if item.is_some() && columns.preview.is_none() {
+        columns.preview = Some(cx.new(Preview::new));
+    }
+    let preview = columns.preview.clone()?;
+    let some = item.is_some();
+    preview.update(cx, |p, cx| p.show(item, cx));
+    some.then_some(preview)
+}
+
+fn preview_column(preview: &Entity<Preview>) -> Div {
+    let resized = preview.downgrade();
+    div().id(PREVIEW_ID).flex_shrink_0().h_full().flex().justify_center().child(
+        div()
+            .id("column-preview-body")
+            .w_full()
+            .max_w(px(PREVIEW_MAX))
+            .h_full()
+            .on_resize(move |r, _, cx| {
+                let _ = resized.update(cx, |p, cx| p.set_width(r.width, cx));
+            })
+            .child(preview.clone()),
+    )
+}
+
+/// The search results in place of the columns, which keep the preview as the last column where
+/// it leaves the results room.
+pub fn render_results(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
+    let room = tab.extras.columns.show_preview && width >= PREVIEW_MIN + RESULTS_MIN;
+    let item = if room { crate::preview::selection(tab) } else { Vec::new() };
+    let preview = preview_of(tab, <[Item; 1]>::try_from(item).ok().map(|[item]| item), cx);
+    let width = if preview.is_some() { width - PREVIEW_MIN } else { width };
+    let results = crate::results::render(tab, width, cx);
+    let Some(preview) = preview else { return results };
+    let line = cx.theme().separator;
+    h_flex()
+        .size_full()
+        .child(div().flex_1().min_w_0().h_full().border_r_1().border_color(line).child(results))
+        .child(preview_column(&preview).w(px(PREVIEW_MIN)))
+        .into_any_element()
+}
+
 /// The columns view: every column from the start folder on in a row that scrolls sideways,
-/// then the preview of the file under the cursor.
+/// then, with the preview on, that of the file under the cursor.
 pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     sync(tab, cx);
     let me = cx.weak_entity();
 
     let file_path = tab
         .cursor()
+        .filter(|_| tab.extras.columns.show_preview)
         .filter(|_| tab.selected().len() == 1)
         .filter(|id| !tab.is_folder(id))
         .and_then(|id| tab.path_of(&id));
-    let file = file_path.clone().map(|p| Item::of(p, false, None));
-    if file.is_some() && tab.extras.columns.preview.is_none() {
-        tab.extras.columns.preview = Some(cx.new(Preview::new));
-    }
-    if let Some(preview) = tab.extras.columns.preview.clone() {
-        preview.update(cx, |p, cx| p.show(file.clone(), cx));
-    }
+    let preview = preview_of(tab, file_path.clone().map(|p| Item::of(p, false, None)), cx);
 
     let shown = (
         tab.location().dir().map(Path::to_path_buf).unwrap_or_default(),
         tab.extras.columns.child.as_ref().map(|c| c.dir.to_path_buf()),
         file_path,
     );
-    if tab.extras.columns.shown.as_ref() != Some(&shown) {
-        tab.extras.columns.shown = Some(shown);
+    let was = tab.extras.columns.shown.replace(shown.clone());
+    let preview_left = shown.2.is_none() && was.as_ref().is_some_and(|w| (&w.0, &w.1) == (&shown.0, &shown.1));
+    if was.as_ref() != Some(&shown) && !preview_left {
         tab.extras.columns.reveal.again();
     }
     let depth = tab.extras.columns.levels.len();
-    let end = if file.is_some() {
+    let end = if preview.is_some() {
         PREVIEW_ID.to_owned()
     } else {
         format!("column-box-{}", depth + usize::from(tab.extras.columns.child.is_some()))
@@ -576,32 +626,8 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     if let Some(child) = &tab.extras.columns.child {
         row_items.push(column(depth + 1, level_list(child, NEXT, me.clone(), cx)));
     }
-    if file.is_some()
-        && let Some(preview) = &tab.extras.columns.preview
-    {
-        let resized = preview.downgrade();
-        row_items.push(
-            div()
-                .id(PREVIEW_ID)
-                .flex_1()
-                .flex_shrink_0()
-                .min_w(px(PREVIEW_MIN))
-                .h_full()
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .id("column-preview-body")
-                        .w_full()
-                        .max_w(px(PREVIEW_MAX))
-                        .h_full()
-                        .on_resize(move |r, _, cx| {
-                            let _ = resized.update(cx, |p, cx| p.set_width(r.width, cx));
-                        })
-                        .child(preview.clone()),
-                )
-                .into_any_element(),
-        );
+    if let Some(preview) = preview {
+        row_items.push(preview_column(&preview).flex_1().min_w(px(PREVIEW_MIN)).into_any_element());
     }
     h_flex()
         .id("columns")

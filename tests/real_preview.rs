@@ -166,12 +166,13 @@ fn real_previews_quick_look_thumbnails_search_and_columns() {
         settle(1500);
         rig.grab(&app, &format!("grid-thumbnails-{scheme}"));
 
-        app.keyboard().press("ctrl-3").unwrap();
+        app.keyboard().press("ctrl-3 ctrl-i").unwrap();
         expect(&app.get_by_test_id("files-columns")).to_be_visible().unwrap();
         app.keyboard().press("down").unwrap();
         expect(&app.get_by_test_id("files-columns")).to_be_visible().unwrap();
         settle(900);
         rig.grab(&app, &format!("columns-{scheme}"));
+        app.keyboard().press("ctrl-i").unwrap();
         drop(app);
 
         let app = rig.launch(scheme, "Documents");
