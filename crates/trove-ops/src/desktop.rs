@@ -1,7 +1,7 @@
 //! Desktop entries, `mimeapps.list`, and Exec field codes, per the freedesktop.org Desktop Entry,
 //! Association and Menu specifications.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -136,8 +136,7 @@ impl Registry {
         let mut by_id: HashMap<String, usize> = HashMap::new();
         let dirs = env.application_dirs();
         for dir in &dirs {
-            let mut files = Vec::new();
-            collect_desktop_files(dir, dir, &mut HashSet::new(), &mut files);
+            let mut files = collect_desktop_files(dir);
             files.sort();
             for (id, path) in files {
                 if by_id.contains_key(&id) {
@@ -258,25 +257,34 @@ fn read_text(path: &Path) -> Option<String> {
     fs::metadata(path).ok()?.is_file().then(|| fs::read_to_string(path).ok())?
 }
 
-/// `seen` holds the real folders walked so far: links that lead back up would otherwise be
-/// followed at every level, each link multiplying the walk.
-fn collect_desktop_files(root: &Path, dir: &Path, seen: &mut HashSet<PathBuf>, out: &mut Vec<(String, PathBuf)>) {
-    if !fs::canonicalize(dir).is_ok_and(|real| seen.insert(real)) {
-        return;
-    }
-    let Ok(rd) = fs::read_dir(dir) else { return };
-    for entry in rd.filter_map(Result::ok) {
-        let path = entry.path();
-        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir())
-            || (path.is_dir() && entry.file_type().is_ok_and(|t| t.is_symlink()));
-        if is_dir {
-            collect_desktop_files(root, &path, seen, out);
-        } else if path.extension() == Some(OsStr::new("desktop"))
-            && let Ok(rel) = path.strip_prefix(root)
-        {
-            out.push((rel.to_string_lossy().replace('/', "-"), path));
+/// The desktop files under `root`, each with its id. An id is the path from `root`, so a file
+/// that links also lead to keeps the id of its own place: links are followed only once every
+/// real folder is walked, in order, and never into a folder walked before.
+fn collect_desktop_files(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut folders = vec![root.to_path_buf()];
+    let mut links = BTreeSet::new();
+    while let Some(dir) = folders.pop().or_else(|| links.pop_first()) {
+        if !fs::canonicalize(&dir).is_ok_and(|real| seen.insert(real)) {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            let kind = entry.file_type().ok();
+            if kind.is_some_and(|t| t.is_dir()) {
+                folders.push(path);
+            } else if kind.is_some_and(|t| t.is_symlink()) && path.is_dir() {
+                links.insert(path);
+            } else if path.extension() == Some(OsStr::new("desktop"))
+                && let Ok(rel) = path.strip_prefix(root)
+            {
+                out.push((rel.to_string_lossy().replace('/', "-"), path));
+            }
         }
     }
+    out
 }
 
 /// Values of one group of an INI-like file, each split on unescaped `;`.

@@ -430,3 +430,26 @@ fn a_fifo_has_a_type_without_being_opened() {
     fifo(&pipe);
     assert_eq!(finishes("the type", move || mime_of(&pipe)), "application/octet-stream");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_sibling_folder_leaves_its_apps_their_own_ids() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    for name in ["kde", "vendor"] {
+        f.desktop("sys/share", &format!("{name}/edit.desktop"), name, "edit %f", "MimeType=text/plain;");
+    }
+    f.desktop("elsewhere", "deep/view.desktop", "View", "view %f", "MimeType=text/plain;");
+    let apps = f.p("sys/share/applications");
+    // One sorts before what it leads to and one after, so either order of reading meets a link first.
+    symlink(apps.join("vendor"), apps.join("a-link")).unwrap();
+    symlink(apps.join("kde"), apps.join("z-link")).unwrap();
+    // Two links to one folder: the first by name gives the ids.
+    for link in ["y-out", "b-out"] {
+        symlink(f.p("elsewhere/applications"), apps.join(link)).unwrap();
+    }
+    let reg = Registry::load(f.env());
+    let mut found: Vec<_> = ids(&reg.apps_for("text/plain")).into_iter().map(str::to_owned).collect();
+    found.sort();
+    assert_eq!(found, ["b-out-deep-view.desktop", "kde-edit.desktop", "vendor-edit.desktop"]);
+}
