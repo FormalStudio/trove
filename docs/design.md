@@ -352,10 +352,11 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
   goes along to a new window. Search results keep that column
   while 360 remain for them beside its 280. Under that it goes the same way.
 - Preview pane: the selection's preview and its info, loaded 60 ms after the selection settles;
-  several selected show their count and total size. Space opens Quick Look (a window of
-  its own, sized to the same content larger, with "Open with <app>" in its header bar; arrows
-  step through the selection, or through the folder with one selected, from either window, and
-  the preview follows; Space, Escape or Ctrl+W closes). macOS shows its own Quick Look panel.
+  several selected show their count and total size. Space opens Quick Look (a window of its own
+  that floats over the main one, sized to its first item, at least two thirds of the main window,
+  or by hand, and kept so until it closes, with "Open with <app>" in its header bar; arrows step
+  through the selection, or through the folder with one selected, from either window, and the
+  preview follows; Space, Escape or Ctrl+W closes). macOS shows its own Quick Look panel.
 - Search results: from the second character, a recursive search of the folder (or Home, by the
   "Search:" scope row) replaces the listing with Name (matches in the accent), Folder, Kind,
   Modified. The preview follows the result selection; Escape puts the folder back with its selection.

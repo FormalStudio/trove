@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use nd::core::NodeId;
+use nd::core::{NodeId, WindowId};
 use nd::prelude::*;
 use trove_fs::{Change, Entry, EntryId, EntryKind, IdMap, ListEvent, ListOptions, Listing, SortOrder};
 
@@ -49,26 +49,8 @@ pub struct Columns {
     /// The tab's folder, the folder under the cursor and the file previewed, as last drawn. A
     /// change scrolls the end of the row into view, except a preview that only went away.
     shown: Option<(PathBuf, Option<PathBuf>, Option<PathBuf>)>,
-    reveal: Reveal,
     /// The row as last laid out: its node, another one each time the view mounts, and its width.
     row: Option<(NodeId, f32)>,
-}
-
-/// A scroll to the end of the row, in two frames: the first lays the new column out, and nd
-/// takes the row's new scroll range from it only as it builds the next. A scroll asked for
-/// after one frame alone stops at the old range. A row too narrow for the active column and
-/// the one after it takes a third, back to the start of the active one.
-#[derive(Clone, Copy, Default, PartialEq)]
-struct Reveal {
-    turn: usize,
-    frame: usize,
-    done: bool,
-}
-
-impl Reveal {
-    fn again(&mut self) {
-        *self = Self { turn: self.turn + 1, frame: 0, done: false };
-    }
 }
 
 pub(crate) struct Level {
@@ -92,7 +74,6 @@ impl Columns {
             room: 0.,
             preview: None,
             shown: None,
-            reveal: Reveal::default(),
             row: None,
         }
     }
@@ -137,12 +118,7 @@ impl Columns {
     /// leaves a row scrolled back to an earlier column where it is.
     fn resized(&mut self, node: Option<NodeId>, width: f32, end: Option<f32>) -> bool {
         let was = std::mem::replace(&mut self.row, node.map(|n| (n, width)));
-        let scrolled_back =
-            self.reveal.done && was.is_some_and(|(n, was)| Some(n) == node && end.is_some_and(|end| end > was + 1.));
-        if !scrolled_back {
-            self.reveal.again();
-        }
-        !scrolled_back
+        !was.is_some_and(|(n, was)| Some(n) == node && end.is_some_and(|end| end > was + 1.))
     }
 
     fn level_mut(&mut self, dir: &Path) -> Option<&mut Level> {
@@ -529,6 +505,14 @@ pub fn render_results(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyEl
         .into_any_element()
 }
 
+fn show_end(window: Option<WindowId>, ends: &[String], cx: &mut App) {
+    for id in ends {
+        if let Some(window) = window {
+            cx.scroll_into_view(window, id);
+        }
+    }
+}
+
 /// The columns view: every column from the start folder on in a row that scrolls sideways,
 /// then, with the preview on, that of the file under the cursor.
 pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
@@ -550,41 +534,21 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     );
     let was = tab.extras.columns.shown.replace(shown.clone());
     let preview_left = shown.2.is_none() && was.as_ref().is_some_and(|w| (&w.0, &w.1) == (&shown.0, &shown.1));
-    if was.as_ref() != Some(&shown) && !preview_left {
-        tab.extras.columns.reveal.again();
-    }
     let depth = tab.extras.columns.levels.len();
     let end = if preview.is_some() {
         PREVIEW_ID.to_owned()
     } else {
         format!("column-box-{}", depth + usize::from(tab.extras.columns.child.is_some()))
     };
-    let reveal = tab.extras.columns.reveal;
     let narrow = tab.extras.columns.child.is_some() && tab.extras.columns.room < 2. * COLUMN_W;
     let active = format!("column-box-{depth}");
-    let row_end = end.clone();
-    let (laid, resized_row) = (me.clone(), me.clone());
-    // Mounted anew for each frame waited on: its size report says that frame is laid out.
-    let marker = div()
-        .id(format!("columns-reveal-{}-{}", reveal.turn, reveal.frame))
-        .absolute()
-        .size(px(1.))
-        .on_resize(move |_, window, cx| {
-            window.scroll_into_view(cx, if reveal.frame < 2 { &end } else { &active });
-            let _ = laid.update(cx, |t, cx| {
-                let now = &mut t.extras.columns.reveal;
-                if *now != reveal {
-                    return;
-                }
-                if now.frame == if narrow { 2 } else { 1 } {
-                    now.done = true;
-                } else {
-                    now.frame += 1;
-                    cx.notify();
-                }
-            });
-        })
-        .into_any_element();
+    // A row too narrow for the active column and the one after it goes back to the start of the
+    // active one.
+    let ends: Vec<String> = [end.clone()].into_iter().chain(narrow.then_some(active)).collect();
+    if was.as_ref() != Some(&shown) && !preview_left {
+        show_end(tab.window_id(), &ends, cx);
+    }
+    let resized_row = me.clone();
     let separator = cx.theme().separator;
     let column = |index: usize, content: AnyElement| {
         div()
@@ -654,19 +618,16 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
             let bounds = |node: Option<NodeId>| cx.backend().probe(node?).bounds;
             let row = node("columns");
             let end =
-                bounds(node(&row_end)).zip(bounds(row)).map(|(end, row)| end.origin.x + end.size.width - row.origin.x);
-            let _ = resized_row.update(cx, |t, cx| {
-                if t.extras.columns.resized(row, r.width, end) {
-                    cx.notify();
-                }
-            });
+                bounds(node(&end)).zip(bounds(row)).map(|(end, row)| end.origin.x + end.size.width - row.origin.x);
+            if resized_row.update(cx, |t, _| t.extras.columns.resized(row, r.width, end)) == Some(true) {
+                show_end(Some(window.id()), &ends, cx);
+            }
         })
         .when(tab.renaming().is_none(), |d| d.key_context(COLUMNS))
         .size_full()
         // nd-allow(scroll-list): one column per folder from the start folder down, a handful
         .overflow_x_scroll()
         .children(row_items)
-        .child(marker)
         .into_any_element()
 }
 

@@ -71,12 +71,10 @@ pub fn register(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
     .on_action(cx.listener(|r, OpenTemplatesFolder(dir): &OpenTemplatesFolder, _, cx| {
         let (window, dir) = (r.window_id(), dir.clone());
         let made = dir.clone();
-        // Hosted on the clipboard entity: the root is mid-update while its own callbacks run,
-        // and the go-to below is an action the root handles.
         ops::background(
-            ops::clip(cx).downgrade(),
+            cx.weak_entity(),
             move || std::fs::create_dir_all(&made).map_err(|e| e.to_string()),
-            move |_: &mut ops::Clip, made, cx| match made {
+            move |_: &mut Root, made, cx| match made {
                 Ok(()) => {
                     cx.dispatch_action(window, &GoTo(dir));
                 }

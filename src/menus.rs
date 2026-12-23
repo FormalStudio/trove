@@ -89,6 +89,12 @@ fn bind(entries: &mut [MenuItem], items: &Items) {
                 *action = Box::new(OnItems { items: Some(items.clone()), action: action.boxed_clone() });
             }
             MenuItem::Submenu(menu) => bind(&mut menu.items, items),
+            MenuItem::Buttons { buttons, .. } => {
+                for button in buttons {
+                    button.action =
+                        Box::new(OnItems { items: Some(items.clone()), action: button.action.boxed_clone() });
+                }
+            }
             MenuItem::Separator | MenuItem::Role(_) => {}
         }
     }
@@ -262,4 +268,24 @@ pub fn sidebar(menu: ContextMenu, place: &Place) -> ContextMenu {
 pub fn tab(menu: ContextMenu, tab: u64, count: usize) -> ContextMenu {
     let menu = menu.item("Duplicate tab", DuplicateTab(tab)).separator().item("Close tab", CloseTabWithId(tab));
     if count > 1 { menu.item("Close other tabs", CloseOtherTabs(tab)) } else { menu }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use nd::components::MenuButton;
+    use nd::test::TestApp;
+
+    #[test]
+    fn a_row_of_buttons_acts_on_the_items_the_menu_opened_on() {
+        let tab = TestApp::new().new(|_| ()).entity_id();
+        let items = Items { tab, paths: vec![PathBuf::from("/a")], target: None, folder: None, in_trash: false };
+        let buttons = [MenuButton::icon("Copy", Icon::Copy, Copy), MenuButton::icon("Cut", Icon::Copy, Cut)];
+        let menu = on_items(ContextMenu::default().entry(MenuItem::buttons("Clipboard", buttons)), &items);
+        let [MenuItem::Buttons { buttons, .. }] = menu.items.as_slice() else { panic!("one row of buttons") };
+        let on: Vec<&OnItems> = buttons.iter().map(|b| b.action.as_any().downcast_ref().unwrap()).collect();
+        assert!(on.iter().all(|o| o.items.as_ref().unwrap().paths == items.paths));
+        assert!(on[0].action.partial_eq(&Copy) && on[1].action.partial_eq(&Cut));
+    }
 }

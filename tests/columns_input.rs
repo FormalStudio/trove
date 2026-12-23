@@ -145,6 +145,20 @@ impl Rig {
         self.frames(1);
     }
 
+    fn wheel(&mut self, id: &str, dy: f32) {
+        let at = self.bounds(id);
+        let position =
+            gpui::point(gpui::px(at.origin.x + at.size.width / 2.), gpui::px(at.origin.y + at.size.height / 2.));
+        // A notched wheel, so each call is a gesture of its own.
+        let delta = gpui::ScrollDelta::Lines(gpui::point(0., dy));
+        let handle = self.host.window_handle(self.window).unwrap();
+        self.cx.update(|cx| {
+            let event = gpui::ScrollEvent { position, delta, ..Default::default() };
+            let _ = handle.update(cx, |_, window, cx| window.dispatch_event(PlatformInput::Scroll(event), cx));
+        });
+        self.settle();
+    }
+
     fn toggle_preview(&mut self) {
         let window = self.window;
         self.with_app(|app| app.dispatch_action(window, &trove::actions::TogglePreview));
@@ -256,7 +270,7 @@ fn a_new_width_keeps_the_last_column_in_view_and_a_row_scrolled_back_where_it_is
     rig.assert_shows(last);
 
     let window = rig.window;
-    assert!(rig.with_app(|app| app.scroll_into_view(window, "column-box-0")));
+    rig.with_app(|app| app.scroll_into_view(window, "column-box-0"));
     assert_eq!(rig.left("column-box-0"), 0.);
     rig.resize(WIDTH - 120.);
     assert_eq!(rig.left("column-box-0"), 0., "a wider window");
@@ -301,7 +315,7 @@ fn the_preview_button_adds_and_takes_the_last_column() {
 fn taking_the_preview_away_leaves_a_row_scrolled_back_where_it_is() {
     let mut rig = deep_file();
     let window = rig.window;
-    assert!(rig.with_app(|app| app.scroll_into_view(window, "column-box-0")));
+    rig.with_app(|app| app.scroll_into_view(window, "column-box-0"));
     assert_eq!(rig.left("column-box-0"), 0.);
     rig.toggle_preview();
     assert_eq!(rig.left("column-box-0"), 0.);
@@ -378,4 +392,50 @@ fn a_press_drops_a_menu_still_waiting() {
     rig.settle();
     assert_eq!(rig.selected(), ["notes.txt"]);
     assert!(!menu(&rig), "after a key");
+}
+
+/// The Menu key on a selected item that is scrolled out of view shows it and opens its own menu.
+#[test]
+fn the_menu_key_opens_the_menu_of_a_selected_item_out_of_view() {
+    fn menu(node: &SemanticNode) -> Option<&SemanticNode> {
+        if node.role == Role::Menu { Some(node) } else { node.children.iter().find_map(menu) }
+    }
+    fn names(node: &SemanticNode, out: &mut Vec<String>) {
+        out.push(node.name.clone());
+        node.children.iter().for_each(|c| names(c, out));
+    }
+    let trash = "../.local/share/Trash";
+    let mut rig = Rig::library(|library| {
+        for dir in [library.join("Many"), library.join(trash).join("files")] {
+            for n in 100..400 {
+                fs::create_dir_all(dir.join(format!("Item {n}"))).unwrap();
+            }
+        }
+        fs::create_dir_all(library.join(trash).join("info")).unwrap();
+    });
+    let many = rig.home.join("Library/Many");
+    let bin = rig.home.join(".local/share/Trash/files");
+    for (dir, its_own) in [(many, "Open in new tab"), (bin, "Restore")] {
+        for view in [View::List, View::Grid, View::Columns] {
+            let at = format!("{view:?} of {}", dir.display());
+            let (to, window) = (dir.clone(), rig.window);
+            rig.with_tab(|t, cx| t.set_view(view, cx));
+            rig.with_app(|app| app.dispatch_action(window, &trove::actions::GoTo(to)));
+            rig.with_tab(|t, cx| t.select_names(&["Item 101"], cx));
+            rig.with_app(|app| app.dispatch_action(window, &trove::actions::FocusFiles));
+            let row = trove::row_id("Item 101");
+            let last = trove::row_id("Item 399");
+            assert!(rig.node(&last).is_none(), "{at}: the last item starts below the fold");
+            rig.wheel(&row, -5000.);
+            assert!(rig.node(&last).is_some(), "{at}: scrolled to the end");
+            rig.key("menu");
+            let tree = rig.host.read(|app| app.semantic_window(window)).unwrap();
+            let mut shown = Vec::new();
+            names(menu(&tree.root).unwrap_or_else(|| panic!("{at}: no menu")), &mut shown);
+            assert!(shown.iter().any(|n| n == its_own), "{at}: {shown:?}");
+            assert_eq!(rig.selected(), ["Item 101"], "{at}");
+            assert!(rig.node(&last).is_none(), "{at}: scrolled back");
+            rig.key("escape");
+        }
+    }
 }

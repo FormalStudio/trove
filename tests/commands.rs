@@ -128,7 +128,7 @@ fn labels(items: &[MenuItem]) -> Vec<String> {
     for item in items {
         match item {
             MenuItem::Action { label, checked, .. } => {
-                out.push(if *checked { format!("{label} \u{2713}") } else { label.to_string() })
+                out.push(if *checked == Some(true) { format!("{label} \u{2713}") } else { label.to_string() })
             }
             MenuItem::Submenu(menu) => {
                 for inner in labels(&menu.items) {
@@ -136,7 +136,7 @@ fn labels(items: &[MenuItem]) -> Vec<String> {
                 }
             }
             MenuItem::Separator => out.push("-".into()),
-            MenuItem::Role(_) => {}
+            MenuItem::Role(_) | MenuItem::Buttons { .. } => {}
         }
     }
     out

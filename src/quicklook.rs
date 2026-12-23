@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use nd::components::{VideoFailed, video};
-use nd::core::{Point, Size, WindowId};
+use nd::core::{Size, WindowId};
 use nd::prelude::*;
 use nd::system::PreviewItem;
 use trove_fs::FileKind;
@@ -26,10 +26,16 @@ const TEXT: usize = 256 * 1024;
 const LINES: usize = 5000;
 const FOOTER: f32 = 38.;
 const MINIMUM: (f32, f32) = (420., 360.);
+/// The least a preview opens at, where the main window has the room.
+const COMFORTABLE: (f32, f32) = (640., 480.);
 
-fn options(item: &Item, dimensions: Option<(u32, u32)>, parent: Size, origin: Option<Point>) -> WindowOptions {
-    let max_w = (parent.width - 64.).clamp(MINIMUM.0, 1280.);
-    let max_h = (parent.height - 64.).clamp(MINIMUM.1, 900.);
+/// The content size for a preview that starts at `item`, over a window of `parent`. The window keeps
+/// it for the items after: nd resizes a window from its top-left corner, so one that took each
+/// item's size would drift off its centre. So a small first item still opens it with room for a
+/// larger one: two thirds of `parent`.
+fn size_for(item: &Item, dimensions: Option<(u32, u32)>, parent: Size) -> Size {
+    let max_w = (parent.width - 64.).max(MINIMUM.0);
+    let max_h = (parent.height - 64.).max(MINIMUM.1);
     let (w, h) = match item.kind {
         FileKind::Image => match dimensions.filter(|(w, h)| *w > 0 && *h > 0) {
             Some(dims) => {
@@ -44,30 +50,14 @@ fn options(item: &Item, dimensions: Option<(u32, u32)>, parent: Size, origin: Op
         FileKind::Text | FileKind::Code | FileKind::Archive => (760., 600.),
         _ => (500., 420.),
     };
-    let (w, h) = (w.clamp(MINIMUM.0, max_w), h.clamp(MINIMUM.1, max_h));
-    let mut options = WindowOptions::main("quicklook")
-        .title(item.name.clone())
-        .size(size(px(w), px(h)))
-        .min_size(size(px(MINIMUM.0), px(MINIMUM.1)));
-    if let Some(at) = origin {
-        options = options.origin(Point { x: at.x + (parent.width - w) / 2., y: at.y + (parent.height - h) / 2. });
-    }
-    options
-}
-
-/// Closes the preview's window, then opens the folder it showed, once the update that asked for
-/// it is over: `close_window` and `dispatch_action` run every pending observer at once, and the
-/// preview observes the sound it just stopped.
-struct Closer {
-    _watch: Subscription,
+    let least_w = (parent.width * 2. / 3.).max(COMFORTABLE.0);
+    let least_h = (parent.height * 2. / 3.).max(COMFORTABLE.1);
+    Size { width: w.max(least_w).min(max_w), height: h.max(least_h).min(max_h) }
 }
 
 pub struct QuickLook {
     tab: Option<WeakEntity<Tab>>,
     window: Option<WindowId>,
-    closing: Option<WindowId>,
-    /// The folder to open in the main window.
-    going: Option<(WindowId, GoTo)>,
     watch: Option<Subscription>,
     walk: Option<Arc<AtomicBool>>,
     /// The items stepped through when several were selected; empty to step through the folder.
@@ -80,7 +70,6 @@ pub struct QuickLook {
     sound: Entity<Sound>,
     video_failed: bool,
     _sound: Subscription,
-    _closer: Entity<Closer>,
     _icons: Option<Subscription>,
 }
 
@@ -94,23 +83,8 @@ impl QuickLook {
         let sound = sound::get(cx);
         let watch = cx.observe(&sound, |_, _, cx| cx.notify());
         let icons = crate::sysicons::get(cx).map(|icons| cx.observe(&icons, |_, _, cx| cx.notify()));
-        let me = cx.entity();
-        let closer = cx.new(|cx| Closer {
-            _watch: cx.observe(&me, |_, preview, cx| {
-                let (closing, going) = preview.update(cx, |this, _| (this.closing.take(), this.going.take()));
-                if let Some(id) = closing {
-                    cx.close_window(id);
-                }
-                if let Some((main, folder)) = going {
-                    cx.dispatch_action(main, &folder);
-                }
-            }),
-        });
         Self {
             _icons: icons,
-            _closer: closer,
-            closing: None,
-            going: None,
             tab: None,
             window: None,
             watch: None,
@@ -153,10 +127,10 @@ impl QuickLook {
         if items.is_empty() || nd::system::quick_look(window.id(), items, 0, cx) {
             return;
         }
-        self.show(tab, window.viewport_size(), window.origin(), cx);
+        self.show(tab, window.viewport_size(), cx);
     }
 
-    pub(crate) fn show(&mut self, tab: &Entity<Tab>, size: Size, origin: Option<Point>, cx: &mut Context<Self>) {
+    pub(crate) fn show(&mut self, tab: &Entity<Tab>, parent: Size, cx: &mut Context<Self>) {
         let items = preview::selection(tab.read(cx));
         if items.is_empty() {
             return;
@@ -173,7 +147,7 @@ impl QuickLook {
         self.follow(items, cx);
         // Only images need the asynchronous header read to choose their initial size.
         if self.item.as_ref().is_some_and(|i| i.kind != FileKind::Image) {
-            self.present(size, origin, cx);
+            self.present(parent, cx);
         }
     }
 
@@ -184,9 +158,19 @@ impl QuickLook {
         self.load(item, cx);
     }
 
-    fn present(&mut self, parent: Size, origin: Option<Point>, cx: &mut Context<Self>) {
-        let Some(item) = &self.item else { return };
-        let options = options(item, self.loaded.info.as_ref().and_then(|i| i.dimensions), parent, origin);
+    fn main_window(&self, cx: &App) -> Option<WindowId> {
+        self.tab.as_ref()?.upgrade()?.read(cx).window_id()
+    }
+
+    fn present(&mut self, over: Size, cx: &mut Context<Self>) {
+        let (Some(parent), Some(item)) = (self.main_window(cx), &self.item) else { return };
+        let dimensions = self.loaded.info.as_ref().and_then(|i| i.dimensions);
+        let fit = size_for(item, dimensions, over);
+        let options = WindowOptions::main("quicklook")
+            .kind(WindowKind::Floating { parent })
+            .title(item.name.clone())
+            .size(size(px(fit.width), px(fit.height)))
+            .min_size(size(px(MINIMUM.0), px(MINIMUM.1)));
         let root = cx.entity();
         let me = cx.weak_entity();
         let handle = cx.open_window(options, move |window, _| {
@@ -202,9 +186,10 @@ impl QuickLook {
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         if self.is_open() {
-            self.closing = self.window;
+            if let Some(id) = self.window {
+                cx.close_window(id);
+            }
             self.dismiss(cx);
-            cx.notify();
         }
     }
 
@@ -291,11 +276,9 @@ impl QuickLook {
         }
         if changed {
             if self.window.is_none() && (self.loaded.info.is_some() || self.loaded.gone) {
-                let parent = self.tab.as_ref().and_then(|t| t.upgrade()).and_then(|t| t.read(cx).window_id());
-                if let Some(parent) = parent.and_then(|id| cx.window(id)) {
-                    self.present(parent.viewport_size(), parent.origin(), cx);
-                } else {
-                    self.dismiss(cx);
+                match self.main_window(cx).and_then(|id| cx.window(id)).map(Window::viewport_size) {
+                    Some(over) => self.present(over, cx),
+                    None => self.dismiss(cx),
                 }
             }
             cx.notify();
@@ -341,9 +324,11 @@ impl QuickLook {
             crate::keys::open_file(&item.path, window, cx);
             return;
         }
-        let main = self.tab.as_ref().and_then(|t| t.upgrade()).and_then(|t| t.read(cx).window_id());
-        self.going = main.map(|id| (id, GoTo(item.path)));
+        let main = self.main_window(cx);
         self.close(cx);
+        if let Some(main) = main {
+            cx.dispatch_action(main, &GoTo(item.path));
+        }
     }
 
     fn position(&self, cx: &App) -> Option<String> {

@@ -834,7 +834,9 @@ fn menu_rows(menu: ContextMenu) -> Vec<(String, bool, bool)> {
     menu.items
         .iter()
         .filter_map(|item| match item {
-            MenuItem::Action { label, enabled, checked, .. } => Some((label.to_string(), *enabled, *checked)),
+            MenuItem::Action { label, enabled, checked, .. } => {
+                Some((label.to_string(), *enabled, *checked == Some(true)))
+            }
             _ => None,
         })
         .collect()

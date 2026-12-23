@@ -320,17 +320,13 @@ fn quick_look_opens_steps_through_the_folder_and_closes() {
     let mut h = Harness::at(look());
     h.select(&["photo.png"]);
     let main = h.window.id();
-    h.cx.set_window_origin(main, nd::core::Point { x: 30., y: 70. });
     h.key(main, "space");
     assert!(h.quicklook().read(&h.cx).is_open());
     let panel = h.panel();
     assert!(!h.has("quicklook"));
     assert!(by_test_id(&mut h.cx, panel, "quicklook").is_some());
     assert!(by_test_id(&mut h.cx, panel, "quicklook-open").is_some());
-    let window = h.cx.window(panel).unwrap();
-    let origin = window.origin().unwrap();
-    assert_eq!(origin.x + window.viewport_size().width / 2., 730.);
-    assert_eq!(origin.y + window.viewport_size().height / 2., 520.);
+    assert_eq!(h.cx.window(panel).unwrap().options().kind, WindowKind::Floating { parent: main });
     assert_eq!(h.quicklook().read(&h.cx).item().map(|i| i.name.clone()).as_deref(), Some("photo.png"));
     let content = h.quicklook().read(&h.cx).loaded().content.clone();
     assert!(matches!(content, Some(Content::Image { .. })), "{content:?}");
@@ -350,6 +346,68 @@ fn quick_look_opens_steps_through_the_folder_and_closes() {
     assert!(h.cx.window(panel).is_none());
     assert!(!h.quicklook().read(&h.cx).is_open());
     assert!(!h.has("quicklook"));
+}
+
+/// nd can only resize an open window from its top-left corner, so stepping never does.
+#[test]
+fn quick_look_keeps_the_size_of_its_first_item() {
+    let mut h = Harness::at(look());
+    let shown = |h: &Harness| h.cx.window(h.panel()).unwrap().viewport_size();
+    for first in ["long.txt", "photo.png", "sub"] {
+        h.select(&[first]);
+        h.act(QuickLook);
+        let (panel, size) = (h.panel(), shown(&h));
+        for next in ["photo.png", "sub", "long.txt"] {
+            h.select(&[next]);
+            assert_eq!((h.panel(), shown(&h)), (panel, size), "{next} after {first}");
+            assert_eq!(h.cx.window(panel).unwrap().title().as_ref(), next);
+        }
+        h.key(panel, "escape");
+    }
+    assert!(h.cx.backend().window_commands().is_empty(), "nothing resized it");
+}
+
+#[test]
+fn quick_look_opens_with_room_for_more_than_a_small_first_item() {
+    let mut h = Harness::at(look());
+    let wide = home().join("wide");
+    fs::create_dir_all(&wide).unwrap();
+    image::RgbImage::new(1200, 300).save(wide.join("wide.png")).unwrap();
+    let main = h.window.id();
+    let opens_at = |h: &mut Harness, name: &str, (width, height): (f32, f32)| {
+        h.cx.resize_window(main, Size { width, height });
+        h.select(&[name]);
+        h.act(QuickLook);
+        let size = h.cx.window(h.panel()).unwrap().viewport_size();
+        h.key(h.panel(), "escape");
+        (size.width.round(), size.height.round())
+    };
+    for small in ["sub", "photo.png"] {
+        assert_eq!(opens_at(&mut h, small, (1500., 900.)), (1000., 600.), "{small}: two thirds of the main window");
+        assert_eq!(opens_at(&mut h, small, (840., 600.)), (640., 480.), "{small}: no less than is comfortable");
+        assert_eq!(opens_at(&mut h, small, (600., 500.)), (536., 436.), "{small}: inside a small main window");
+    }
+    h.act(GoTo(wide));
+    assert_eq!(opens_at(&mut h, "wide.png", (1500., 900.)), (1232., 600.), "a larger item takes its own size");
+}
+
+#[test]
+fn quick_look_keeps_a_size_set_by_hand_until_it_closes() {
+    let mut h = Harness::at(look());
+    h.select(&["long.txt"]);
+    h.act(QuickLook);
+    let panel = h.panel();
+    let first = h.cx.window(panel).unwrap().viewport_size();
+    let by_hand = Size { width: 900., height: 480. };
+    h.cx.resize_window(panel, by_hand);
+    for name in ["photo.png", "sub", "long.txt"] {
+        h.select(&[name]);
+        assert_eq!(h.cx.window(panel).unwrap().viewport_size(), by_hand, "{name}");
+    }
+    assert!(h.cx.backend().window_commands().is_empty());
+    h.key(panel, "escape");
+    h.act(QuickLook);
+    assert_eq!(h.cx.window(h.panel()).unwrap().viewport_size(), first, "the next preview starts afresh");
 }
 
 #[test]

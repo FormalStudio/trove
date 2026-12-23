@@ -481,29 +481,6 @@ fn clicking_between_columns_keeps_each_folders_list_and_scroll_anchor() {
     assert_eq!(library.0.borrow().scroll_top(), 1100.);
 }
 
-/// nd takes the row's new scroll range one frame after a column is laid out, so the reveal
-/// goes on to a second frame each time the last column changes.
-#[test]
-fn opening_a_column_reveals_it_on_the_frame_after_its_layout() {
-    let mut h = Harness::with(|home| fs::create_dir_all(home.join("Library/Album/Photos/Raw")).unwrap());
-    h.go("Library");
-    h.act(ColumnsView);
-    let marker = |h: &mut Harness| {
-        let tree = h.cx.semantic_tree().snapshot();
-        let at = tree.find("columns-reveal-").expect("the reveal marker");
-        tree[at..].split(']').next().unwrap().to_owned()
-    };
-    let mut last = marker(&mut h);
-    for name in ["Album", "Photos", "Raw"] {
-        h.select(&[name]);
-        let now = marker(&mut h);
-        assert_ne!(now, last, "{name}");
-        assert!(now.ends_with("-1"), "{name}: {now}");
-        last = now;
-        h.act(MoveRight);
-    }
-}
-
 #[test]
 fn a_trashed_folder_left_in_the_columns_keeps_the_trash_details() {
     let trash = ".local/share/Trash";
