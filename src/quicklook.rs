@@ -1,5 +1,6 @@
-//! Space opens a window on the selection. The original tab still owns the selection,
-//! so either window can move it while the preview is open.
+//! Space opens a window on the selection, or the system's Quick Look panel where there is one.
+//! The original tab still owns the selection, so either window can move it while the preview is
+//! open.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,6 +9,7 @@ use std::time::Duration;
 use nd::components::{VideoFailed, video};
 use nd::core::{Point, Size, WindowId};
 use nd::prelude::*;
+use nd::system::PreviewItem;
 use trove_fs::FileKind;
 use trove_preview::Preview as Content;
 
@@ -144,6 +146,11 @@ impl QuickLook {
     pub fn toggle(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_open() {
             self.close(cx);
+            return;
+        }
+        let items: Vec<PreviewItem> =
+            preview::selection(tab.read(cx)).into_iter().map(|i| PreviewItem { path: i.path, source: None }).collect();
+        if items.is_empty() || nd::system::quick_look(window.id(), items, 0, cx) {
             return;
         }
         self.show(tab, window.viewport_size(), window.origin(), cx);

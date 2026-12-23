@@ -102,12 +102,34 @@ impl Rig {
         app
     }
 
+    /// The app's windows, as the compositor lists them.
+    fn windows(&self, app: &AppHandle) -> Vec<serde_json::Value> {
+        let clients: Vec<serde_json::Value> =
+            serde_json::from_str(&self.compositor.request("j/clients").unwrap()).unwrap();
+        clients.into_iter().filter(|c| c["pid"] == app.pid()).collect()
+    }
+
+    /// The main window, while it is the only one.
+    fn grab(&self, app: &AppHandle, name: &str) {
+        self.compositor.wait_for_client(app.pid(), Duration::from_secs(10)).unwrap();
+        let windows = self.windows(app);
+        assert_eq!(windows.len(), 1, "{windows:?}");
+        self.shoot(&windows[0], name);
+    }
+
+    /// The preview's window, by the file name it is titled with.
+    fn grab_preview(&self, app: &AppHandle, file: &str, name: &str) {
+        let windows = self.windows(app);
+        assert_eq!(windows.len(), 2, "{windows:?}");
+        self.shoot(windows.iter().find(|c| c["title"] == file).expect("the preview's window"), name);
+    }
+
     /// GPUI on Linux reads no frame back from a real window, so the compositor's screencopy
     /// takes it.
-    fn grab(&self, app: &AppHandle, name: &str) {
+    fn shoot(&self, window: &serde_json::Value, name: &str) {
         let out = self.shots.join(format!("{name}.png"));
-        let client = self.compositor.wait_for_client(app.pid(), Duration::from_secs(10)).unwrap();
-        let geometry = format!("{},{} {}x{}", client.at.0, client.at.1, client.size.0, client.size.1);
+        let n = |key: &str, i: usize| window[key][i].as_i64().unwrap();
+        let geometry = format!("{},{} {}x{}", n("at", 0), n("at", 1), n("size", 0), n("size", 1));
         let status = self.compositor.command("grim").arg("-g").arg(&geometry).arg(&out).status().unwrap();
         assert!(status.success(), "grim -g {geometry} failed");
         println!("screenshot {}", out.display());
@@ -134,9 +156,10 @@ fn real_previews_quick_look_thumbnails_search_and_columns() {
         app.keyboard().press("space").unwrap();
         expect(&app.get_by_test_id("quicklook")).to_be_visible().unwrap();
         settle(900);
-        rig.grab(&app, &format!("quicklook-{scheme}"));
+        rig.grab_preview(&app, "Coral.png", &format!("quicklook-{scheme}"));
         app.get_by_test_id("quicklook").press("escape").unwrap();
         settle(300);
+        assert_eq!(rig.windows(&app).len(), 1, "Escape closes the preview's window alone");
 
         app.keyboard().press("ctrl-i ctrl-2").unwrap();
         expect(&app.get_by_test_id("files-grid")).to_be_visible().unwrap();

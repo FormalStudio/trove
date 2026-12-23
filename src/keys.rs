@@ -49,6 +49,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("enter", crate::actions::Open, Some(SEARCH)),
         KeyBinding::new("space", CloseQuickLook, Some(QUICKLOOK)),
         KeyBinding::new("escape", CloseQuickLook, Some(QUICKLOOK)),
+        KeyBinding::new("secondary-w", CloseQuickLook, Some(QUICKLOOK)),
         KeyBinding::new("right", QuickLookNext, Some(QUICKLOOK)),
         KeyBinding::new("down", QuickLookNext, Some(QUICKLOOK)),
         KeyBinding::new("left", QuickLookPrevious, Some(QUICKLOOK)),

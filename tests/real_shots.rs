@@ -25,6 +25,18 @@ fn bin() -> String {
     std::env::var("TROVE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_trove").to_owned())
 }
 
+/// The app has two windows, the one titled `preview` the smaller, so a shot of the output shows
+/// the preview with the main window around it.
+fn assert_preview_over_main(compositor: &Hyprland, pid: u32, preview: &str) {
+    let clients: Vec<serde_json::Value> = serde_json::from_str(&compositor.request("j/clients").unwrap()).unwrap();
+    let ours: Vec<_> = clients.iter().filter(|c| c["pid"] == pid).collect();
+    let (small, main): (Vec<&serde_json::Value>, Vec<_>) = ours.iter().partition(|c| c["title"] == preview);
+    assert_eq!((small.len(), main.len()), (1, 1), "{ours:?}");
+    for side in [0, 1] {
+        assert!(small[0]["size"][side].as_i64() < main[0]["size"][side].as_i64(), "{ours:?}");
+    }
+}
+
 /// A picture's name, size and the two colours of its gradient.
 type Shot = (&'static str, u32, u32, [f32; 3], [f32; 3]);
 
@@ -77,7 +89,7 @@ fn real_readme_screenshot() {
     }
     // The window rule runs after the harness's float rule, so the size and position win.
     let extra_config = format!(
-        r#"hl.window_rule({{ name = "trove-fill", match = {{ class = "dev.formalsnake.trove" }}, size = "{WIDTH} {HEIGHT}", move = "0 0" }})"#
+        r#"hl.window_rule({{ name = "trove-fill", match = {{ class = "dev.formalsnake.trove", title = "^Trove$" }}, size = "{WIDTH} {HEIGHT}", move = "0 0" }})"#
     );
     let compositor =
         Hyprland::start(Options { width: WIDTH, height: HEIGHT, extra_config, ..Default::default() }).unwrap();
@@ -126,7 +138,7 @@ fn real_docs_images() {
     const W: u32 = 1600;
     const H: u32 = 1000;
     let extra_config = format!(
-        r#"hl.window_rule({{ name = "trove-fill", match = {{ class = "dev.formalsnake.trove" }}, size = "{W} {H}", move = "0 0" }})"#
+        r#"hl.window_rule({{ name = "trove-fill", match = {{ class = "dev.formalsnake.trove", title = "^Trove$" }}, size = "{W} {H}", move = "0 0" }})"#
     );
     let compositor = Hyprland::start(Options { width: W, height: H, extra_config, ..Default::default() }).unwrap();
     let env = compositor.client_env();
@@ -166,6 +178,7 @@ fn real_docs_images() {
     grab("grid");
 
     keys("ctrl-1 space", 1200);
+    assert_preview_over_main(&compositor, app.pid(), "Fjord.png");
     grab("quicklook");
 
     keys("space ctrl-3", 1500);
@@ -310,6 +323,7 @@ fn real_chrome_shots() {
 
         keys("alt-1", 600);
         keys("space", 1200);
+        assert_preview_over_main(&compositor, app.pid(), "Dunes.png");
         grab("quicklook");
         keys("space", 600);
 

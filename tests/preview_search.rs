@@ -279,6 +279,11 @@ fn quick_look_closes_while_a_sound_plays() {
             assert!(h.cx.window(panel).is_none());
         }
     }
+    h.act(QuickLook);
+    let panel = h.panel();
+    h.key(panel, "secondary-w");
+    assert!(h.cx.window(panel).is_none(), "the key that closes a window closes this one");
+    assert_eq!(h.root().read(&h.cx).tabs().len(), 1, "and leaves the tab");
 }
 
 #[test]
