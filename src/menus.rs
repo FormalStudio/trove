@@ -26,10 +26,16 @@ pub struct Target {
     pub recent: bool,
 }
 
+impl Target {
+    /// Whether the menu lists apps to open the selection with: only files, and none in a trash.
+    pub fn opens_with(&self) -> bool {
+        self.folders == 0 && !self.paths.is_empty() && !self.in_trash
+    }
+}
+
 /// The menu on a selection of files and folders.
-pub fn files(menu: ContextMenu, t: &Target, cx: &mut App) -> ContextMenu {
+pub fn files(menu: ContextMenu, t: &Target) -> ContextMenu {
     let one_folder = t.paths.len() == 1 && t.folders == 1;
-    let files_only = t.folders == 0 && !t.paths.is_empty();
     let mut menu = menu.item("Open", Open);
     if one_folder {
         menu = menu.item("Open in new tab", OpenInNewTab);
@@ -37,8 +43,8 @@ pub fn files(menu: ContextMenu, t: &Target, cx: &mut App) -> ContextMenu {
             menu = menu.item("Open in terminal", OpenTerminal);
         }
     }
-    if files_only && !t.in_trash {
-        menu = menu.submenu(open_with(t, cx));
+    if t.opens_with() {
+        menu = menu.submenu(open_with(t));
     }
     menu = menu.separator();
     if t.in_trash {
@@ -71,11 +77,11 @@ pub fn files(menu: ContextMenu, t: &Target, cx: &mut App) -> ContextMenu {
 
 /// "Open with": the apps for the first file's type, the default first, then a submenu that
 /// makes another one the default.
-fn open_with(t: &Target, cx: &mut App) -> Menu {
+fn open_with(t: &Target) -> Menu {
     let mut menu = Menu::new("Open with");
     let Some(first) = t.paths.first() else { return menu };
-    let Some(apps) = crate::ops::apps_for(cx, first) else {
-        return menu.item(MenuItem::action("Looking for apps\u{2026}", OpenWith(String::new())).enabled(false));
+    let Some(apps) = crate::ops::apps_for(first) else {
+        return menu.item(MenuItem::action("Could not list the apps", OpenWith(String::new())).enabled(false));
     };
     if apps.is_empty() {
         return menu.item(MenuItem::action("No apps for this type", OpenWith(String::new())).enabled(false));

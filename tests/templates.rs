@@ -131,20 +131,15 @@ impl Harness {
         names
     }
 
-    /// Right-clicks the listing's empty space; the first menu after a fresh start is made before
-    /// the folder has been read, so this opens it twice and returns the second.
+    /// Right-clicks the listing's empty space, once: the menu never changes after it opened.
     fn folder_menu(&mut self) -> Vec<String> {
-        let mut last = Vec::new();
-        for _ in 0..2 {
-            let id = self.window.id();
-            let node = by_test_id(&mut self.cx, id, "files")
-                .unwrap_or_else(|| panic!("no files in\n{}", self.cx.semantic_tree().snapshot()))
-                .id;
-            self.cx.emit(node, ContextMenuRequested { node, x: 4., y: 4. });
-            self.settle();
-            last = labels(&self.platform.menus.borrow_mut().pop().expect("a context menu").items);
-        }
-        last
+        let id = self.window.id();
+        let node = by_test_id(&mut self.cx, id, "files")
+            .unwrap_or_else(|| panic!("no files in\n{}", self.cx.semantic_tree().snapshot()))
+            .id;
+        self.cx.emit(node, ContextMenuRequested { node, x: 4., y: 4. });
+        self.settle();
+        labels(&self.platform.menus.borrow_mut().pop().expect("a context menu").items)
     }
 }
 

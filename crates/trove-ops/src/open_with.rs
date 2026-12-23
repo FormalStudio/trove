@@ -43,6 +43,9 @@ pub fn mime_of(path: &Path) -> String {
 }
 
 fn sniff(path: &Path) -> Option<String> {
+    if !fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
     let mut buf = vec![0u8; SNIFF_BYTES];
     let mut file = File::open(path).ok()?;
     let mut len = 0;

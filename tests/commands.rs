@@ -179,14 +179,14 @@ fn the_files_menu_offers_terminal_batch_rename_and_properties() {
     let mut cx = TestApp::new();
     trove::init(&mut cx);
     let one_folder = Target { paths: vec!["/x/Docs".into()], folders: 1, ..Target::default() };
-    let l = labels(&menus::files(ContextMenu::default(), &one_folder, &mut cx).items);
+    let l = labels(&menus::files(ContextMenu::default(), &one_folder).items);
     for want in ["Open in terminal", "Rename\u{2026}", "Copy path", "Properties\u{2026}"] {
         assert!(has(&l, want), "no {want:?} in {l:?}");
     }
     assert_eq!(l.last().map(String::as_str), Some("Properties\u{2026}"));
 
     let three = Target { paths: vec!["/x/a".into(), "/x/b".into(), "/x/c".into()], folders: 3, ..Target::default() };
-    let l = labels(&menus::files(ContextMenu::default(), &three, &mut cx).items);
+    let l = labels(&menus::files(ContextMenu::default(), &three).items);
     assert!(has(&l, "Rename 3 items\u{2026}") && !has(&l, "Rename\u{2026}"), "{l:?}");
     assert!(!has(&l, "Open in terminal"), "a terminal opens on one folder");
 }

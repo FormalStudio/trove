@@ -360,7 +360,8 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
 - Context menus: on files (Open, Open with, Cut, Copy, Duplicate, Make link, Rename, Compress, Move to
   Trash, and Restore in the Trash), on empty space (New folder, New file, Paste, Show hidden,
   Sort by, View), on the sidebar and on the tab strip. The Trash lists Original location and
-  Date deleted from `.trashinfo`, under a banner with Empty Trash.
+  Date deleted from `.trashinfo`, under a banner with Empty Trash. An open menu never changes,
+  so one with Open with opens once its apps are looked up, or without them after 500 ms.
 - Drag and drop: rows and tiles onto folders, breadcrumb segments and the folder shown; one
   file system moves, another copies; Ctrl held copies and Shift held moves. Files dropped from
   other apps land in the folder shown.

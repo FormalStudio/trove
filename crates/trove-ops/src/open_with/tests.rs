@@ -387,3 +387,46 @@ fn mime_by_name_then_by_content() {
     long.truncate(long.len());
     assert_eq!(mime_of(&f.write("long", &long)), "text/plain");
 }
+
+/// Run on a thread, so a walk or a read that never ends fails the test in place of hanging it.
+#[cfg(unix)]
+fn finishes<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(work()));
+    rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_else(|_| panic!("{what} never finished"))
+}
+
+#[cfg(unix)]
+fn fifo(path: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `c` is a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn links_back_up_and_fifos_do_not_stall_the_registry() {
+    let f = Fixture::new();
+    f.desktop("sys/share", "vendor/edit.desktop", "Edit", "edit %f", "MimeType=text/plain;");
+    let apps = f.p("sys/share/applications");
+    for link in ["up", "again"] {
+        std::os::unix::fs::symlink(&apps, apps.join("vendor").join(link)).unwrap();
+    }
+    fifo(&apps.join("stuck.desktop"));
+    fifo(&apps.join("mimeinfo.cache"));
+    fs::create_dir_all(f.p("home/config")).unwrap();
+    fifo(&f.p("home/config/mimeapps.list"));
+    let env = f.env();
+    let reg = finishes("the registry", move || Registry::load(env));
+    assert_eq!(ids(&reg.apps_for("text/plain")), ["vendor-edit.desktop"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_has_a_type_without_being_opened() {
+    let f = Fixture::new();
+    let pipe = f.p("pipe");
+    fifo(&pipe);
+    assert_eq!(finishes("the type", move || mime_of(&pipe)), "application/octet-stream");
+}

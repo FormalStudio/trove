@@ -47,6 +47,7 @@ pub fn init(cx: &mut App) {
     let clip = cx.new(|_| Clip::default());
     cx.set_global(Hub { ops: Rc::new(ops), jobs, clip });
     warm_open_with();
+    crate::templates::refresh(cx);
 }
 
 fn hub(cx: &App) -> &Hub {
@@ -603,7 +604,10 @@ pub fn after(delay: Duration) -> flume::Receiver<()> {
 
 // Open with.
 
-/// Apps per MIME type, filled off the main thread: the context menu reads it when it opens.
+/// How long a right click waits for the apps of its file before the menu opens without them.
+const LOOKUP_LIMIT: Duration = Duration::from_millis(500);
+
+/// Apps per MIME type, filled off the main thread before a menu that lists them opens.
 #[derive(Default)]
 struct Apps {
     by_mime: HashMap<String, Vec<trove_ops::AppInfo>>,
@@ -621,18 +625,12 @@ fn warm_open_with() {
     });
 }
 
-/// The apps for `path`, default first, when they have been looked up; otherwise starts the
-/// lookup so the next menu has them.
-pub fn apps_for(cx: &mut App, path: &Path) -> Option<Vec<trove_ops::AppInfo>> {
-    let known = APPS.with(|a| {
+/// The apps [`look_up_apps`] last found for `path`, default first; `None` when it found out nothing.
+pub fn apps_for(path: &Path) -> Option<Vec<trove_ops::AppInfo>> {
+    APPS.with(|a| {
         let a = a.borrow();
         a.mime_of.get(path).and_then(|m| a.by_mime.get(m)).cloned()
-    });
-    if known.is_some() {
-        return known;
-    }
-    look_up_apps(cx, vec![path.to_path_buf()]);
-    None
+    })
 }
 
 /// The MIME type a lookup found for `path`.
@@ -640,36 +638,47 @@ pub fn mime_of(path: &Path) -> Option<String> {
     APPS.with(|a| a.borrow().mime_of.get(path).cloned())
 }
 
-/// Looks up the apps for `paths` off the main thread.
-pub fn look_up_apps(cx: &mut App, paths: Vec<PathBuf>) {
-    let paths: Vec<PathBuf> =
-        paths.into_iter().filter(|p| APPS.with(|a| !a.borrow().mime_of.contains_key(p))).collect();
-    if paths.is_empty() {
-        return;
-    }
-    let clip = clip(cx);
-    background(
-        clip.downgrade(),
-        move || {
-            paths
-                .into_iter()
-                .map(|p| {
-                    let mime = trove_ops::mime_of(&p);
-                    let apps = trove_ops::apps_for(&mime);
-                    (p, mime, apps)
-                })
-                .collect::<Vec<_>>()
-        },
-        |_: &mut Clip, found, _| {
+/// Looks up the apps for `path` off the main thread, then runs `done`, at the latest once
+/// [`LOOKUP_LIMIT`] has passed: [`apps_for`] then has the answer, or an earlier one, or none.
+pub fn look_up_apps(path: PathBuf, done: impl FnOnce(&mut App) + 'static) {
+    let of = path.clone();
+    let work = move || {
+        let mime = trove_ops::mime_of(&of);
+        let apps = trove_ops::apps_for(&mime);
+        (mime, apps)
+    };
+    let finish = move |found: Option<(String, Vec<trove_ops::AppInfo>)>, cx: &mut App| {
+        if let Some((mime, apps)) = found {
             APPS.with(|a| {
                 let mut a = a.borrow_mut();
-                for (path, mime, apps) in found {
-                    a.mime_of.insert(path, mime.clone());
-                    a.by_mime.insert(mime, apps);
-                }
-            })
-        },
-    );
+                a.mime_of.insert(path, mime.clone());
+                a.by_mime.insert(mime, apps);
+            });
+        }
+        done(cx);
+    };
+    if !live() {
+        let found = Some(work());
+        DEFERRED.with(|d| d.borrow_mut().push(Box::new(move |cx: &mut App| finish(found, cx))));
+        return;
+    }
+    let first = within(LOOKUP_LIMIT, work);
+    nd::system::spawn(async move { first.recv_async().await.ok().flatten() }, finish);
+}
+
+/// `work`'s result from a thread of its own, or `None` first when `limit` passes before it: a
+/// read of a dead mount never returns, and a panic never reports.
+fn within<T: Send + 'static>(limit: Duration, work: impl FnOnce() -> T + Send + 'static) -> flume::Receiver<Option<T>> {
+    let (tx, rx) = flume::bounded(2);
+    let late = tx.clone();
+    let _ = std::thread::Builder::new().name("trove-work".into()).spawn(move || {
+        let _ = tx.send(Some(work()));
+    });
+    let _ = std::thread::Builder::new().name("trove-limit".into()).spawn(move || {
+        let _ = after(limit).recv();
+        let _ = late.send(None);
+    });
+    rx
 }
 
 /// The app with desktop id `id` among those known for `path`.
@@ -688,4 +697,20 @@ pub fn forget_apps(mime: &str) {
         a.by_mime.remove(mime);
         a.mime_of.retain(|_, m| m != mime);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_that_never_reports_ends_at_the_limit() {
+        let limit = Duration::from_millis(20);
+        let patience = Duration::from_secs(10);
+        let (_open, never) = flume::bounded::<()>(1);
+        let hung = within(limit, move || never.recv().is_ok());
+        assert_eq!(hung.recv_timeout(patience), Ok(None), "a read that never returns");
+        let done = within(patience, || 7);
+        assert_eq!(done.recv_timeout(patience), Ok(Some(7)), "an answer does not wait for the limit");
+    }
 }

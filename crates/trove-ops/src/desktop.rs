@@ -1,7 +1,7 @@
 //! Desktop entries, `mimeapps.list`, and Exec field codes, per the freedesktop.org Desktop Entry,
 //! Association and Menu specifications.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -137,13 +137,13 @@ impl Registry {
         let dirs = env.application_dirs();
         for dir in &dirs {
             let mut files = Vec::new();
-            collect_desktop_files(dir, dir, &mut files);
+            collect_desktop_files(dir, dir, &mut HashSet::new(), &mut files);
             files.sort();
             for (id, path) in files {
                 if by_id.contains_key(&id) {
                     continue;
                 }
-                let Ok(text) = fs::read_to_string(&path) else { continue };
+                let Some(text) = read_text(&path) else { continue };
                 if let Some(entry) = parse_desktop(&id, &path, &text) {
                     by_id.insert(id, entries.len());
                     entries.push(entry);
@@ -157,7 +157,7 @@ impl Registry {
             }
         }
         for dir in &dirs {
-            let Ok(text) = fs::read_to_string(dir.join("mimeinfo.cache")) else { continue };
+            let Some(text) = read_text(&dir.join("mimeinfo.cache")) else { continue };
             for (mime, ids) in parse_group(&text, "MIME Cache") {
                 for id in ids {
                     if by_id.contains_key(&id) {
@@ -169,7 +169,7 @@ impl Registry {
         let mimeapps = env
             .mimeapps_files()
             .iter()
-            .filter_map(|p| fs::read_to_string(p).ok())
+            .filter_map(|p| read_text(p))
             .map(|text| MimeApps {
                 default: parse_group(&text, "Default Applications").into_iter().collect(),
                 added: parse_group(&text, "Added Associations").into_iter().collect(),
@@ -253,14 +253,24 @@ fn push_unique(v: &mut Vec<String>, id: &str) {
     }
 }
 
-fn collect_desktop_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+/// A regular file's text. Opening a FIFO waits for a writer that never comes.
+fn read_text(path: &Path) -> Option<String> {
+    fs::metadata(path).ok()?.is_file().then(|| fs::read_to_string(path).ok())?
+}
+
+/// `seen` holds the real folders walked so far: links that lead back up would otherwise be
+/// followed at every level, each link multiplying the walk.
+fn collect_desktop_files(root: &Path, dir: &Path, seen: &mut HashSet<PathBuf>, out: &mut Vec<(String, PathBuf)>) {
+    if !fs::canonicalize(dir).is_ok_and(|real| seen.insert(real)) {
+        return;
+    }
     let Ok(rd) = fs::read_dir(dir) else { return };
     for entry in rd.filter_map(Result::ok) {
         let path = entry.path();
         let is_dir = entry.file_type().is_ok_and(|t| t.is_dir())
             || (path.is_dir() && entry.file_type().is_ok_and(|t| t.is_symlink()));
         if is_dir {
-            collect_desktop_files(root, &path, out);
+            collect_desktop_files(root, &path, seen, out);
         } else if path.extension() == Some(OsStr::new("desktop"))
             && let Ok(rel) = path.strip_prefix(root)
         {

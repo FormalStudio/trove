@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use nd::components::services::show_context_menu;
+use nd::components::{ContextMenuRequested, ScopedContainer};
 use nd::core::WindowId;
 use nd::prelude::*;
 use nd::virtual_list::{List, RowDropped, SelectionChanged};
@@ -1123,9 +1125,25 @@ impl Tab {
         let Some(path) = self.path_of(&id) else { return d };
         let (me, tap) = (cx.weak_entity(), cx.weak_entity());
         let d = d
-            .context_menu(move |menu, _, cx| {
-                let Some(target) = me.update(cx, |t, cx| t.menu_target(id, cx)) else { return menu };
-                menus::files(menu, &target, cx)
+            .update_scope(|s| s.context_menu = true)
+            .on(move |e: &ContextMenuRequested, window, cx| {
+                let Some(target) = me.update(cx, |t, cx| t.menu_target(id, cx)) else { return };
+                let (at, window) = (*e, window.id());
+                let show = move |target: &menus::Target, cx: &mut App| {
+                    let menu = menus::files(ContextMenu::default(), target);
+                    show_context_menu(cx, window, at.node, at.x, at.y, menu);
+                };
+                // An open menu cannot change, so it waits for the apps it lists.
+                let Some(first) = target.paths.first().filter(|_| target.opens_with()).cloned() else {
+                    return show(&target, cx);
+                };
+                let me = me.clone();
+                ops::look_up_apps(first, move |cx| {
+                    let current = me.upgrade().is_some_and(|t| t.read(cx).selected_paths() == target.paths);
+                    if current {
+                        show(&target, cx);
+                    }
+                });
             })
             .on_tap(move |e: &TapEvent, window, cx| {
                 let _ = tap.update(cx, |t, cx| t.tapped(id, e, window, cx));
@@ -1717,9 +1735,6 @@ impl Tab {
         let folders = selected.iter().filter(|id| self.is_folder(id)).count();
         let archive = matches!(selected.as_slice(), [one] if self.entry(one).is_some_and(|e| e.file_kind == trove_fs::FileKind::Archive));
         let paths = self.selected_paths();
-        if folders == 0 {
-            ops::look_up_apps(cx, paths.iter().take(1).cloned().collect());
-        }
         menus::Target { paths, folders, archive, in_trash: self.in_trash, recent: self.location == Location::Recent }
     }
 
