@@ -427,6 +427,7 @@ fn trash_and_undo_and_the_trash_view() {
     assert_eq!(h.on_disk(), ["keep.txt"]);
     h.act(Undo);
     assert_eq!(h.on_disk(), ["keep.txt", "old.txt"]);
+    h.eventually("the item put back is listed", |h| h.names() == ["keep.txt", "old.txt"]);
 
     h.select(&["old.txt"]);
     h.act(Trash);
