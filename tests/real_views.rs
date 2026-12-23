@@ -96,10 +96,10 @@ fn real_view_frames() {
     grab("grid-large");
     keys("ctrl-0 ctrl-1 ctrl-= ctrl-=", 1500);
     grab("list-large");
-    keys("ctrl-0 ctrl-3 ctrl-i", 1500);
+    keys("ctrl-0 ctrl-3", 1500);
     grab("columns");
 
-    keys("ctrl-i ctrl-1 ctrl-f", 400);
+    keys("ctrl-1 ctrl-f", 400);
     app.get_by_test_id("search").type_text("ee").unwrap();
     std::thread::sleep(Duration::from_millis(800));
     grab("search");

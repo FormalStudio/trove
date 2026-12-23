@@ -25,6 +25,8 @@ use trove_ops::{Resolution, ResolutionChoice};
 #[derive(Default)]
 struct Platform {
     menus: RefCell<Vec<Vec<String>>>,
+    /// The last menu shown and where in its node.
+    last: RefCell<Option<(f32, f32, ContextMenu)>>,
     alerts: RefCell<Vec<String>>,
 }
 
@@ -43,8 +45,9 @@ fn labels(items: &[MenuItem]) -> Vec<String> {
 
 impl ChromeServices for Platform {
     fn set_menus(&self, _: &mut App, _: Vec<Menu>) {}
-    fn show_context_menu(&self, _: &mut App, _: WindowId, _: NodeId, _: f32, _: f32, menu: ContextMenu) {
+    fn show_context_menu(&self, _: &mut App, _: WindowId, _: NodeId, x: f32, y: f32, menu: ContextMenu) {
         self.menus.borrow_mut().push(labels(&menu.items));
+        *self.last.borrow_mut() = Some((x, y, menu));
     }
     fn alert(&self, cx: &mut App, _: WindowId, alert: Alert, done: AlertCallback) {
         self.alerts.borrow_mut().push(alert.title.to_string());
@@ -205,6 +208,143 @@ impl Harness {
         self.cx.emit(node, ContextMenuRequested { node, x: 4., y: 4. });
         self.settle();
         self.platform.menus.borrow_mut().pop().expect("a context menu")
+    }
+}
+
+impl Harness {
+    /// Two tabs on `work`: the first active with `a.txt` selected, the second with `b.txt`.
+    fn two_tabs() -> Self {
+        let mut h = Self::new(&["a.txt", "b.txt"]);
+        h.select(&["a.txt"]);
+        h.act(NewTab);
+        h.select(&["b.txt"]);
+        h.act(PreviousTab);
+        assert_eq!(h.selected(), ["a.txt"]);
+        h
+    }
+
+    /// Right-clicks `file` and stops where its menu waits for the apps it lists.
+    fn ask_for_menu(&mut self, file: &str) -> NodeId {
+        let node = self.node(&trove::row_id(file));
+        self.cx.emit(node, ContextMenuRequested { node, x: 4., y: 4. });
+        self.cx.run_until_idle();
+        assert!(self.menus().is_empty(), "the menu waits");
+        node
+    }
+
+    fn menus(&self) -> Vec<Vec<String>> {
+        self.platform.menus.borrow_mut().drain(..).collect()
+    }
+
+    /// The action behind `label` in the last menu shown.
+    fn menu_action(&self, label: &str) -> Box<dyn Action> {
+        let last = self.platform.last.borrow();
+        let items = &last.as_ref().expect("a menu").2.items;
+        let found = items.iter().find_map(|item| match item {
+            MenuItem::Action { label: l, action, .. } if &**l == label => Some(action.boxed_clone()),
+            _ => None,
+        });
+        found.unwrap_or_else(|| panic!("no {label:?} in {:?}", labels(items)))
+    }
+}
+
+#[test]
+fn a_menu_still_waiting_when_its_tab_or_row_goes_does_not_open() {
+    let mut h = Harness::two_tabs();
+    let window = h.window.id();
+    h.ask_for_menu("a.txt");
+    h.settle();
+    assert_eq!(h.menus().len(), 1, "left alone, it opens");
+
+    h.ask_for_menu("a.txt");
+    h.cx.dispatch_action(window, &NextTab);
+    h.settle();
+    assert_eq!(h.selected(), ["b.txt"], "the other tab is active");
+    assert_eq!(h.menus(), Vec::<Vec<String>>::new(), "over the other tab");
+
+    h.act(PreviousTab);
+    h.ask_for_menu("a.txt");
+    h.cx.dispatch_action(window, &GridView);
+    h.settle();
+    assert_eq!(h.selected(), ["a.txt"], "the tile is still selected");
+    assert_eq!(h.menus(), Vec::<Vec<String>>::new(), "the row it was asked on is gone");
+}
+
+#[test]
+fn a_newer_menu_wins_over_one_still_waiting() {
+    let mut h = Harness::new(&["a.txt", "b.txt"]);
+    h.select(&["a.txt"]);
+    h.ask_for_menu("a.txt");
+    let sidebar = h.menu_on_place("recent");
+    assert_eq!(sidebar, ["Open in new tab"]);
+    assert_eq!(h.menus(), Vec::<Vec<String>>::new(), "the file's menu came after the sidebar's");
+
+    h.ask_for_menu("a.txt");
+    let node = h.node(&trove::row_id("a.txt"));
+    h.cx.emit(node, ContextMenuRequested { node, x: 9., y: 9. });
+    h.settle();
+    assert_eq!(h.menus().len(), 1, "two right clicks on a file open one menu");
+    assert_eq!(h.platform.last.borrow().as_ref().map(|m| (m.0, m.1)), Some((9., 9.)), "the second one's");
+}
+
+#[test]
+fn a_menu_that_waited_opens_where_the_click_was() {
+    use nd::backend::Backend;
+    use nd::core::{Point, Rect};
+    let mut h = Harness::new(&["a.txt"]);
+    let node = h.node(&trove::row_id("a.txt"));
+    let put = |h: &mut Harness, y: f32| {
+        let mut probe = h.cx.backend().probe(node);
+        probe.bounds = Some(Rect { origin: Point { x: 100., y }, size: Size { width: 200., height: 24. } });
+        h.cx.backend_mut().set_probe(node, probe);
+    };
+    put(&mut h, 300.);
+    h.ask_for_menu("a.txt");
+    put(&mut h, 250.);
+    h.settle();
+    assert_eq!(h.platform.last.borrow().as_ref().map(|m| (m.0, m.1)), Some((4., 54.)), "50 below the moved row's 4");
+}
+
+#[test]
+fn a_menu_acts_on_what_it_opened_on() {
+    let mut h = Harness::two_tabs();
+    let window = h.window.id();
+    h.ask_for_menu("a.txt");
+    h.settle();
+    let run = |h: &mut Harness, label: &str| {
+        let action = h.menu_action(label);
+        h.cx.dispatch_action(window, &*action);
+        h.settle();
+    };
+    h.act(NextTab);
+    run(&mut h, "Rename\u{2026}");
+    assert!(h.renaming().is_none(), "no name is edited in a tab that is not shown");
+    run(&mut h, "Duplicate");
+    assert_eq!(h.on_disk(), ["a copy.txt", "a.txt", "b.txt"]);
+    h.select(&["b.txt"]);
+    run(&mut h, "Move to Trash");
+    assert_eq!(h.on_disk(), ["a copy.txt", "b.txt"], "the other tab's selection stays");
+
+    let mut h = Harness::new(&["a.txt", "b.txt"]);
+    let window = h.window.id();
+    h.ask_for_menu("a.txt");
+    h.settle();
+    h.select(&["b.txt"]);
+    let rename = h.menu_action("Rename\u{2026}");
+    h.cx.dispatch_action(window, &*rename);
+    h.settle();
+    assert_eq!(h.renaming().map(|r| r.original), Some("a.txt".to_owned()));
+}
+
+#[test]
+fn the_files_menu_shows_the_keys_that_do_the_same() {
+    let h = Harness::new(&["a.txt"]);
+    let keys = h.cx.key_bindings();
+    let texts: Vec<_> = keys.iter().filter_map(|b| Some((b, b.action().as_any().downcast_ref::<OnItems>()?))).collect();
+    assert!(texts.len() >= 11, "{} texts", texts.len());
+    for (text, on) in texts {
+        let same = keys.iter().any(|b| b.action().partial_eq(&*on.action) && b.keystrokes() == text.keystrokes());
+        assert!(same, "no key of {} is {:?}", on.action.name(), text.keystrokes());
     }
 }
 

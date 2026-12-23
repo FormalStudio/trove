@@ -19,7 +19,8 @@ pub struct Session {
     pub active: usize,
     pub width: f32,
     pub height: f32,
-    pub show_preview: bool,
+    /// The preview button once pressed. A view keeps its own default until then.
+    pub preview: Option<bool>,
     /// The sidebar's and the preview pane's widths, as the user last dragged them; 0 is unset.
     pub sidebar_width: f32,
     pub preview_width: f32,

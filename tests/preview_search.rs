@@ -156,18 +156,22 @@ impl Harness {
 /// Whether the pane beside the files shows, and whether the columns' last column does.
 fn previews(h: &mut Harness) -> (bool, bool) {
     let window = h.window.id();
+    previews_in(h, window)
+}
+
+fn previews_in(h: &mut Harness, window: nd::core::WindowId) -> (bool, bool) {
     let pane = by_test_id(&mut h.cx, window, "nd-inspector").expect("the inspector").id;
     let props = h.cx.backend().props(pane).unwrap();
     let collapsed = props.downcast_ref::<PaneProps>().expect("a pane").collapsed;
-    (!collapsed, h.has("column-preview"))
+    (!collapsed, by_test_id(&mut h.cx, window, "column-preview").is_some())
 }
 
 #[test]
 fn preview_pane_follows_the_selection() {
     let mut h = Harness::at(look());
-    assert!(!h.root().read(&h.cx).shows_preview());
+    assert!(!h.root().read(&h.cx).shows_preview(&h.cx));
     h.act(TogglePreview);
-    assert!(h.root().read(&h.cx).shows_preview());
+    assert!(h.root().read(&h.cx).shows_preview(&h.cx));
     assert_eq!(h.title().as_deref(), Some("look"), "nothing selected shows the folder");
 
     h.select(&["photo.png"]);
@@ -201,7 +205,14 @@ fn preview_pane_follows_the_selection() {
 fn one_preview_shows_and_keeps_its_state_across_views() {
     let mut h = Harness::at(look());
     h.select(&["photo.png"]);
+    assert_eq!(previews(&mut h), (false, false), "the list starts without");
     h.act(ColumnsView);
+    assert_eq!(previews(&mut h), (false, true), "the columns start with, as their last column");
+    h.act(GridView);
+    assert_eq!(previews(&mut h), (false, false), "until the button is pressed, each view keeps its own default");
+    h.act(ColumnsView);
+    h.select(&["photo.png"]);
+    h.act(TogglePreview);
     assert_eq!(previews(&mut h), (false, false), "off, the columns end at the files");
     h.act(TogglePreview);
     assert_eq!(previews(&mut h), (false, true), "on, the last column is the only preview");
@@ -217,11 +228,34 @@ fn one_preview_shows_and_keeps_its_state_across_views() {
     assert_eq!(previews(&mut h), (false, false), "off in the columns is off in the grid");
 }
 
+/// New window, as the window the keys are in opens it.
+fn new_window(h: &mut Harness) -> nd::core::WindowId {
+    let before: Vec<_> = h.cx.window_ids().collect();
+    h.act(trove::app_menu::NewWindow);
+    h.cx.window_ids().find(|w| !before.contains(w)).expect("a new window")
+}
+
+#[test]
+fn a_new_window_takes_the_preview_button_over() {
+    let mut h = Harness::at(look());
+    let unset = new_window(&mut h);
+    assert_eq!(previews_in(&mut h, unset), (false, false), "no choice yet");
+    h.act(TogglePreview);
+    let on = new_window(&mut h);
+    assert_eq!(previews_in(&mut h, on), (true, false), "on in the window it came from");
+    h.act(TogglePreview);
+    let off = new_window(&mut h);
+    assert_eq!(previews_in(&mut h, off), (false, false));
+    h.cx.dispatch_action(off, &ColumnsView);
+    h.settle();
+    let checked = h.cx.semantic_window(off).expect("the window");
+    assert!(!format!("{checked:?}").contains("column-preview"), "off holds in the columns too");
+}
+
 #[test]
 fn results_over_the_columns_keep_the_preview_in_the_last_column() {
     let mut h = Harness::at(look());
     h.act(ColumnsView);
-    h.act(TogglePreview);
     h.search("draft");
     h.act(FocusResults);
     assert_eq!(previews(&mut h), (false, true), "{}", h.snapshot());
@@ -515,7 +549,6 @@ fn columns_view_walks_folders_left_and_right() {
     assert_eq!(h.location(), Location::Dir(look().join("sub")));
     assert_eq!(h.tab().read(&h.cx).column_view().ancestors(), [home().to_path_buf(), look()]);
 
-    h.act(TogglePreview);
     h.select(&["notes.md"]);
     assert!(h.has("column-preview"), "a file shows its preview in the last column");
 

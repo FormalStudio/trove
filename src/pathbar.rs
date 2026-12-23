@@ -243,6 +243,7 @@ fn subfolders(dir: &Path, on: &Path) -> Vec<String> {
 /// A segment's right-click menu, read from the path bar when it opens.
 fn crumb_menu(bar: WeakEntity<PathBar>, dir: PathBuf) -> impl Fn(ContextMenu, &mut Window, &mut App) -> ContextMenu {
     move |menu, _, cx| {
+        crate::presses::take_turn(cx);
         let siblings = bar.upgrade().and_then(|b| b.read(cx).siblings(&dir).map(<[String]>::to_vec));
         crate::menus::crumb(menu, &dir, siblings.as_deref())
     }

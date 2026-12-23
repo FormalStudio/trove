@@ -1,6 +1,7 @@
 //! The context menus: on files, on a folder's empty space, on a sidebar row and on a tab.
 //! Every item is an action, so a menu item, its key and its toolbar button never disagree; the
-//! items act on the selection, which a right click on an unselected row moves to that row first.
+//! files' menu acts on the selection it opened on, which a right click on an unselected row moves
+//! to that row first.
 
 use std::path::{Path, PathBuf};
 
@@ -73,6 +74,24 @@ pub fn files(menu: ContextMenu, t: &Target) -> ContextMenu {
         menu = menu.item("Add to bookmarks", AddBookmark).item("Disk usage", DiskUsage);
     }
     menu.separator().item_destructive("Move to Trash", Trash).separator().item("Properties\u{2026}", Properties)
+}
+
+/// `menu` acting on `items`, whatever is selected by the time one of its commands runs.
+pub fn on_items(mut menu: ContextMenu, items: &Items) -> ContextMenu {
+    bind(&mut menu.items, items);
+    menu
+}
+
+fn bind(entries: &mut [MenuItem], items: &Items) {
+    for entry in entries {
+        match entry {
+            MenuItem::Action { action, .. } => {
+                *action = Box::new(OnItems { items: Some(items.clone()), action: action.boxed_clone() });
+            }
+            MenuItem::Submenu(menu) => bind(&mut menu.items, items),
+            MenuItem::Separator | MenuItem::Role(_) => {}
+        }
+    }
 }
 
 /// "Open with": the apps for the first file's type, the default first, then a submenu that

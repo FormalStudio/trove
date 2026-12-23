@@ -342,9 +342,12 @@ impl Render for Sidebar {
                     on_open(location, window, cx);
                 }
             })
-            .context_menu(move |id, m, _, cx| match menu.upgrade().and_then(|s| s.read(cx).menu_place(id)) {
-                Some(place) => menus::sidebar(m, &place),
-                None => m,
+            .context_menu(move |id, m, _, cx| {
+                crate::presses::take_turn(cx);
+                match menu.upgrade().and_then(|s| s.read(cx).menu_place(id)) {
+                    Some(place) => menus::sidebar(m, &place),
+                    None => m,
+                }
             })
             .on_middle_click(move |e: &nd::components::SourceMiddleClicked, window, cx| {
                 let at = middle.upgrade().and_then(|s| s.read(cx).location_of(&e.id));

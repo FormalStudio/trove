@@ -62,6 +62,48 @@ actions!(
     ]
 );
 
+/// What a command on files acts on. A key takes it from the active tab as it is pressed; the
+/// files' menu carries what it opened on, whatever is active or selected when an item runs.
+#[derive(Clone, Debug)]
+pub struct Items {
+    pub tab: EntityId,
+    pub paths: Vec<PathBuf>,
+    /// The one to open or rename: the cursor's, else the first.
+    pub target: Option<Item>,
+    /// The one folder selected, with nothing else.
+    pub folder: Option<PathBuf>,
+    pub in_trash: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub id: trove_fs::EntryId,
+    pub path: PathBuf,
+    pub is_folder: bool,
+}
+
+/// `action` on the items its menu opened on.
+#[derive(Debug, Action)]
+#[action(namespace = trove, no_json)]
+pub struct OnItems {
+    /// `None` in the bindings that only give the menu its shortcut texts.
+    pub items: Option<Items>,
+    pub action: Box<dyn Action>,
+}
+
+impl Clone for OnItems {
+    fn clone(&self) -> Self {
+        Self { items: self.items.clone(), action: self.action.boxed_clone() }
+    }
+}
+
+/// A menu looks an item's shortcut up by its action, and the items are no part of that.
+impl PartialEq for OnItems {
+    fn eq(&self, other: &Self) -> bool {
+        self.action.partial_eq(&*other.action)
+    }
+}
+
 /// The context menu's "Open with": the app with this desktop id.
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = trove, no_json)]
@@ -164,6 +206,33 @@ pub struct OpenTerminalAt(pub PathBuf);
 #[action(namespace = trove, no_json)]
 pub struct CopyPathOf(pub PathBuf);
 
+/// A context no element has: its bindings run nothing.
+const MENU_TEXT: &str = "MenuText";
+
+/// The files' menu shows the keys of the commands it wraps in [`OnItems`].
+fn menu_texts() -> Vec<KeyBinding> {
+    fn text(key: &'static str, action: impl Action) -> KeyBinding {
+        KeyBinding::new(key, OnItems { items: None, action: Box::new(action) }, Some(MENU_TEXT))
+    }
+    let mut texts = vec![
+        text("enter", Open),
+        text("secondary-enter", OpenInNewTab),
+        text("secondary-u", DiskUsage),
+        text("secondary-c", Copy),
+        text("secondary-x", Cut),
+        text("secondary-shift-v", PasteInto),
+        text("delete", Trash),
+        text("shift-delete", DeletePermanently),
+        text("secondary-backspace", Restore),
+        text("f2", Rename),
+        text("secondary-d", Duplicate),
+    ];
+    if crate::theme::adwaita() {
+        texts.push(text("alt-enter", Properties));
+    }
+    texts
+}
+
 /// The whole window: everything inside the root view.
 pub const WINDOW: &str = "Trove";
 /// The listing's box: its keys match while the list inside it has focus.
@@ -243,4 +312,5 @@ pub fn bind(cx: &mut App) {
     }
     cx.bind_keys(nd::actions::standard_bindings());
     cx.bind_keys(keys);
+    cx.bind_keys(menu_texts());
 }

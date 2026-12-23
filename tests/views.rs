@@ -498,7 +498,7 @@ fn opening_a_column_reveals_it_on_the_frame_after_its_layout() {
         h.select(&[name]);
         let now = marker(&mut h);
         assert_ne!(now, last, "{name}");
-        assert!(now.ends_with("-true"), "{name}: {now}");
+        assert!(now.ends_with("-1"), "{name}: {now}");
         last = now;
         h.act(MoveRight);
     }

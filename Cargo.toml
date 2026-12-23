@@ -56,6 +56,10 @@ zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 async-io = "2.6"
 async-process = "2.5"
 futures-lite = "2.6"
+# The press watch is a widget of the GPUI backend.
+nd-ui = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "9719d1ba2d39614b90fb1837ddc8e0f6e34a7201" }
+nd-gpui = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "9719d1ba2d39614b90fb1837ddc8e0f6e34a7201" }
+nd-backend-gpui = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "9719d1ba2d39614b90fb1837ddc8e0f6e34a7201" }
 
 [dev-dependencies]
 nd = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "9719d1ba2d39614b90fb1837ddc8e0f6e34a7201", features = ["test", "audit"] }
@@ -65,7 +69,6 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 ndshell = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "9719d1ba2d39614b90fb1837ddc8e0f6e34a7201" }
-nd-backend-gpui = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "9719d1ba2d39614b90fb1837ddc8e0f6e34a7201" }
 nd-gpui = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "9719d1ba2d39614b90fb1837ddc8e0f6e34a7201", features = ["platform", "test-support"] }
 
 [build-dependencies]

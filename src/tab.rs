@@ -17,7 +17,7 @@ use trove_fs::{
     Change, Entry, EntryId, EntryKind, IdMap, IdSet, ListError, ListEvent, Listing, Meta, SortKey, SortOrder, Usage,
 };
 
-use crate::actions::{DRAG_FILES, DropOnto, FILES, OpenPlaceInNewTab, RENAMING};
+use crate::actions::{DRAG_FILES, DropOnto, FILES, Item, Items, OpenPlaceInNewTab, RENAMING};
 use crate::fileops::Transfer;
 use crate::format::{self, Today};
 use crate::icons;
@@ -132,6 +132,8 @@ pub struct Tab {
     home: PathBuf,
     trash: PathBuf,
     window: Option<WindowId>,
+    /// The tab its window shows.
+    front: bool,
     renaming: Option<Rename>,
     cut: HashSet<EntryId>,
     pending: Option<Pending>,
@@ -219,6 +221,7 @@ impl Tab {
             home: crate::env::get().home.clone(),
             trash: crate::env::get().trash.clone(),
             window: None,
+            front: false,
             renaming: None,
             cut: HashSet::new(),
             pending: None,
@@ -1126,11 +1129,19 @@ impl Tab {
         let d = d
             .update_scope(|s| s.context_menu = true)
             .on(move |e: &ContextMenuRequested, window, cx| {
-                let Some(target) = me.update(cx, |t, cx| t.menu_target(id, cx)) else { return };
+                let turn = crate::presses::take_turn(cx);
+                let Some((target, items)) = me.update(cx, |t, cx| (t.menu_target(id, cx), t.items(cx))) else {
+                    return;
+                };
                 let (at, window) = (*e, window.id());
+                let left_top = move |cx: &App| cx.backend().probe(at.node).bounds.map(|b| b.origin).unwrap_or_default();
+                let (clicked, active) = (left_top(cx), cx.active_window());
                 let show = move |target: &menus::Target, cx: &mut App| {
-                    let menu = menus::files(ContextMenu::default(), target);
-                    show_context_menu(cx, window, at.node, at.x, at.y, menu);
+                    let menu = menus::on_items(menus::files(ContextMenu::default(), target), &items);
+                    // The row may have moved under the pointer since.
+                    let now = left_top(cx);
+                    let (x, y) = (at.x + clicked.x - now.x, at.y + clicked.y - now.y);
+                    show_context_menu(cx, window, at.node, x, y, menu);
                 };
                 // An open menu cannot change, so it waits for the apps it lists.
                 let Some(first) = target.paths.first().filter(|_| target.opens_with()).cloned() else {
@@ -1138,7 +1149,14 @@ impl Tab {
                 };
                 let me = me.clone();
                 ops::look_up_apps(first, move |cx| {
-                    let current = me.upgrade().is_some_and(|t| t.read(cx).selected_paths() == target.paths);
+                    let focus = cx.active_window();
+                    let current = crate::presses::turn(cx) == turn
+                        && (focus.is_none_or(|w| w == window) || focus == active)
+                        && cx.window_of(at.node) == Some(window)
+                        && me.upgrade().is_some_and(|t| {
+                            let t = t.read(cx);
+                            t.front && t.selected_paths() == target.paths
+                        });
                     if current {
                         show(&target, cx);
                     }
@@ -1740,8 +1758,29 @@ impl Tab {
         menus::Target { paths, folders, archive, in_trash: self.in_trash, recent: self.location == Location::Recent }
     }
 
+    /// What a command on the selection acts on.
+    pub fn items(&self, cx: &Context<Self>) -> Items {
+        Items {
+            tab: cx.entity_id(),
+            paths: self.selected_paths(),
+            target: self.target().and_then(|id| self.item(id)),
+            folder: self.selected_folder(),
+            in_trash: self.in_trash,
+        }
+    }
+
+    fn item(&self, id: EntryId) -> Option<Item> {
+        Some(Item { id, path: self.path_of(&id)?, is_folder: self.is_folder(&id) })
+    }
+
+    /// Whether this is the tab its window shows.
+    pub fn set_front(&mut self, front: bool) {
+        self.front = front;
+    }
+
     /// A right click on empty space clears the selection and shows the folder's menu.
     fn here(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> menus::Here {
+        crate::presses::take_turn(cx);
         self.commit_rename(cx);
         crate::templates::refresh(cx);
         if !self.selected().is_empty() {
@@ -1788,13 +1827,12 @@ impl Tab {
 
     // Inline rename.
 
-    /// F2: edits the cursor's (or the only selected) name in place.
-    pub fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.location == Location::Recent || self.in_trash {
+    /// Edits the name of `item` in place, while it is still listed here.
+    pub fn start_rename(&mut self, item: &Item, window: &mut Window, cx: &mut Context<Self>) {
+        if self.location == Location::Recent || self.in_trash || self.path_of(&item.id).as_ref() != Some(&item.path) {
             return;
         }
-        let Some(id) = self.target() else { return };
-        self.begin_rename(id, cx);
+        self.begin_rename(item.id, cx);
         window.focus(RENAME_FIELD);
     }
 
@@ -2023,12 +2061,18 @@ impl Tab {
     }
 
     pub fn open(&mut self, id: EntryId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.path_of(&id) else { return };
-        if self.is_folder(&id) {
-            self.navigate(Location::Dir(path), window, cx);
+        if let Some(item) = self.item(id) {
+            self.open_item(&item, window, cx);
+        }
+    }
+
+    pub fn open_item(&mut self, item: &Item, window: &mut Window, cx: &mut Context<Self>) {
+        let path = &item.path;
+        if item.is_folder {
+            self.navigate(Location::Dir(path.clone()), window, cx);
         } else if self.pick.is_some() {
             cx.dispatch_action(window.id(), &crate::picker::PickAccept);
-        } else if let Err(e) = nd::system::open_path(&path) {
+        } else if let Err(e) = nd::system::open_path(path) {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let alert = Alert::new(format!("Could not open \u{201c}{name}\u{201d}")).message(e.to_string());
             window.alert(cx, alert, |_, _| {});

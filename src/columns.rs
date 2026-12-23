@@ -23,6 +23,8 @@ use crate::zoom::{RowSize, Zoom};
 
 const COLUMN_W: f32 = 220.;
 const PREVIEW_MIN: f32 = 280.;
+/// What the preview column still shows something in, beside the active column.
+const PREVIEW_LEAST: f32 = crate::preview::PANE_MIN;
 /// The preview column's content, centred in whatever room is left: a wide window does not
 /// stretch its information rows apart.
 const PREVIEW_MAX: f32 = 420.;
@@ -41,6 +43,8 @@ pub struct Columns {
     child: Option<Level>,
     /// The window's preview button is on: the preview takes the row's last column.
     show_preview: bool,
+    /// The width the window has for the row.
+    room: f32,
     preview: Option<Entity<Preview>>,
     /// The tab's folder, the folder under the cursor and the file previewed, as last drawn. A
     /// change scrolls the end of the row into view, except a preview that only went away.
@@ -52,17 +56,18 @@ pub struct Columns {
 
 /// A scroll to the end of the row, in two frames: the first lays the new column out, and nd
 /// takes the row's new scroll range from it only as it builds the next. A scroll asked for
-/// after one frame alone stops at the old range.
+/// after one frame alone stops at the old range. A row too narrow for the active column and
+/// the one after it takes a third, back to the start of the active one.
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Reveal {
     turn: usize,
-    laid_out: bool,
+    frame: usize,
     done: bool,
 }
 
 impl Reveal {
     fn again(&mut self) {
-        *self = Self { turn: self.turn + 1, laid_out: false, done: false };
+        *self = Self { turn: self.turn + 1, frame: 0, done: false };
     }
 }
 
@@ -84,6 +89,7 @@ impl Columns {
             levels: Vec::new(),
             child: None,
             show_preview: false,
+            room: 0.,
             preview: None,
             shown: None,
             reveal: Reveal::default(),
@@ -101,9 +107,12 @@ impl Columns {
         self.child.as_ref().map(|l| l.dir.to_path_buf())
     }
 
-    /// Whether the row ends in the preview of the file under the cursor. True when that changed.
-    pub fn set_show_preview(&mut self, on: bool) -> bool {
-        std::mem::replace(&mut self.show_preview, on) != on
+    /// Whether the row ends in the preview of the file under the cursor, and the width it has
+    /// for its columns. True when either changed.
+    pub fn set_show_preview(&mut self, on: bool, room: f32) -> bool {
+        let was = (self.show_preview, self.room);
+        (self.show_preview, self.room) = (on, room);
+        was != (on, room)
     }
 
     /// The names a column shows, for tests: the column of `dir`.
@@ -482,6 +491,12 @@ fn preview_of(tab: &mut Tab, item: Option<Item>, cx: &mut Context<Tab>) -> Optio
     some.then_some(preview)
 }
 
+/// Whether a row `room` wide has any for the preview beside the active column, which stays in
+/// view whole.
+pub fn preview_fits(room: f32) -> bool {
+    room >= COLUMN_W + PREVIEW_LEAST
+}
+
 fn preview_column(preview: &Entity<Preview>) -> Div {
     let resized = preview.downgrade();
     div().id(PREVIEW_ID).flex_shrink_0().h_full().flex().justify_center().child(
@@ -522,7 +537,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
 
     let file_path = tab
         .cursor()
-        .filter(|_| tab.extras.columns.show_preview)
+        .filter(|_| tab.extras.columns.show_preview && preview_fits(tab.extras.columns.room))
         .filter(|_| tab.selected().len() == 1)
         .filter(|id| !tab.is_folder(id))
         .and_then(|id| tab.path_of(&id));
@@ -545,24 +560,26 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         format!("column-box-{}", depth + usize::from(tab.extras.columns.child.is_some()))
     };
     let reveal = tab.extras.columns.reveal;
+    let narrow = tab.extras.columns.child.is_some() && tab.extras.columns.room < 2. * COLUMN_W;
+    let active = format!("column-box-{depth}");
     let row_end = end.clone();
     let (laid, resized_row) = (me.clone(), me.clone());
     // Mounted anew for each frame waited on: its size report says that frame is laid out.
     let marker = div()
-        .id(format!("columns-reveal-{}-{}", reveal.turn, reveal.laid_out))
+        .id(format!("columns-reveal-{}-{}", reveal.turn, reveal.frame))
         .absolute()
         .size(px(1.))
         .on_resize(move |_, window, cx| {
-            window.scroll_into_view(cx, &end);
+            window.scroll_into_view(cx, if reveal.frame < 2 { &end } else { &active });
             let _ = laid.update(cx, |t, cx| {
                 let now = &mut t.extras.columns.reveal;
                 if *now != reveal {
                     return;
                 }
-                if now.laid_out {
+                if now.frame == if narrow { 2 } else { 1 } {
                     now.done = true;
                 } else {
-                    now.laid_out = true;
+                    now.frame += 1;
                     cx.notify();
                 }
             });
@@ -627,7 +644,8 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         row_items.push(column(depth + 1, level_list(child, NEXT, me.clone(), cx)));
     }
     if let Some(preview) = preview {
-        row_items.push(preview_column(&preview).flex_1().min_w(px(PREVIEW_MIN)).into_any_element());
+        let least = PREVIEW_MIN.min(tab.extras.columns.room - COLUMN_W);
+        row_items.push(preview_column(&preview).flex_1().min_w(px(least)).into_any_element());
     }
     h_flex()
         .id("columns")

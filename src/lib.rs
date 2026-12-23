@@ -25,6 +25,7 @@ pub mod picker;
 // nd-allow(cfg-target-os): the FileChooser portal backend exists only under xdg-desktop-portal.
 #[cfg(target_os = "linux")]
 pub mod portal;
+mod presses;
 mod preview;
 pub mod properties;
 mod pump;
@@ -79,6 +80,7 @@ pub fn init(cx: &mut App) {
         keys::bind(cx);
         app_menu::bind(cx);
         app_menu::set_menu_bar(cx);
+        presses::init();
         cx.set_global(Bound);
     }
 }
@@ -90,13 +92,26 @@ fn minimum_width() -> f32 {
 /// Opens a window. Under `TROVE_DEMO=1` it shows the demo fixture, wherever `start` points.
 pub fn open(cx: &mut App, start: Start) -> WindowHandle<Root> {
     init(cx);
+    let preview = if demo::enabled() { None } else { session::load(cx).preview };
+    open_with_preview(cx, start, preview)
+}
+
+/// [`open`] with the preview button as the user left it in the window this one comes from.
+pub(crate) fn open_with_preview(cx: &mut App, start: Start, preview: Option<bool>) -> WindowHandle<Root> {
+    init(cx);
     let start = if demo::enabled() { demo_start(start) } else { start };
     let (start, (w, h)) = restore(start, cx);
     let options = WindowOptions::main("main")
         .title("Trove")
         .size(size(px(w), px(h)))
         .min_size(size(px(minimum_width()), px(400.)));
-    let window = cx.open_window(options, move |window, cx| cx.new(|cx| Root::new(start, window, cx)));
+    let window = cx.open_window(options, move |window, cx| {
+        cx.new(|cx| {
+            let mut root = Root::new(start, window, cx);
+            root.set_preview_choice(preview, cx);
+            root
+        })
+    });
     focus_listing(window.clone(), 30);
     window
 }

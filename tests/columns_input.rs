@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use nd::components::services::Chrome;
 use nd::core::{Rect, WindowId};
 use nd::prelude::*;
-use nd::test::SemanticNode;
-use nd_backend_gpui::GpuiHost;
+use nd::test::{Role, SemanticNode};
+use nd_backend_gpui::{GpuiBackend, GpuiChrome, GpuiHost};
 use nd_gpui::gpui::{self, HeadlessAppContext, KeyDownEvent, Keystroke, PlatformInput};
 use trove::{Location, Root, Start, Tab, View};
 
@@ -42,6 +43,8 @@ impl Rig {
         let mut opened = None;
         let host = cx.update(|cx| {
             GpuiHost::builder().quit_when_empty(false).start(cx, |app| {
+                let backend = app.backend_as::<GpuiBackend>().cloned().unwrap();
+                app.set_global(Chrome(GpuiChrome::new(backend)));
                 trove::init(app);
                 let options = WindowOptions::main("main").size(size(px(WIDTH), px(700.)));
                 let handle =
@@ -111,14 +114,35 @@ impl Rig {
         self.tab(Tab::selected_names)
     }
 
+    /// Presses and lets go of `button` in the middle of `id`, with nothing applied after.
+    fn press(&mut self, id: &str, button: gpui::MouseButton) {
+        let at = self.bounds(id);
+        let (x, y) = (at.origin.x + at.size.width / 2., at.origin.y + at.size.height / 2.);
+        let position = gpui::point(gpui::px(x), gpui::px(y));
+        let handle = self.host.window_handle(self.window).unwrap();
+        self.cx.update(|cx| {
+            let down = gpui::MouseDownEvent { button, position, click_count: 1, ..Default::default() };
+            let up = gpui::MouseUpEvent { button, position, click_count: 1, ..Default::default() };
+            for event in [PlatformInput::MouseDown(down), PlatformInput::MouseUp(up)] {
+                let _ = handle.update(cx, |_, window, cx| window.dispatch_event(event, cx));
+            }
+        });
+        self.frames(1);
+    }
+
     fn key(&mut self, key: &'static str) {
+        self.send_key(key);
+        self.settle();
+    }
+
+    fn send_key(&mut self, key: &'static str) {
         let keystroke = Keystroke::parse(key).unwrap();
         let handle = self.host.window_handle(self.window).unwrap();
         self.cx.update(|cx| {
             let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
             let _ = handle.update(cx, |_, window, cx| window.dispatch_event(PlatformInput::KeyDown(event), cx));
         });
-        self.settle();
+        self.frames(1);
     }
 
     fn toggle_preview(&mut self) {
@@ -258,6 +282,8 @@ fn deep_file() -> Rig {
 fn the_preview_button_adds_and_takes_the_last_column() {
     let mut rig = deep_file();
     let files = "column-box-5";
+    rig.assert_shows("column-preview");
+    rig.toggle_preview();
     assert!(rig.node("column-preview").is_none());
     rig.assert_shows(files);
     rig.toggle_preview();
@@ -274,7 +300,6 @@ fn the_preview_button_adds_and_takes_the_last_column() {
 #[test]
 fn taking_the_preview_away_leaves_a_row_scrolled_back_where_it_is() {
     let mut rig = deep_file();
-    rig.toggle_preview();
     let window = rig.window;
     assert!(rig.with_app(|app| app.scroll_into_view(window, "column-box-0")));
     assert_eq!(rig.left("column-box-0"), 0.);
@@ -287,8 +312,70 @@ fn taking_the_preview_away_leaves_a_row_scrolled_back_where_it_is() {
 #[test]
 fn in_a_narrow_window_the_button_still_works_the_column() {
     let mut rig = deep_file();
-    rig.resize(520.);
+    let files = "column-box-5";
+    let quick_look = |rig: &Rig| rig.host.read(|app| rig.root.read(app).quicklook().read(app).is_open());
+    for width in [900., 760., 700., 520., 480.] {
+        rig.resize(width);
+        rig.assert_shows(files);
+        rig.assert_shows("column-preview");
+        rig.toggle_preview();
+        assert!(rig.node("column-preview").is_none(), "off at {width}");
+        rig.assert_shows(files);
+        rig.toggle_preview();
+        rig.assert_shows(files);
+        rig.assert_shows("column-preview");
+        assert!(!quick_look(&rig), "no Quick Look in its place at {width}");
+    }
+    // The sidebar leaves the row less than the two need.
+    rig.resize(600.);
+    assert!(rig.node("column-preview").is_none(), "no room beside the files");
+    rig.assert_shows(files);
     rig.toggle_preview();
+    assert!(quick_look(&rig), "the button opens Quick Look instead");
+    rig.resize(900.);
+    rig.assert_shows(files);
     rig.assert_shows("column-preview");
-    assert!(!rig.host.read(|app| rig.root.read(app).quicklook().read(app).is_open()), "no Quick Look in its place");
+}
+
+#[test]
+fn a_row_too_narrow_for_the_next_column_keeps_the_active_one_whole() {
+    let deep = "Album/One/Deep/Deeper/Deepest";
+    let mut rig = Rig::library(|library| fs::create_dir_all(library.join(deep)).unwrap());
+    rig.resize(600.);
+    for (i, name) in ["Album", "One", "Deep", "Deeper"].into_iter().enumerate() {
+        rig.with_tab(|t, cx| t.select_names(&[name], cx));
+        rig.assert_shows(&format!("column-box-{}", i + 1));
+        rig.key("right");
+        rig.assert_shows(&format!("column-box-{}", i + 2));
+    }
+}
+
+/// A press while a menu waits for the apps it lists drops the menu.
+#[test]
+fn a_press_drops_a_menu_still_waiting() {
+    let mut rig = deep_file();
+    let row = trove::row_id("notes.txt");
+    let menu = |rig: &Rig| {
+        fn any(node: &SemanticNode) -> bool {
+            node.role == Role::Menu || node.children.iter().any(any)
+        }
+        any(&rig.host.read(|app| app.semantic_window(rig.window)).unwrap().root)
+    };
+    rig.press(&row, gpui::MouseButton::Right);
+    rig.settle();
+    assert!(menu(&rig), "left alone, it opens");
+    rig.key("escape");
+    assert!(!menu(&rig));
+
+    rig.press(&row, gpui::MouseButton::Right);
+    rig.press("status", gpui::MouseButton::Left);
+    rig.settle();
+    assert_eq!(rig.selected(), ["notes.txt"]);
+    assert!(!menu(&rig), "after a click elsewhere");
+
+    rig.press(&row, gpui::MouseButton::Right);
+    rig.send_key("f9");
+    rig.settle();
+    assert_eq!(rig.selected(), ["notes.txt"]);
+    assert!(!menu(&rig), "after a key");
 }

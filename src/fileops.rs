@@ -1,5 +1,5 @@
 //! The window's file commands: clipboard, undo, trash and delete, new items, rename, compress,
-//! Open with, bookmarks, the Trash, and drops. Each acts on the active tab's selection and
+//! Open with, bookmarks, the Trash, and drops. A command on files acts on its [`Items`] and
 //! submits to the app's `Ops`; what a job makes comes back selected (`ops::Jobs`).
 
 use std::path::{Path, PathBuf};
@@ -12,203 +12,242 @@ use crate::actions::*;
 use crate::location::Location;
 use crate::ops::{self, Origin, describe};
 use crate::root::Root;
+use crate::tab::Tab;
 
 pub const NEW_FOLDER: &str = "untitled folder";
 pub const NEW_FILE: &str = "untitled file";
 
 pub fn register(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
-    root.on_action(cx.listener(|r, _: &Copy, _, cx| copy(r, false, cx)))
-        .on_action(cx.listener(|r, _: &Cut, _, cx| copy(r, true, cx)))
-        .on_action(cx.listener(|r, _: &Paste, _, cx| paste(r, false, cx)))
-        .on_action(cx.listener(|r, _: &PasteInto, _, cx| paste(r, true, cx)))
-        .on_action(cx.listener(|r, _: &Undo, _, cx| {
+    let root = on_selection::<Open>(root, cx);
+    let root = on_selection::<OpenInNewTab>(root, cx);
+    let root = on_selection::<OpenTerminal>(root, cx);
+    let root = on_selection::<OpenWith>(root, cx);
+    let root = on_selection::<SetDefaultApp>(root, cx);
+    let root = on_selection::<Copy>(root, cx);
+    let root = on_selection::<Cut>(root, cx);
+    let root = on_selection::<PasteInto>(root, cx);
+    let root = on_selection::<Trash>(root, cx);
+    let root = on_selection::<DeletePermanently>(root, cx);
+    let root = on_selection::<Restore>(root, cx);
+    let root = on_selection::<Rename>(root, cx);
+    let root = on_selection::<BatchRename>(root, cx);
+    let root = on_selection::<Duplicate>(root, cx);
+    let root = on_selection::<MakeLink>(root, cx);
+    let root = on_selection::<Compress>(root, cx);
+    let root = on_selection::<ExtractHere>(root, cx);
+    let root = on_selection::<CopyPath>(root, cx);
+    let root = on_selection::<AddBookmark>(root, cx);
+    let root = on_selection::<DiskUsage>(root, cx);
+    let root = on_selection::<Properties>(root, cx);
+    root.on_action(cx.listener(|r, OnItems { items, action }: &OnItems, window, cx| {
+        if let Some(on) = items {
+            run(r, &**action, on, window, cx);
+        }
+    }))
+    .on_action(cx.listener(|r, _: &Paste, _, cx| {
+        if let Some(dest) = here(r, cx) {
+            paste(dest, origin(r, cx), cx);
+        }
+    }))
+    .on_action(cx.listener(|r, _: &Undo, _, cx| {
+        let o = origin(r, cx);
+        ops::undo(cx, o);
+    }))
+    .on_action(cx.listener(|r, _: &Redo, _, cx| {
+        let o = origin(r, cx);
+        ops::redo(cx, o);
+    }))
+    .on_action(cx.listener(|r, _: &NewFolder, _, cx| new_item(r, true, cx)))
+    .on_action(cx.listener(|r, _: &NewFile, _, cx| new_item(r, false, cx)))
+    .on_action(cx.listener(|r, NewFromTemplate(template): &NewFromTemplate, _, cx| {
+        if template.as_os_str().is_empty() {
+            return;
+        }
+        if let Some(parent) = here(r, cx) {
             let o = origin(r, cx);
-            ops::undo(cx, o);
-        }))
-        .on_action(cx.listener(|r, _: &Redo, _, cx| {
-            let o = origin(r, cx);
-            ops::redo(cx, o);
-        }))
-        .on_action(cx.listener(|r, _: &Trash, _, cx| trash(r, cx)))
-        .on_action(cx.listener(|r, _: &DeletePermanently, _, cx| delete(r, cx)))
-        .on_action(cx.listener(|r, _: &Rename, window, cx| {
-            r.active_tab().clone().update(cx, |t, cx| t.start_rename(window, cx));
-        }))
-        .on_action(cx.listener(|r, _: &NewFolder, _, cx| new_item(r, true, cx)))
-        .on_action(cx.listener(|r, _: &NewFile, _, cx| new_item(r, false, cx)))
-        .on_action(cx.listener(|r, NewFromTemplate(template): &NewFromTemplate, _, cx| {
-            if template.as_os_str().is_empty() {
-                return;
-            }
-            if let Some(parent) = here(r, cx) {
-                let o = origin(r, cx);
-                ops::submit(cx, o, Op::NewFromTemplate { template: template.clone(), parent });
-            }
-        }))
-        .on_action(cx.listener(|r, OpenTemplatesFolder(dir): &OpenTemplatesFolder, _, cx| {
-            let (window, dir) = (r.window_id(), dir.clone());
-            let made = dir.clone();
-            // Hosted on the clipboard entity: the root is mid-update while its own callbacks run,
-            // and the go-to below is an action the root handles.
-            ops::background(
-                ops::clip(cx).downgrade(),
-                move || std::fs::create_dir_all(&made).map_err(|e| e.to_string()),
-                move |_: &mut ops::Clip, made, cx| match made {
-                    Ok(()) => {
-                        cx.dispatch_action(window, &GoTo(dir));
-                    }
-                    Err(why) => nd::chrome::alert(
-                        cx,
-                        window,
-                        Alert::new("Could not open the templates folder").message(why),
-                        |_, _| {},
-                    ),
-                },
-            );
-        }))
-        .on_action(cx.listener(|r, _: &Duplicate, _, cx| {
-            let paths = selection(r, cx);
-            if !paths.is_empty() && !in_trash(r, cx) {
-                let o = origin(r, cx);
-                ops::submit(cx, o, Op::Duplicate { paths });
-            }
-        }))
-        .on_action(cx.listener(|r, _: &MakeLink, _, cx| {
-            let paths = selection(r, cx);
-            if !paths.is_empty() && !in_trash(r, cx) {
-                let o = origin(r, cx);
-                ops::submit(cx, o, Op::MakeLink { paths });
-            }
-        }))
-        .on_action(cx.listener(|r, _: &Compress, _, cx| compress(r, cx)))
-        .on_action(cx.listener(|r, _: &ExtractHere, _, cx| {
-            if let [archive] = selection(r, cx).as_slice()
-                && let Some(dest_dir) = archive.parent()
-            {
-                let op = Op::Extract { archive: archive.clone(), dest_dir: dest_dir.to_path_buf() };
-                let o = origin(r, cx);
-                ops::submit(cx, o, op);
-            }
-        }))
-        .on_action(cx.listener(|r, _: &CopyPath, _, cx| {
-            let paths = selection(r, cx);
-            if !paths.is_empty() {
-                let text: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
-                nd::clipboard::write_text(cx, text.join("\n"));
-            }
-        }))
-        .on_action(cx.listener(|r, _: &AddBookmark, _, cx| {
-            let folder = r.active_tab().read(cx).selected_folder();
-            if let Some(path) = folder {
-                r.sidebar().clone().update(cx, |s, cx| s.add_bookmark(path, cx));
-            }
-        }))
-        .on_action(cx.listener(|r, BookmarkPlace(path): &BookmarkPlace, _, cx| {
-            let path = path.clone();
+            ops::submit(cx, o, Op::NewFromTemplate { template: template.clone(), parent });
+        }
+    }))
+    .on_action(cx.listener(|r, OpenTemplatesFolder(dir): &OpenTemplatesFolder, _, cx| {
+        let (window, dir) = (r.window_id(), dir.clone());
+        let made = dir.clone();
+        // Hosted on the clipboard entity: the root is mid-update while its own callbacks run,
+        // and the go-to below is an action the root handles.
+        ops::background(
+            ops::clip(cx).downgrade(),
+            move || std::fs::create_dir_all(&made).map_err(|e| e.to_string()),
+            move |_: &mut ops::Clip, made, cx| match made {
+                Ok(()) => {
+                    cx.dispatch_action(window, &GoTo(dir));
+                }
+                Err(why) => nd::chrome::alert(
+                    cx,
+                    window,
+                    Alert::new("Could not open the templates folder").message(why),
+                    |_, _| {},
+                ),
+            },
+        );
+    }))
+    .on_action(cx.listener(|r, BookmarkPlace(path): &BookmarkPlace, _, cx| {
+        let path = path.clone();
+        r.sidebar().clone().update(cx, |s, cx| s.add_bookmark(path, cx));
+    }))
+    .on_action(cx.listener(|r, RemoveBookmark(path): &RemoveBookmark, _, cx| {
+        let path = path.clone();
+        r.sidebar().clone().update(cx, |s, cx| s.remove_bookmark(&path, cx));
+    }))
+    .on_action(cx.listener(|r, Eject(mount): &Eject, _, cx| {
+        let mount = mount.clone();
+        r.sidebar().clone().update(cx, |s, cx| s.eject_mount(&mount, cx));
+    }))
+    .on_action(cx.listener(|r, _: &EmptyTrash, _, cx| empty_trash(r, cx)))
+    .on_action(cx.listener(|r, SortBy(key): &SortBy, _, cx| sort_by(r, *key, cx)))
+    .on_action(cx.listener(|r, _: &ToggleFoldersFirst, _, cx| {
+        r.active_tab().clone().update(cx, |t, cx| {
+            let mut sort = t.sort();
+            sort.folders_first = !sort.folders_first;
+            t.set_sort(sort, cx);
+        });
+    }))
+    .on_action(cx.listener(|r, _: &SortAscending, _, cx| set_ascending(r, true, cx)))
+    .on_action(cx.listener(|r, _: &SortDescending, _, cx| set_ascending(r, false, cx)))
+    .on_action(cx.listener(|r, e: &DropOnto, _, cx| drop_onto(r, e, cx)))
+    .on_action(cx.listener(|r, OpenTerminalAt(dir): &OpenTerminalAt, _, cx| open_terminal(r, dir.clone(), cx)))
+    .on_action(cx.listener(|_, CopyPathOf(path): &CopyPathOf, _, cx| {
+        nd::clipboard::write_text(cx, path.display().to_string());
+    }))
+    .on_action(cx.listener(|_, DiskUsageOf(dir): &DiskUsageOf, _, cx| {
+        crate::usage::open(cx, dir.clone());
+    }))
+}
+
+/// `A` from a key or the menu bar: on what the active tab has selected.
+fn on_selection<A: Action>(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
+    root.on_action(cx.listener(|r, action: &A, window, cx| {
+        let on = r.active_tab().update(cx, |t, cx| t.items(cx));
+        run(r, action, &on, window, cx);
+    }))
+}
+
+/// Runs a command on files on `on`, in the tab it names.
+fn run(r: &mut Root, action: &dyn Action, on: &Items, window: &mut Window, cx: &mut Context<Root>) {
+    let Some(tab) = r.tab_of(on.tab) else { return };
+    let origin = Origin { window: r.window_id(), tab: Some(tab.downgrade()) };
+    let Items { paths, folder, in_trash, .. } = on;
+    let paths = paths.clone();
+    let some = !paths.is_empty();
+    let action = action.as_any();
+    if action.is::<Open>() {
+        r.open_items(&tab, on, window, cx);
+    } else if action.is::<OpenInNewTab>() {
+        if let Some(item) = on.target.as_ref().filter(|i| i.is_folder) {
+            r.new_tab(Location::Dir(item.path.clone()), false, window, cx);
+        }
+    } else if action.is::<OpenTerminal>() {
+        if let Some(dir) = folder.clone().or_else(|| folder_of(&tab, cx)) {
+            open_terminal(r, dir, cx);
+        }
+    } else if action.is::<DiskUsage>() {
+        if let Some(dir) = folder.clone().or_else(|| folder_of(&tab, cx)) {
+            crate::usage::open(cx, dir);
+        }
+    } else if action.is::<Properties>() {
+        let shown = || tab.read(cx).location().dir().map(Path::to_path_buf);
+        let paths = if some { paths } else { shown().into_iter().collect() };
+        if !paths.is_empty() {
+            crate::properties::open(cx, r.window_id(), paths);
+        }
+    } else if action.is::<PasteInto>() {
+        if let Some(dest) = folder.clone() {
+            paste(dest, origin, cx);
+        }
+    } else if action.is::<AddBookmark>() {
+        if let Some(path) = folder.clone() {
             r.sidebar().clone().update(cx, |s, cx| s.add_bookmark(path, cx));
-        }))
-        .on_action(cx.listener(|r, RemoveBookmark(path): &RemoveBookmark, _, cx| {
-            let path = path.clone();
-            r.sidebar().clone().update(cx, |s, cx| s.remove_bookmark(&path, cx));
-        }))
-        .on_action(cx.listener(|r, Eject(mount): &Eject, _, cx| {
-            let mount = mount.clone();
-            r.sidebar().clone().update(cx, |s, cx| s.eject_mount(&mount, cx));
-        }))
-        .on_action(cx.listener(|r, _: &Restore, _, cx| {
-            let paths = selection(r, cx);
-            if !paths.is_empty() && in_trash(r, cx) {
-                let o = origin(r, cx);
-                ops::submit(cx, o, Op::Restore { trashed: paths });
-            }
-        }))
-        .on_action(cx.listener(|r, _: &EmptyTrash, _, cx| empty_trash(r, cx)))
-        .on_action(cx.listener(|r, OpenWith(id): &OpenWith, _, cx| open_with(r, id, cx)))
-        .on_action(cx.listener(|r, SetDefaultApp(id): &SetDefaultApp, _, cx| set_default(r, id, cx)))
-        .on_action(cx.listener(|r, SortBy(key): &SortBy, _, cx| sort_by(r, *key, cx)))
-        .on_action(cx.listener(|r, _: &ToggleFoldersFirst, _, cx| {
-            r.active_tab().clone().update(cx, |t, cx| {
-                let mut sort = t.sort();
-                sort.folders_first = !sort.folders_first;
-                t.set_sort(sort, cx);
-            });
-        }))
-        .on_action(cx.listener(|r, _: &SortAscending, _, cx| set_ascending(r, true, cx)))
-        .on_action(cx.listener(|r, _: &SortDescending, _, cx| set_ascending(r, false, cx)))
-        .on_action(cx.listener(|r, e: &DropOnto, _, cx| drop_onto(r, e, cx)))
-        .on_action(cx.listener(|r, _: &OpenTerminal, _, cx| {
-            let dir = r.active_tab().read(cx).selected_folder().or_else(|| here(r, cx));
-            if let Some(dir) = dir {
-                open_terminal(r, dir, cx);
-            }
-        }))
-        .on_action(cx.listener(|r, OpenTerminalAt(dir): &OpenTerminalAt, _, cx| open_terminal(r, dir.clone(), cx)))
-        .on_action(cx.listener(|_, CopyPathOf(path): &CopyPathOf, _, cx| {
-            nd::clipboard::write_text(cx, path.display().to_string());
-        }))
-        .on_action(cx.listener(|r, _: &Properties, _, cx| {
-            let mut paths = selection(r, cx);
-            if paths.is_empty() {
-                paths.extend(r.active_tab().read(cx).location().dir().map(Path::to_path_buf));
-            }
-            if !paths.is_empty() {
-                crate::properties::open(cx, r.window_id(), paths);
-            }
-        }))
-        .on_action(cx.listener(|r, _: &DiskUsage, _, cx| {
-            let dir = r.active_tab().read(cx).selected_folder().or_else(|| here(r, cx));
-            if let Some(dir) = dir {
-                crate::usage::open(cx, dir);
-            }
-        }))
-        .on_action(cx.listener(|_, DiskUsageOf(dir): &DiskUsageOf, _, cx| {
-            crate::usage::open(cx, dir.clone());
-        }))
-        .on_action(cx.listener(|r, _: &BatchRename, _, cx| {
-            let paths = selection(r, cx);
-            if !paths.is_empty() && !in_trash(r, cx) {
-                let o = origin(r, cx);
-                crate::batch_rename::open(cx, o, paths);
-            }
-        }))
+        }
+    } else if action.is::<Rename>() {
+        // The name is edited in the listing shown.
+        if r.active_tab() == &tab
+            && let Some(item) = &on.target
+        {
+            tab.update(cx, |t, cx| t.start_rename(item, window, cx));
+        }
+    } else if some {
+        run_on_paths(r, action, paths, *in_trash, origin, cx);
+    }
+}
+
+/// The commands that need something to act on. `paths` is never empty.
+fn run_on_paths(
+    r: &mut Root,
+    action: &dyn std::any::Any,
+    paths: Vec<PathBuf>,
+    in_trash: bool,
+    origin: Origin,
+    cx: &mut Context<Root>,
+) {
+    if action.is::<Copy>() {
+        ops::copy_to_clipboard(cx, paths, false);
+    } else if action.is::<CopyPath>() {
+        let text: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+        nd::clipboard::write_text(cx, text.join("\n"));
+    } else if action.is::<DeletePermanently>() || in_trash && action.is::<Trash>() {
+        delete(paths, origin, cx);
+    } else if action.is::<ExtractHere>() {
+        if let [archive] = paths.as_slice()
+            && let Some(dest_dir) = archive.parent()
+        {
+            let op = Op::Extract { archive: archive.clone(), dest_dir: dest_dir.to_path_buf() };
+            ops::submit(cx, origin, op);
+        }
+    } else if let Some(OpenWith(id)) = action.downcast_ref() {
+        open_with(r, id, paths, cx);
+    } else if let Some(SetDefaultApp(id)) = action.downcast_ref() {
+        set_default(id, &paths[0], cx);
+    } else if in_trash {
+        if action.is::<Restore>() {
+            ops::submit(cx, origin, Op::Restore { trashed: paths });
+        }
+    } else if action.is::<Cut>() {
+        ops::copy_to_clipboard(cx, paths, true);
+    } else if action.is::<Trash>() {
+        trash(paths, origin, cx);
+    } else if action.is::<Duplicate>() {
+        ops::submit(cx, origin, Op::Duplicate { paths });
+    } else if action.is::<MakeLink>() {
+        ops::submit(cx, origin, Op::MakeLink { paths });
+    } else if action.is::<BatchRename>() {
+        crate::batch_rename::open(cx, origin, paths);
+    } else if action.is::<Compress>() {
+        // "name.zip" for one item, "Archive.zip" for more, beside them.
+        if let Some(dest) = paths[0].parent().map(Path::to_path_buf) {
+            ops::submit(cx, origin, Op::Compress { paths, dest });
+        }
+    }
 }
 
 fn origin(r: &Root, _cx: &App) -> Origin {
     Origin { window: r.window_id(), tab: Some(r.active_tab().downgrade()) }
 }
 
-fn selection(r: &Root, cx: &App) -> Vec<PathBuf> {
-    r.active_tab().read(cx).selected_paths()
-}
-
-fn in_trash(r: &Root, cx: &App) -> bool {
-    r.active_tab().read(cx).is_trash()
-}
-
 /// The folder new items, pastes and archives go to: the tab's own, never Recent or a trash.
 fn here(r: &Root, cx: &App) -> Option<PathBuf> {
-    let tab = r.active_tab().read(cx);
+    folder_of(r.active_tab(), cx)
+}
+
+fn folder_of(tab: &Entity<Tab>, cx: &App) -> Option<PathBuf> {
+    let tab = tab.read(cx);
     if tab.is_trash() {
         return None;
     }
     tab.location().dir().map(Path::to_path_buf)
 }
 
-fn copy(r: &mut Root, cut: bool, cx: &mut Context<Root>) {
-    let paths = selection(r, cx);
-    if paths.is_empty() || cut && in_trash(r, cx) {
-        return;
-    }
-    ops::copy_to_clipboard(cx, paths, cut);
-}
-
 /// Ctrl+V into the folder shown, Ctrl+Shift+V into the selected folder. A cut moves (and a
 /// cut pasted where it already is changes nothing); a copy pasted beside its original makes
 /// "name copy".
-fn paste(r: &mut Root, into: bool, cx: &mut Context<Root>) {
-    let dest = if into { r.active_tab().read(cx).selected_folder() } else { here(r, cx) };
-    let Some(dest) = dest else { return };
-    let origin = origin(r, cx);
+fn paste(dest: PathBuf, origin: Origin, cx: &mut Context<Root>) {
     ops::read_clipboard(cx, move |found, cx| {
         let Some((paths, cut)) = found else { return };
         if cut {
@@ -222,17 +261,8 @@ fn paste(r: &mut Root, into: bool, cx: &mut Context<Root>) {
     });
 }
 
-/// Delete: to the Trash, or, inside a trash, for good after asking.
-fn trash(r: &mut Root, cx: &mut Context<Root>) {
-    if in_trash(r, cx) {
-        delete(r, cx);
-        return;
-    }
-    let paths = selection(r, cx);
-    if paths.is_empty() || r.active_tab().read(cx).location() == &Location::Recent && paths.is_empty() {
-        return;
-    }
-    let origin = origin(r, cx);
+/// Delete: to the Trash. Inside a trash it is [`delete`].
+fn trash(paths: Vec<PathBuf>, origin: Origin, cx: &mut Context<Root>) {
     if crate::settings::get(cx).confirm_trash {
         let title = format!("Move {} to the Trash?", describe(&paths));
         nd::chrome::alert(cx, origin.window, Alert::confirm(title, "Move to Trash"), move |res, cx| {
@@ -246,12 +276,7 @@ fn trash(r: &mut Root, cx: &mut Context<Root>) {
 }
 
 /// Shift+Delete, or Delete in the Trash: asks first, naming the item or the count.
-fn delete(r: &mut Root, cx: &mut Context<Root>) {
-    let paths = selection(r, cx);
-    if paths.is_empty() {
-        return;
-    }
-    let origin = origin(r, cx);
+fn delete(paths: Vec<PathBuf>, origin: Origin, cx: &mut Context<Root>) {
     let title = format!("Delete {} permanently?", describe(&paths));
     let mut alert = Alert::confirm(title, "Delete");
     alert.message = Some("This can\u{2019}t be undone.".into());
@@ -286,19 +311,7 @@ fn new_item(r: &mut Root, folder: bool, cx: &mut Context<Root>) {
     ops::submit(cx, o, op);
 }
 
-/// "name.zip" for one item, "Archive.zip" for more, beside them.
-fn compress(r: &mut Root, cx: &mut Context<Root>) {
-    let paths = selection(r, cx);
-    let Some(dest) = paths.first().and_then(|p| p.parent()).map(Path::to_path_buf) else { return };
-    if in_trash(r, cx) {
-        return;
-    }
-    let o = origin(r, cx);
-    ops::submit(cx, o, Op::Compress { paths, dest });
-}
-
-fn open_with(r: &mut Root, id: &str, cx: &mut Context<Root>) {
-    let paths = selection(r, cx);
+fn open_with(r: &mut Root, id: &str, paths: Vec<PathBuf>, cx: &mut Context<Root>) {
     let Some(app) = paths.first().and_then(|p| ops::app_by_id(p, id)) else { return };
     let window = r.window_id();
     ops::background(
@@ -317,9 +330,7 @@ fn open_with(r: &mut Root, id: &str, cx: &mut Context<Root>) {
     );
 }
 
-fn set_default(r: &mut Root, id: &str, cx: &mut Context<Root>) {
-    let paths = selection(r, cx);
-    let Some(first) = paths.first() else { return };
+fn set_default(id: &str, first: &Path, cx: &mut Context<Root>) {
     let (Some(app), Some(mime)) = (ops::app_by_id(first, id), ops::mime_of(first)) else { return };
     ops::forget_apps(&mime);
     ops::background(cx.weak_entity(), move || trove_ops::set_default(&app, &mime), |_: &mut Root, _, _| {});

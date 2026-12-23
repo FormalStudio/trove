@@ -345,9 +345,11 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
   540. The preview hides when fewer than 360 points would remain for files and returns when
   there is room. Ctrl+I opens Quick Look while the pane is hidden for space.
 - Columns view: Finder's Miller columns, one `list` per level, scrolling sideways to keep the
-  active column in view. The preview button and Ctrl+I show or hide the selected file's preview
-  as the last column, at every window width; the preview pane never shows here. The button's
-  state carries over between views. Search results keep that column while 360 remain for them.
+  active column in view whole. The selected file's preview is the last column, on by default as
+  in Finder, and takes what the active column leaves it, down to 220. Under that it goes, and
+  Ctrl+I opens Quick Look. The preview pane never shows here. The preview button starts off in
+  the list and the grid. Once pressed, its state is remembered, carries over between views and
+  goes along to a new window. Search results keep that column while 360 remain for them.
 - Preview pane: the selection's preview and its info, loaded 60 ms after the selection settles;
   several selected show their count and total size. Space opens Quick Look (a window of
   its own, sized to the same content larger, with "Open with <app>" in its header bar; arrows
@@ -363,7 +365,9 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
   Trash, and Restore in the Trash), on empty space (New folder, New file, Paste, Show hidden,
   Sort by, View), on the sidebar and on the tab strip. The Trash lists Original location and
   Date deleted from `.trashinfo`, under a banner with Empty Trash. An open menu never changes,
-  so one with Open with opens once its apps are looked up, or without them after 500 ms.
+  so one with Open with opens once its apps are looked up, or without them after 500 ms. Any
+  press, newer menu or tab switch before then drops it. The files' menu acts on the items it
+  opened on.
 - Drag and drop: rows and tiles onto folders, breadcrumb segments and the folder shown; one
   file system moves, another copies; Ctrl held copies and Shift held moves. Files dropped from
   other apps land in the folder shown.

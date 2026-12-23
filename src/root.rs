@@ -90,7 +90,9 @@ pub struct Root {
     status: Entity<StatusBar>,
     preview: Entity<Preview>,
     quicklook: Entity<crate::quicklook::QuickLook>,
-    show_preview: bool,
+    /// The preview button, once the user has pressed it. Until then the columns view shows its
+    /// preview and the other views do not.
+    preview_choice: Option<bool>,
     show_hidden: bool,
     sidebar_w: f32,
     sidebar_collapsed: bool,
@@ -167,7 +169,7 @@ impl Root {
             status: cx.new(|cx| StatusBar::new(window.id(), cx)),
             preview: cx.new(Preview::new),
             quicklook: cx.new(crate::quicklook::QuickLook::new),
-            show_preview: false,
+            preview_choice: None,
             show_hidden: prefs.show_hidden,
             sidebar_w: SIDEBAR_W,
             sidebar_collapsed: false,
@@ -199,7 +201,6 @@ impl Root {
                     let id = this.take_id();
                     this.tabs.push((id, tab));
                 }
-                this.show_preview = session.show_preview;
                 if session.sidebar_width > 0. {
                     this.sidebar_w = session.sidebar_width;
                 }
@@ -288,8 +289,20 @@ impl Root {
         &self.status
     }
 
-    pub fn shows_preview(&self) -> bool {
-        self.show_preview
+    /// Whether the preview button is on in the active tab's view.
+    pub fn shows_preview(&self, cx: &App) -> bool {
+        self.preview_choice.unwrap_or_else(|| self.in_columns(cx))
+    }
+
+    pub fn preview_choice(&self) -> Option<bool> {
+        self.preview_choice
+    }
+
+    /// Starts the window from a choice made in another window or an earlier run.
+    pub(crate) fn set_preview_choice(&mut self, choice: Option<bool>, cx: &mut Context<Self>) {
+        self.preview_choice = choice;
+        self.save_session(cx);
+        cx.notify();
     }
 
     pub fn shows_hidden(&self) -> bool {
@@ -357,6 +370,9 @@ impl Root {
         self.quicklook.update(cx, |q, cx| q.close(cx));
         self.active = index.min(self.tabs.len() - 1);
         let tab = self.active_tab().clone();
+        for (_, t) in &self.tabs {
+            t.update(cx, |t, cx| t.set_front(cx.entity_id() == tab.entity_id()));
+        }
         self.status.update(cx, |s, cx| s.set_tab(&tab, cx));
         self.preview.update(cx, |p, cx| p.set_tab(&tab, cx));
         self._watch = Some(cx.observe(&tab, |this: &mut Root, _, cx| {
@@ -408,7 +424,7 @@ impl Root {
         self.save_session(cx);
     }
 
-    fn new_tab(&mut self, location: Location, select: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn new_tab(&mut self, location: Location, select: bool, window: &mut Window, cx: &mut Context<Self>) {
         let view = self.active_tab().read(cx).view();
         let tab = self.make_tab(location, view, cx);
         let at = self.active + 1;
@@ -486,29 +502,16 @@ impl Root {
         self.active_tab().clone().update(cx, f);
     }
 
-    fn open(&mut self, _: &Open, window: &mut Window, cx: &mut Context<Self>) {
-        let picks_file = self.picker.is_some() && {
-            let t = self.active_tab().read(cx);
-            t.target().is_some_and(|id| !t.is_folder(&id))
-        };
-        if picks_file {
-            return self.pick_accept(window, cx);
-        }
-        self.active_tab().clone().update(cx, |t, cx| {
-            if let Some(id) = t.target() {
-                t.open(id, window, cx);
+    /// Opens what `on` names in `tab`, or picks it for the app the window picks files for.
+    pub(crate) fn open_items(&mut self, tab: &Entity<Tab>, on: &Items, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = &on.target else { return };
+        if self.picker.is_some() && !item.is_folder {
+            if self.active_tab() == tab && tab.read(cx).selected_paths() == on.paths {
+                self.pick_accept(window, cx);
             }
-        });
-    }
-
-    fn open_in_new_tab(&mut self, _: &OpenInNewTab, window: &mut Window, cx: &mut Context<Self>) {
-        let target = {
-            let tab = self.active_tab().read(cx);
-            tab.target().filter(|id| tab.is_folder(id)).and_then(|id| tab.path_of(&id))
-        };
-        if let Some(path) = target {
-            self.new_tab(Location::Dir(path), false, window, cx);
+            return;
         }
+        tab.update(cx, |t, cx| t.open_item(item, window, cx));
     }
 
     fn enter_folder(&mut self, _: &IntoFolder, window: &mut Window, cx: &mut Context<Self>) {
@@ -571,6 +574,11 @@ impl Root {
         self.activate(0, window, cx);
     }
 
+    /// The open tab `id` names.
+    pub(crate) fn tab_of(&self, id: EntityId) -> Option<Entity<Tab>> {
+        self.tabs.iter().map(|(_, t)| t).find(|t| t.entity_id() == id).cloned()
+    }
+
     fn position(&self, id: u64) -> Option<usize> {
         self.tabs.iter().position(|(n, _)| *n == id)
     }
@@ -594,7 +602,7 @@ impl Root {
             active: self.active,
             width: self.size.0,
             height: self.size.1,
-            show_preview: self.show_preview,
+            preview: self.preview_choice,
             sidebar_width: self.sidebar_w,
             preview_width: self.preview_w,
         };
@@ -712,9 +720,12 @@ impl Root {
                     }
                 });
             })
-            .context_menu(move |id, menu, _, _| match tab_id(id) {
-                Some(id) => crate::menus::tab(menu, id, count),
-                None => menu,
+            .context_menu(move |id, menu, _, cx| {
+                crate::presses::take_turn(cx);
+                match tab_id(id) {
+                    Some(id) => crate::menus::tab(menu, id, count),
+                    None => menu,
+                }
             })
             .on_add(move |_: &TabAddRequested, window, cx| {
                 let _ = add.update(cx, |this, cx| {
@@ -801,13 +812,13 @@ impl Root {
         // The system's inspector toggle sits over the preview pane, at the window's trailing edge.
         let toolbar = if titled && !self.in_columns(cx) {
             toolbar.inspector_toggle()
-        } else if !self.in_columns(cx) && !self.preview_fits() {
+        } else if !self.preview_fits(cx) {
             toolbar
         } else {
             toolbar.item(
                 icon_button("preview-toggle", Icon::PanelRight)
                     .tooltip("Preview")
-                    .checked(self.show_preview)
+                    .checked(self.shows_preview(cx))
                     .dispatch(TogglePreview),
             )
         };
@@ -821,7 +832,10 @@ impl Root {
         if self.sidebar_collapsed { self.size.0 } else { self.size.0 - self.sidebar_w }
     }
 
-    fn preview_fits(&self) -> bool {
+    fn preview_fits(&self, cx: &App) -> bool {
+        if self.in_columns(cx) {
+            return crate::columns::preview_fits(self.beside_sidebar_w());
+        }
         !crate::theme::adwaita() || self.beside_sidebar_w() >= crate::preview::PANE_MIN + ADWAITA_CONTENT_MIN
     }
 
@@ -832,7 +846,7 @@ impl Root {
     /// Whether the preview pane shows. The columns view never has it: there the preview is the
     /// row's last column, under the same button.
     fn preview_visible(&self, cx: &App) -> bool {
-        self.show_preview && self.preview_fits() && !self.in_columns(cx)
+        self.shows_preview(cx) && self.preview_fits(cx) && !self.in_columns(cx)
     }
 
     /// The preview pane's width as drawn: it gives up its own width, down to its least, before
@@ -851,113 +865,100 @@ impl Root {
         let root = crate::fileops::register(root, cx);
         let root = crate::keys::on_root(root, cx);
         let root = if self.picker.is_some() { root } else { crate::app_menu::on_root(root, cx) };
-        root.on_action(cx.listener(Self::open))
-            .on_action(
-                cx.listener(|this, DuplicateTab(id): &DuplicateTab, window, cx| this.duplicate_tab(*id, window, cx)),
-            )
-            .on_action(cx.listener(|this, CloseOtherTabs(id): &CloseOtherTabs, window, cx| {
-                this.close_other_tabs(*id, window, cx)
-            }))
-            .on_action(cx.listener(|this, CloseTabWithId(id): &CloseTabWithId, window, cx| {
-                if let Some(at) = this.position(*id) {
-                    this.close_tab(at, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, OpenPlaceInNewTab(at): &OpenPlaceInNewTab, window, cx| {
-                this.new_tab(at.clone(), false, window, cx)
-            }))
-            .on_action(cx.listener(Self::open_in_new_tab))
-            .on_action(cx.listener(Self::enter_folder))
-            .on_action(cx.listener(Self::toggle_hidden))
-            .on_action(cx.listener(|this, _: &Back, window, cx| {
-                this.with_tab(cx, |t, cx| t.go_back(window, cx));
-                this.focus_files(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Forward, window, cx| {
-                this.with_tab(cx, |t, cx| t.go_forward(window, cx));
-                this.focus_files(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &FocusFiles, window, cx| this.focus_files(window, cx)))
-            .on_action(cx.listener(|this, _: &GoHome, window, cx| {
-                this.go(Location::Dir(crate::env::get().home.clone()), window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &Parent, window, cx| this.with_tab(cx, |t, cx| t.go_up(window, cx))))
-            .on_action(cx.listener(|this, _: &Reload, _, cx| this.with_tab(cx, |t, cx| t.reload(cx))))
-            .on_action(
-                cx.listener(|this, GoTo(path): &GoTo, window, cx| this.go(Location::Dir(path.clone()), window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &Deselect, window, cx| {
-                if this.quicklook.read(cx).is_open() {
-                    this.quicklook.update(cx, |q, cx| q.close(cx));
-                    return;
-                }
-                if this.picker.is_some() {
-                    let cleared = this.active_tab().clone().update(cx, |t, cx| t.clear_search(window, cx));
-                    if !cleared {
-                        this.pick_end(Outcome::Cancelled, cx);
-                    }
-                    return;
-                }
-                this.with_tab(cx, |t, cx| t.deselect(window, cx));
-                this.focus_files(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &PickAccept, window, cx| this.pick_accept(window, cx)))
-            .on_action(cx.listener(|this, _: &PickCancel, _, cx| this.pick_end(Outcome::Cancelled, cx)))
-            .on_action(cx.listener(|this, _: &ListView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::List, cx))))
-            .on_action(cx.listener(|this, _: &GridView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::Grid, cx))))
-            .on_action(cx.listener(|this, _: &TogglePreview, window, cx| {
-                if !this.in_columns(cx) && !this.preview_fits() {
-                    let tab = this.active_tab().clone();
-                    this.quicklook.update(cx, |q, cx| q.toggle(&tab, window, cx));
-                    return;
-                }
-                this.show_preview = !this.show_preview;
-                this.save_session(cx);
-                cx.notify();
-            }))
-            .on_action(
-                cx.listener(|this, _: &EditPath, window, cx| {
-                    this.pathbar.clone().update(cx, |p, cx| p.edit(window, cx))
-                }),
-            )
-            .on_action(cx.listener(|this, _: &CancelPathEdit, window, cx| {
-                this.pathbar.clone().update(cx, |p, cx| p.cancel(window, cx))
-            }))
-            .on_action(
-                cx.listener(|this, _: &CompletePath, _, cx| this.pathbar.clone().update(cx, |p, cx| p.complete(cx))),
-            )
-            .on_action(cx.listener(|_, _: &FocusSearch, window, _| window.focus("search")))
-            .on_action(cx.listener(|this, _: &ClearSearch, window, cx| {
-                this.with_tab(cx, |t, cx| {
-                    t.clear_search(window, cx);
-                });
-                this.focus_files(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &NewTab, window, cx| {
-                let here = this.active_tab().read(cx).location().clone();
-                this.new_tab(here, true, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                let at = this.active;
+        root.on_action(
+            cx.listener(|this, DuplicateTab(id): &DuplicateTab, window, cx| this.duplicate_tab(*id, window, cx)),
+        )
+        .on_action(
+            cx.listener(|this, CloseOtherTabs(id): &CloseOtherTabs, window, cx| this.close_other_tabs(*id, window, cx)),
+        )
+        .on_action(cx.listener(|this, CloseTabWithId(id): &CloseTabWithId, window, cx| {
+            if let Some(at) = this.position(*id) {
                 this.close_tab(at, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle(1, window, cx)))
-            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.cycle(-1, window, cx)))
-            .on_action(cx.listener(|this, SelectTab(n): &SelectTab, window, cx| {
-                if *n < this.tabs.len() {
-                    this.activate(*n, window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, OpenPlaceInNewTab(at): &OpenPlaceInNewTab, window, cx| {
+            this.new_tab(at.clone(), false, window, cx)
+        }))
+        .on_action(cx.listener(Self::enter_folder))
+        .on_action(cx.listener(Self::toggle_hidden))
+        .on_action(cx.listener(|this, _: &Back, window, cx| {
+            this.with_tab(cx, |t, cx| t.go_back(window, cx));
+            this.focus_files(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Forward, window, cx| {
+            this.with_tab(cx, |t, cx| t.go_forward(window, cx));
+            this.focus_files(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &FocusFiles, window, cx| this.focus_files(window, cx)))
+        .on_action(cx.listener(|this, _: &GoHome, window, cx| {
+            this.go(Location::Dir(crate::env::get().home.clone()), window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &Parent, window, cx| this.with_tab(cx, |t, cx| t.go_up(window, cx))))
+        .on_action(cx.listener(|this, _: &Reload, _, cx| this.with_tab(cx, |t, cx| t.reload(cx))))
+        .on_action(cx.listener(|this, GoTo(path): &GoTo, window, cx| this.go(Location::Dir(path.clone()), window, cx)))
+        .on_action(cx.listener(|this, _: &Deselect, window, cx| {
+            if this.quicklook.read(cx).is_open() {
+                this.quicklook.update(cx, |q, cx| q.close(cx));
+                return;
+            }
+            if this.picker.is_some() {
+                let cleared = this.active_tab().clone().update(cx, |t, cx| t.clear_search(window, cx));
+                if !cleared {
+                    this.pick_end(Outcome::Cancelled, cx);
                 }
-            }))
-            .on_action(
-                cx.listener(|this, _: &MoveLeft, _, cx| this.with_tab(cx, |t, cx| crate::columns::step(t, -1, cx))),
-            )
-            .on_action(
-                cx.listener(|this, _: &MoveRight, _, cx| this.with_tab(cx, |t, cx| crate::columns::step(t, 1, cx))),
-            )
-            .on_action(cx.listener(|this, TypeSelect(c): &TypeSelect, window, cx| {
-                let now = window.now();
-                this.with_tab(cx, |t, cx| t.type_select(*c, now, cx));
-            }))
+                return;
+            }
+            this.with_tab(cx, |t, cx| t.deselect(window, cx));
+            this.focus_files(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &PickAccept, window, cx| this.pick_accept(window, cx)))
+        .on_action(cx.listener(|this, _: &PickCancel, _, cx| this.pick_end(Outcome::Cancelled, cx)))
+        .on_action(cx.listener(|this, _: &ListView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::List, cx))))
+        .on_action(cx.listener(|this, _: &GridView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::Grid, cx))))
+        .on_action(cx.listener(|this, _: &TogglePreview, window, cx| {
+            if !this.preview_fits(cx) {
+                let tab = this.active_tab().clone();
+                this.quicklook.update(cx, |q, cx| q.toggle(&tab, window, cx));
+                return;
+            }
+            let on = !this.shows_preview(cx);
+            this.set_preview_choice(Some(on), cx);
+        }))
+        .on_action(
+            cx.listener(|this, _: &EditPath, window, cx| this.pathbar.clone().update(cx, |p, cx| p.edit(window, cx))),
+        )
+        .on_action(cx.listener(|this, _: &CancelPathEdit, window, cx| {
+            this.pathbar.clone().update(cx, |p, cx| p.cancel(window, cx))
+        }))
+        .on_action(cx.listener(|this, _: &CompletePath, _, cx| this.pathbar.clone().update(cx, |p, cx| p.complete(cx))))
+        .on_action(cx.listener(|_, _: &FocusSearch, window, _| window.focus("search")))
+        .on_action(cx.listener(|this, _: &ClearSearch, window, cx| {
+            this.with_tab(cx, |t, cx| {
+                t.clear_search(window, cx);
+            });
+            this.focus_files(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &NewTab, window, cx| {
+            let here = this.active_tab().read(cx).location().clone();
+            this.new_tab(here, true, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+            let at = this.active;
+            this.close_tab(at, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle(1, window, cx)))
+        .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.cycle(-1, window, cx)))
+        .on_action(cx.listener(|this, SelectTab(n): &SelectTab, window, cx| {
+            if *n < this.tabs.len() {
+                this.activate(*n, window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &MoveLeft, _, cx| this.with_tab(cx, |t, cx| crate::columns::step(t, -1, cx))))
+        .on_action(cx.listener(|this, _: &MoveRight, _, cx| this.with_tab(cx, |t, cx| crate::columns::step(t, 1, cx))))
+        .on_action(cx.listener(|this, TypeSelect(c): &TypeSelect, window, cx| {
+            let now = window.now();
+            this.with_tab(cx, |t, cx| t.type_select(*c, now, cx));
+        }))
     }
 }
 
@@ -1072,9 +1073,9 @@ impl Render for Root {
         if self.preview.read(cx).width() != preview_w {
             self.preview.update(cx, |p, cx| p.set_width(preview_w, cx));
         }
-        let show_preview = self.show_preview;
+        let (on, room) = (self.shows_preview(cx), self.beside_sidebar_w());
         self.active_tab().clone().update(cx, |t, cx| {
-            if t.extras.columns.set_show_preview(show_preview) {
+            if t.extras.columns.set_show_preview(on, room) {
                 cx.notify();
             }
         });
@@ -1094,6 +1095,7 @@ impl Render for Root {
         let content = v_flex()
             .size_full()
             .on_navigate(history)
+            .children(crate::presses::watch())
             .children(tabs)
             .child(div().flex_1().min_h_0().child(self.active_tab().clone()))
             .children(path_row)
@@ -1140,13 +1142,12 @@ impl Render for Root {
                     }))
                     .collapsed(!self.preview_visible(cx))
                     .on_collapse_change(cx.listener(|this, e: &PaneCollapsed, _, cx| {
-                        // Entering the columns view collapses the pane and leaves the preview on.
-                        if this.in_columns(cx) {
+                        // The pane also reports what the window itself did to it, as in a window
+                        // too narrow for it. Only the user leaves it unlike it is drawn.
+                        if e.collapsed != this.preview_visible(cx) {
                             return;
                         }
-                        this.show_preview = !e.collapsed;
-                        this.save_session(cx);
-                        cx.notify();
+                        this.set_preview_choice(Some(!e.collapsed), cx);
                     }))
                     .child(crate::preview::pane(&self.preview, self.preview_visible(cx), cx)),
             );

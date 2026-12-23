@@ -94,7 +94,7 @@ pub fn on_root(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
             Location::Dir(dir) => dir.clone(),
             Location::Recent => crate::env::get().home.clone(),
         };
-        crate::open(cx, Start::Path(start));
+        crate::open_with_preview(cx, Start::Path(start), this.preview_choice());
     }))
     .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| this.reopen_tab(window, cx)))
     .on_action(cx.listener(|_, _: &Preferences, _, cx| {
