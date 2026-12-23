@@ -163,6 +163,20 @@ pub fn open_conflict_demo(cx: &mut App) -> nd::core::WindowId {
     sheet.id()
 }
 
+/// The preview window on a folder, with its information loaded for the appearance audit.
+pub fn open_quicklook_demo(cx: &mut App) -> nd::core::WindowId {
+    let parent = open_demo(cx);
+    let tab = parent.root().read(cx).active_tab().clone();
+    tab.update(cx, |t, cx| t.select_names(&["Documents"], cx));
+    let preview = parent.root().read(cx).quicklook().clone();
+    preview.update(cx, |q, cx| {
+        q.show(&tab, nd::core::Size { width: 1100., height: 700. }, None, cx);
+        q.drain(Duration::from_secs(5), cx);
+    });
+    ops::run_deferred(cx);
+    preview.read(cx).window_id().unwrap_or(parent.id())
+}
+
 /// Preferences over a demo window, for the appearance audit.
 pub fn open_preferences_demo(cx: &mut App) -> nd::core::WindowId {
     let parent = open_demo(cx);

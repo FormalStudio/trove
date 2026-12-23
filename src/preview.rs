@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use nd::prelude::*;
 use trove_fs::FileKind;
-use trove_preview::{Info, Preview as Content};
+use trove_preview::{Info, Preview as Content, ThumbSize};
 
 use crate::format::{self, Today};
 use crate::icons;
@@ -32,7 +32,8 @@ pub enum Job {
     One {
         path: PathBuf,
         max_text: usize,
-        app: bool,
+        /// For Quick Look: thumbnails at window size, and the default app's name.
+        quick_look: bool,
     },
     /// The total apparent size of files picked together (folders count nothing).
     Total(Vec<PathBuf>),
@@ -118,7 +119,7 @@ impl Default for Loader {
 fn run(g: u64, job: Job, out: &flume::Sender<Part>, current: &AtomicU64) {
     let stale = || current.load(Ordering::Relaxed) != g;
     match job {
-        Job::One { path, max_text, app } => {
+        Job::One { path, max_text, quick_look } => {
             let Some(info) = trove_preview::info_blocking(&path) else {
                 let _ = out.send(Part::Gone(g));
                 return;
@@ -128,9 +129,10 @@ fn run(g: u64, job: Job, out: &flume::Sender<Part>, current: &AtomicU64) {
             if stale() {
                 return;
             }
-            let content = crate::thumbs::engine().preview(&path, max_text);
+            let thumb = if quick_look { ThumbSize::XxLarge } else { ThumbSize::Large };
+            let content = crate::thumbs::engine().preview_sized(&path, max_text, thumb);
             let _ = out.send(Part::Content(g, content));
-            if app && !stale() {
+            if quick_look && !stale() {
                 let name = trove_ops::apps_for(&mime).into_iter().next().map(|a| a.name);
                 let _ = out.send(Part::App(g, name));
             }
@@ -348,7 +350,7 @@ impl Preview {
         self.loaded = Loaded::default();
         match &subject {
             Some(Subject::One(item)) => {
-                self.loader.request(Job::One { path: item.path.clone(), max_text: PANE_TEXT, app: false });
+                self.loader.request(Job::One { path: item.path.clone(), max_text: PANE_TEXT, quick_look: false });
                 crate::sound::stop_unless(Some(&item.path), cx);
             }
             Some(Subject::Many(paths)) => {
@@ -488,7 +490,7 @@ pub enum Scale {
 
 /// The size `natural` is drawn at inside `room`: whole, and never enlarged, as Finder leaves a
 /// small picture at its own size where `contain` would scale it up to the box.
-fn fitted(natural: (u32, u32), room: (f32, f32)) -> (f32, f32) {
+pub(crate) fn fitted(natural: (u32, u32), room: (f32, f32)) -> (f32, f32) {
     let (w, h) = (natural.0 as f32, natural.1 as f32);
     let s = (room.0 / w).min(room.1 / h).min(1.);
     ((w * s).max(1.), (h * s).max(1.))
@@ -569,8 +571,9 @@ pub fn art(
         img.rounded(theme.radius.sm).into_any_element()
     };
     match &loaded.content {
-        Some(Content::Image { path, width, height: h }) => boxed(picture(path, Some((*width, *h)))),
-        Some(Content::Thumbnail { path }) => boxed(picture(path, None)),
+        Some(Content::Image { path, width, height: h } | Content::Thumbnail { path, width, height: h }) => {
+            boxed(picture(path, Some((*width, *h))))
+        }
         Some(Content::Text { .. } | Content::Archive { .. }) => {
             let h = if large { None } else { Some(px(PANE_ART + 70.)) };
             div()
@@ -586,7 +589,7 @@ pub fn art(
                 .into_any_element()
         }
         Some(Content::Audio { cover, .. }) => {
-            let size = if large { 320. } else { PANE_ART };
+            let size = if large { (room.0 * 0.45).min(room.1 - 56.).clamp(96., 320.) } else { PANE_ART };
             let cover_art = match cover {
                 Some(c) => {
                     image(ImageSource::path(c)).w(px(size)).h(px(size)).rounded(theme.radius.md).into_any_element()

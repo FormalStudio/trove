@@ -118,7 +118,7 @@ impl Thumbs {
         let key = (path.to_path_buf(), size);
         let smaller = match size {
             ThumbSize::Large => self.done.get(&(key.0.clone(), ThumbSize::Normal)).cloned().flatten(),
-            ThumbSize::Normal => None,
+            ThumbSize::Normal | ThumbSize::XxLarge => None,
         };
         if let Some(done) = self.done.get(&key) {
             return done.clone().or(smaller);

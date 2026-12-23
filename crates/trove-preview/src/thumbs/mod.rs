@@ -22,6 +22,8 @@ pub enum ThumbSize {
     Normal,
     /// 256 px on the long side.
     Large,
+    /// 1024 px on the long side, for a page or a frame shown as the content itself.
+    XxLarge,
 }
 
 impl ThumbSize {
@@ -29,6 +31,7 @@ impl ThumbSize {
         match self {
             Self::Normal => 128,
             Self::Large => 256,
+            Self::XxLarge => 1024,
         }
     }
 
@@ -36,6 +39,7 @@ impl ThumbSize {
         match self {
             Self::Normal => "normal",
             Self::Large => "large",
+            Self::XxLarge => "xx-large",
         }
     }
 }

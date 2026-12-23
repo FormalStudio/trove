@@ -41,9 +41,11 @@ pub enum Preview {
         duration: Option<f64>,
         cover: Option<PathBuf>,
     },
-    /// A Large thumbnail of a video, PDF, font or document.
+    /// A thumbnail of a video, PDF, font or document.
     Thumbnail {
         path: PathBuf,
+        width: u32,
+        height: u32,
     },
     None,
 }
@@ -69,6 +71,11 @@ const DRAWABLE: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "
 impl Engine {
     /// Blocking form of [`preview`].
     pub fn preview(&self, path: &Path, max_text: usize) -> Preview {
+        self.preview_sized(path, max_text, ThumbSize::Large)
+    }
+
+    /// The same, with a thumbnail standing in for the content made at `size`.
+    pub fn preview_sized(&self, path: &Path, max_text: usize, size: ThumbSize) -> Preview {
         let Ok(meta) = fs::metadata(path) else { return Preview::None };
         if meta.is_dir() {
             return folder(path);
@@ -76,7 +83,10 @@ impl Engine {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let thumbnail = || {
             let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-            self.thumbnail(path, mtime, ThumbSize::Large).map_or(Preview::None, |path| Preview::Thumbnail { path })
+            self.thumbnail(path, mtime, size).map_or(Preview::None, |path| {
+                let (width, height) = image_size(&path).unwrap_or_default();
+                Preview::Thumbnail { path, width, height }
+            })
         };
         match FileKind::from_name(name) {
             FileKind::Image => {

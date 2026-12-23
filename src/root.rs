@@ -231,6 +231,11 @@ impl Root {
             let id = this.take_id();
             this.tabs.push((id, tab));
         }
+        let preview = this.quicklook.downgrade();
+        window.on_should_close(move |_, cx| {
+            let _ = preview.update(cx, |q, cx| q.close(cx));
+            true
+        });
         this.register_drops();
         this.activate(active, window, cx);
         this
@@ -349,6 +354,7 @@ impl Root {
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.quicklook.update(cx, |q, cx| q.close(cx));
         self.active = index.min(self.tabs.len() - 1);
         let tab = self.active_tab().clone();
         self.status.update(cx, |s, cx| s.set_tab(&tab, cx));
@@ -418,6 +424,7 @@ impl Root {
 
     fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.len() == 1 {
+            self.quicklook.update(cx, |q, cx| q.close(cx));
             cx.close_window(self.window);
             return;
         }
@@ -874,6 +881,10 @@ impl Root {
                 cx.listener(|this, GoTo(path): &GoTo, window, cx| this.go(Location::Dir(path.clone()), window, cx)),
             )
             .on_action(cx.listener(|this, _: &Deselect, window, cx| {
+                if this.quicklook.read(cx).is_open() {
+                    this.quicklook.update(cx, |q, cx| q.close(cx));
+                    return;
+                }
                 if this.picker.is_some() {
                     let cleared = this.active_tab().clone().update(cx, |t, cx| t.clear_search(window, cx));
                     if !cleared {
@@ -1027,6 +1038,7 @@ impl Root {
     fn pick_end(&mut self, outcome: Outcome, cx: &mut Context<Self>) {
         let Some(picker) = self.picker.clone() else { return };
         if let Some(done) = picker.update(cx, |p, _| p.take_done()) {
+            self.quicklook.update(cx, |q, cx| q.close(cx));
             done(outcome, cx);
         }
     }
@@ -1121,9 +1133,7 @@ impl Render for Root {
                         cx.notify();
                     }))
                     .child(crate::preview::pane(&self.preview, self.preview_visible(), cx)),
-            )
-            // Over the whole window, so its scrim dims the sidebar and the toolbar too.
-            .overlay(self.quicklook.clone());
+            );
         self.actions(root, cx)
     }
 }

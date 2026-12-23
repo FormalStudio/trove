@@ -1,16 +1,17 @@
-//! Quick Look: Space shows the selection large over the window. macOS's own panel when the
-//! system has one, else a cover over the window with the same content as the preview pane,
-//! videos and sounds playing. Left and Right step through the selection, or through the
-//! folder (moving the selection with it) when one item is selected.
+//! Space opens a window on the selection. The original tab still owns the selection,
+//! so either window can move it while the preview is open.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use nd::components::{VideoFailed, video};
+use nd::core::{Point, Size, WindowId};
 use nd::prelude::*;
-use nd::system::PreviewItem;
 use trove_fs::FileKind;
 use trove_preview::Preview as Content;
 
+use crate::actions::GoTo;
 use crate::format::{self, Today};
 use crate::keys::{CloseQuickLook, QUICKLOOK, QuickLookNext, QuickLookOpen, QuickLookPrevious};
 use crate::preview::{self, Item, Job, Loaded, Loader, Scale, TextView};
@@ -21,13 +22,52 @@ use crate::tab::Tab;
 /// Text Quick Look reads: more than the pane, still bounded.
 const TEXT: usize = 256 * 1024;
 const LINES: usize = 5000;
-/// The card's largest size, and its footer's height.
-const CARD: (f32, f32) = (1280., 900.);
 const FOOTER: f32 = 38.;
+const MINIMUM: (f32, f32) = (420., 360.);
+
+fn options(item: &Item, dimensions: Option<(u32, u32)>, parent: Size, origin: Option<Point>) -> WindowOptions {
+    let max_w = (parent.width - 64.).clamp(MINIMUM.0, 1280.);
+    let max_h = (parent.height - 64.).clamp(MINIMUM.1, 900.);
+    let (w, h) = match item.kind {
+        FileKind::Image => match dimensions.filter(|(w, h)| *w > 0 && *h > 0) {
+            Some(dims) => {
+                let (w, h) = preview::fitted(dims, (max_w - 32., max_h - 128.));
+                (w + 32., h + 128.)
+            }
+            None => (900., 680.),
+        },
+        FileKind::Video => (960., 660.),
+        FileKind::Audio => (680., 520.),
+        FileKind::Pdf => (620., 860.),
+        FileKind::Text | FileKind::Code | FileKind::Archive => (760., 600.),
+        _ => (500., 420.),
+    };
+    let (w, h) = (w.clamp(MINIMUM.0, max_w), h.clamp(MINIMUM.1, max_h));
+    let mut options = WindowOptions::main("quicklook")
+        .title(item.name.clone())
+        .size(size(px(w), px(h)))
+        .min_size(size(px(MINIMUM.0), px(MINIMUM.1)));
+    if let Some(at) = origin {
+        options = options.origin(Point { x: at.x + (parent.width - w) / 2., y: at.y + (parent.height - h) / 2. });
+    }
+    options
+}
+
+/// Closes the preview's window, then opens the folder it showed, once the update that asked for
+/// it is over: `close_window` and `dispatch_action` run every pending observer at once, and the
+/// preview observes the sound it just stopped.
+struct Closer {
+    _watch: Subscription,
+}
 
 pub struct QuickLook {
     tab: Option<WeakEntity<Tab>>,
-    open: bool,
+    window: Option<WindowId>,
+    closing: Option<WindowId>,
+    /// The folder to open in the main window.
+    going: Option<(WindowId, GoTo)>,
+    watch: Option<Subscription>,
+    walk: Option<Arc<AtomicBool>>,
     /// The items stepped through when several were selected; empty to step through the folder.
     picked: Vec<Item>,
     index: usize,
@@ -38,6 +78,7 @@ pub struct QuickLook {
     sound: Entity<Sound>,
     video_failed: bool,
     _sound: Subscription,
+    _closer: Entity<Closer>,
     _icons: Option<Subscription>,
 }
 
@@ -51,10 +92,27 @@ impl QuickLook {
         let sound = sound::get(cx);
         let watch = cx.observe(&sound, |_, _, cx| cx.notify());
         let icons = crate::sysicons::get(cx).map(|icons| cx.observe(&icons, |_, _, cx| cx.notify()));
+        let me = cx.entity();
+        let closer = cx.new(|cx| Closer {
+            _watch: cx.observe(&me, |_, preview, cx| {
+                let (closing, going) = preview.update(cx, |this, _| (this.closing.take(), this.going.take()));
+                if let Some(id) = closing {
+                    cx.close_window(id);
+                }
+                if let Some((main, folder)) = going {
+                    cx.dispatch_action(main, &folder);
+                }
+            }),
+        });
         Self {
             _icons: icons,
+            _closer: closer,
+            closing: None,
+            going: None,
             tab: None,
-            open: false,
+            window: None,
+            watch: None,
+            walk: None,
             picked: Vec::new(),
             index: 0,
             item: None,
@@ -68,7 +126,11 @@ impl QuickLook {
     }
 
     pub fn is_open(&self) -> bool {
-        self.open
+        self.tab.is_some()
+    }
+
+    pub fn window_id(&self) -> Option<WindowId> {
+        self.window
     }
 
     pub fn item(&self) -> Option<&Item> {
@@ -80,55 +142,89 @@ impl QuickLook {
     }
 
     pub fn toggle(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open {
+        if self.is_open() {
             self.close(cx);
-        } else {
-            self.show(tab, window, cx);
+            return;
         }
+        self.show(tab, window.viewport_size(), window.origin(), cx);
     }
 
-    fn show(&mut self, tab: &Entity<Tab>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show(&mut self, tab: &Entity<Tab>, size: Size, origin: Option<Point>, cx: &mut Context<Self>) {
         let items = preview::selection(tab.read(cx));
         if items.is_empty() {
             return;
         }
-        let native: Vec<PreviewItem> =
-            items.iter().map(|i| PreviewItem { path: i.path.clone(), source: None }).collect();
-        if nd::system::quick_look(window.id(), native, 0, cx) {
-            return;
-        }
         self.tab = Some(tab.downgrade());
-        self.picked = if items.len() > 1 { items.clone() } else { Vec::new() };
-        self.index = 0;
-        self.open = true;
-        self.load(items.into_iter().next(), cx);
-        window.focus("quicklook");
+        self.watch = Some(cx.observe(tab, |this, tab, cx| {
+            let items = preview::selection(tab.read(cx));
+            if items.is_empty() {
+                this.close(cx);
+            } else if items != this.picked {
+                this.follow(items, cx);
+            }
+        }));
+        self.follow(items, cx);
+        // Only images need the asynchronous header read to choose their initial size.
+        if self.item.as_ref().is_some_and(|i| i.kind != FileKind::Image) {
+            self.present(size, origin, cx);
+        }
     }
 
-    /// Focus goes back where it was when the cover opened: nd restores it as the cover's focus
-    /// scope unmounts.
+    fn follow(&mut self, items: Vec<Item>, cx: &mut Context<Self>) {
+        self.index = 0;
+        let item = items.first().cloned();
+        self.picked = if items.len() > 1 { items } else { Vec::new() };
+        self.load(item, cx);
+    }
+
+    fn present(&mut self, parent: Size, origin: Option<Point>, cx: &mut Context<Self>) {
+        let Some(item) = &self.item else { return };
+        let options = options(item, self.loaded.info.as_ref().and_then(|i| i.dimensions), parent, origin);
+        let root = cx.entity();
+        let me = cx.weak_entity();
+        let handle = cx.open_window(options, move |window, _| {
+            window.focus("quicklook");
+            window.on_should_close(move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.dismiss(cx));
+                true
+            });
+            root
+        });
+        self.window = Some(handle.id());
+    }
+
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        if !self.open {
-            return;
+        if self.is_open() {
+            self.closing = self.window;
+            self.dismiss(cx);
+            cx.notify();
         }
-        self.open = false;
-        self.item = None;
-        self.loader.forget();
-        self.loaded = Loaded::default();
-        sound::stop_unless(None, cx);
-        cx.notify();
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.window = None;
+        self.tab = None;
+        self.watch = None;
+        self.picked.clear();
+        self.load(None, cx);
     }
 
     fn load(&mut self, item: Option<Item>, cx: &mut Context<Self>) {
         if self.item == item {
             return;
         }
+        if let Some(stop) = self.walk.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
         sound::stop_unless(None, cx);
         self.loaded = Loaded::default();
         self.video_failed = false;
         match &item {
             Some(i) => {
-                self.loader.request(Job::One { path: i.path.clone(), max_text: TEXT, app: true });
+                if let Some(id) = self.window {
+                    cx.set_window_title(id, i.name.clone());
+                }
+                self.loader.request(Job::One { path: i.path.clone(), max_text: TEXT, quick_look: true });
             }
             None => {
                 self.loader.forget();
@@ -150,10 +246,6 @@ impl QuickLook {
         }
         let Some(tab) = self.tab.as_ref().and_then(|t| t.upgrade()) else { return };
         tab.update(cx, |t, cx| t.select_step(by, cx));
-        let item = preview::selection(tab.read(cx)).into_iter().next();
-        if item.is_some() {
-            self.load(item, cx);
-        }
     }
 
     fn receive(&mut self, parts: Vec<preview::Part>, cx: &mut Context<Self>) {
@@ -172,6 +264,7 @@ impl QuickLook {
                         let (entries, total) = (entries.clone(), *total);
                         self.text.update(cx, |t, cx| t.set_names(&entries, total, cx));
                     }
+                    Content::Folder { .. } => self.measure_folder(current, cx),
                     _ => {}
                 }
                 if self.item.as_ref().is_some_and(|i| i.kind == FileKind::Audio) {
@@ -190,8 +283,35 @@ impl QuickLook {
             changed |= self.loaded.take(part, current);
         }
         if changed {
+            if self.window.is_none() && (self.loaded.info.is_some() || self.loaded.gone) {
+                let parent = self.tab.as_ref().and_then(|t| t.upgrade()).and_then(|t| t.read(cx).window_id());
+                if let Some(parent) = parent.and_then(|id| cx.window(id)) {
+                    self.present(parent.viewport_size(), parent.origin(), cx);
+                } else {
+                    self.dismiss(cx);
+                }
+            }
             cx.notify();
         }
+    }
+
+    fn measure_folder(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(item) = &self.item else { return };
+        let path = item.path.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.walk = Some(stop.clone());
+        crate::ops::background(
+            cx.weak_entity(),
+            move || trove_ops::props::usage(&[path], &stop),
+            move |this, usage, cx| {
+                if this.loader.current() == generation
+                    && let Some(Content::Folder { size, .. }) = &mut this.loaded.content
+                {
+                    *size = Some(usage.bytes);
+                    cx.notify();
+                }
+            },
+        );
     }
 
     /// Waits up to `timeout` for the shown item to load: the host's pump, for tests.
@@ -210,14 +330,13 @@ impl QuickLook {
 
     fn open_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = self.item.clone() else { return };
-        if item.is_dir {
-            if let Some(tab) = self.tab.as_ref().and_then(|t| t.upgrade()) {
-                tab.update(cx, |t, cx| t.navigate(crate::location::Location::Dir(item.path.clone()), window, cx));
-            }
-            self.close(cx);
+        if !item.is_dir {
+            crate::keys::open_file(&item.path, window, cx);
             return;
         }
-        crate::keys::open_file(&item.path, window, cx);
+        let main = self.tab.as_ref().and_then(|t| t.upgrade()).and_then(|t| t.read(cx).window_id());
+        self.going = main.map(|id| (id, GoTo(item.path)));
+        self.close(cx);
     }
 
     fn position(&self, cx: &App) -> Option<String> {
@@ -253,9 +372,42 @@ impl QuickLook {
                 .rounded(theme.radius.md)
                 .into_any_element();
         }
+        if matches!(self.loaded.content, Some(Content::Folder { .. } | Content::None)) || self.loaded.gone {
+            let glyph = crate::icons::for_kind(item.kind);
+            let art = match system {
+                Some(picture) => picture.draw(120., 120., &item.name),
+                None => icon(glyph, 120.).text_color(crate::icons::tint(item.kind, theme)).into_any_element(),
+            };
+            let mut labels = vec![preview::subtitle(item, &self.loaded)];
+            if let Some(Content::Folder { size: Some(bytes), .. }) = self.loaded.content {
+                labels[0].push_str(&format!(" · {}", format::size(bytes)));
+            }
+            labels.extend(
+                preview::info_rows(item, &self.loaded, &Today::now())
+                    .into_iter()
+                    .filter(|(label, _)| matches!(*label, "Created" | "Modified"))
+                    .map(|(label, value)| format!("{label} {value}")),
+            );
+            return v_flex()
+                .id("quicklook-summary")
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap(theme.spacing.sm)
+                .child(art)
+                .child(preview::title_text(item.name.clone()).text_size(theme.type_scale.title))
+                .children(labels.into_iter().map(|line| {
+                    text(line)
+                        .text_color(theme.text.secondary)
+                        .text_size(theme.type_scale.footnote)
+                        .tabular_nums()
+                        .into_any_element()
+                }))
+                .into_any_element();
+        }
         let sound = self.sound.read(cx).state_of(&item.path);
         let scale = Scale::Large { width: room.0, height: room.1 };
-        let art = preview::art(item, system.clone(), &self.loaded, &self.text, sound, scale, cx);
+        let art = preview::art(item, system, &self.loaded, &self.text, sound, scale, cx);
         match &self.loaded.content {
             Some(Content::Audio { title, artist, album, .. }) => {
                 let title = title.clone().unwrap_or_else(|| item.name.clone());
@@ -277,17 +429,6 @@ impl QuickLook {
                     )
                     .into_any_element()
             }
-            Some(Content::Folder { items, .. }) => v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .gap(theme.spacing.md)
-                .child(match system {
-                    Some(picture) => picture.draw(160., 160., &item.name),
-                    None => icon(Icon::Folder, 160.).text_color(theme.accent).into_any_element(),
-                })
-                .child(text(format::items(*items as usize)).text_color(theme.text.secondary))
-                .into_any_element(),
             _ => art,
         }
     }
@@ -316,46 +457,22 @@ fn facts(item: &Item, loaded: &Loaded) -> String {
 
 impl Render for QuickLook {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (true, Some(item)) = (self.open, self.item.clone()) else {
-            return div().id("quicklook-anchor").into_any_element();
-        };
-        let room = {
-            let theme = cx.theme();
-            let viewport = window.viewport_size();
-            let edge = 2. * f32::from(theme.spacing.xl);
-            let inset = 2. * f32::from(theme.spacing.lg);
-            let card = ((viewport.width - edge).min(CARD.0), (viewport.height - edge).min(CARD.1));
-            (card.0 - inset, card.1 - f32::from(theme.control.large) - FOOTER - inset)
-        };
+        let Some(item) = self.item.clone() else { return div().into_any_element() };
+        let viewport = window.viewport_size();
+        let inset = 2. * f32::from(cx.theme().spacing.lg);
+        let room =
+            (viewport.width - inset, viewport.height - window.titlebar_insets().height.max(48.) - FOOTER - inset);
         let body = self.body(&item, room, window, cx);
         let theme = cx.theme();
-        let me = cx.weak_entity();
         let open_label = match &self.loaded.app {
-            _ if item.is_dir => "Open".to_owned(),
-            Some(Some(app)) => format!("Open with {app}"),
+            Some(Some(app)) if !item.is_dir => format!("Open with {app}"),
             _ => "Open".to_owned(),
         };
         let position = self.position(cx);
-        let (close, dismiss) = (me.clone(), me.clone());
-        let header = h_flex()
-            .id("quicklook-header")
-            .w_full()
-            .h(theme.control.large)
-            .px(theme.spacing.sm)
-            .gap(theme.spacing.sm)
-            .items_center()
-            .child(icon_button("quicklook-close", Icon::X).tooltip("Close").on_click(move |_: &ClickEvent, _, cx| {
-                let _ = close.update(cx, |q, cx| q.close(cx));
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .justify_center()
-                    .child(text(item.name.clone()).id("quicklook-title").font_weight(FontWeight::SEMIBOLD).truncate()),
-            )
-            .child(button("quicklook-open", open_label).dispatch(QuickLookOpen));
+        let header = toolbar()
+            .title(item.name.clone())
+            .flexible_space()
+            .item(button("quicklook-open", open_label).dispatch(QuickLookOpen));
         let footer = h_flex()
             .w_full()
             .px(theme.spacing.md)
@@ -380,37 +497,21 @@ impl Render for QuickLook {
                     .tabular_nums()
                     .into_any_element()
             }));
-        let card = v_flex()
+        let summary = matches!(self.loaded.content, Some(Content::Folder { .. } | Content::None)) || self.loaded.gone;
+        let content = v_flex()
             .id("quicklook")
-            .key_context(QUICKLOOK)
             .focusable()
             .size_full()
-            .max_w(px(CARD.0))
-            .max_h(px(CARD.1))
-            .bg(theme.surface.raised)
-            .rounded(theme.radius.xl)
-            .border_1()
-            .border_color(theme.border.subtle)
-            .overflow_hidden()
+            .child(div().flex_1().min_h_0().w_full().p(theme.spacing.lg).child(body))
+            .when(!summary, |d| d.child(footer));
+        scaffold()
+            .key_context(QUICKLOOK)
+            .toolbar(header)
+            .content(content)
             .on_action(cx.listener(|this, _: &CloseQuickLook, _, cx| this.close(cx)))
             .on_action(cx.listener(|this, _: &QuickLookNext, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &QuickLookPrevious, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &QuickLookOpen, window, cx| this.open_item(window, cx)))
-            .child(header)
-            .child(separator())
-            .child(div().flex_1().min_h_0().w_full().p(theme.spacing.lg).child(body))
-            .child(separator())
-            .child(footer);
-        div()
-            .id("quicklook-anchor")
-            .child(
-                cover("quicklook-cover")
-                    .modality(Modality::LightDismiss)
-                    .on_dismiss(move |_: &Dismissed, _, cx| {
-                        let _ = dismiss.update(cx, |q, cx| q.close(cx));
-                    })
-                    .child(div().size_full().flex().items_center().justify_center().p(theme.spacing.xl).child(card)),
-            )
             .into_any_element()
     }
 }

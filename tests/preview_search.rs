@@ -9,12 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use nd::prelude::gpui::Keystroke;
 use nd::prelude::*;
 use nd::test::{Size, TestApp, TextProps, by_test_id};
 use trove::actions::*;
-use trove::keys::{
-    CloseQuickLook, ColumnsView, FocusResults, QuickLook, QuickLookNext, QuickLookPrevious, ShowInFolder,
-};
+use trove::keys::{ColumnsView, FocusResults, QuickLook, ShowInFolder};
 use trove::{Location, Root, Scope, Tab, View};
 use trove_preview::Preview as Content;
 
@@ -102,6 +101,17 @@ impl Harness {
     fn act(&mut self, action: impl Action) {
         let id = self.window.id();
         self.cx.dispatch_action(id, &action);
+        self.settle();
+    }
+
+    fn panel(&self) -> nd::core::WindowId {
+        let others: Vec<_> = self.cx.window_ids().filter(|id| *id != self.window.id()).collect();
+        assert_eq!(others.len(), 1);
+        others[0]
+    }
+
+    fn key(&mut self, window: nd::core::WindowId, key: &'static str) {
+        self.cx.dispatch_keystroke(window, &Keystroke::parse(key).unwrap());
         self.settle();
     }
 
@@ -199,44 +209,115 @@ fn a_quick_change_of_selection_keeps_only_the_last() {
 }
 
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "macOS opens the system Quick Look panel, not Trove's cover")]
 fn quick_look_opens_steps_through_the_folder_and_closes() {
     let mut h = Harness::at(look());
     h.select(&["photo.png"]);
-    h.act(QuickLook);
+    let main = h.window.id();
+    h.cx.set_window_origin(main, nd::core::Point { x: 30., y: 70. });
+    h.key(main, "space");
     assert!(h.quicklook().read(&h.cx).is_open());
-    assert!(h.has("quicklook"));
+    let panel = h.panel();
+    assert!(!h.has("quicklook"));
+    assert!(by_test_id(&mut h.cx, panel, "quicklook").is_some());
+    assert!(by_test_id(&mut h.cx, panel, "quicklook-open").is_some());
+    let window = h.cx.window(panel).unwrap();
+    let origin = window.origin().unwrap();
+    assert_eq!(origin.x + window.viewport_size().width / 2., 730.);
+    assert_eq!(origin.y + window.viewport_size().height / 2., 520.);
     assert_eq!(h.quicklook().read(&h.cx).item().map(|i| i.name.clone()).as_deref(), Some("photo.png"));
     let content = h.quicklook().read(&h.cx).loaded().content.clone();
     assert!(matches!(content, Some(Content::Image { .. })), "{content:?}");
 
     let names = h.tab().read(&h.cx).visible_names();
     let at = names.iter().position(|n| n == "photo.png").unwrap();
-    h.act(QuickLookNext);
+    h.key(panel, "down");
     let next = &names[at + 1];
     assert_eq!(h.quicklook().read(&h.cx).item().map(|i| i.name.clone()).as_ref(), Some(next));
     assert_eq!(&h.tab().read(&h.cx).selected_names(), std::slice::from_ref(next), "the selection moves with it");
-    h.act(QuickLookPrevious);
+    assert_eq!(h.panel(), panel);
+    assert_eq!(h.cx.window(panel).unwrap().title().as_ref(), next);
+    h.key(panel, "up");
     assert_eq!(h.quicklook().read(&h.cx).item().map(|i| i.name.clone()).as_deref(), Some("photo.png"));
 
-    h.act(CloseQuickLook);
+    h.key(panel, "escape");
+    assert!(h.cx.window(panel).is_none());
     assert!(!h.quicklook().read(&h.cx).is_open());
     assert!(!h.has("quicklook"));
 }
 
 #[test]
-#[cfg_attr(target_os = "macos", ignore = "macOS opens the system Quick Look panel, not Trove's cover")]
 fn quick_look_steps_through_a_selection_of_several() {
     let mut h = Harness::at(look());
     h.select(&["long.txt", "second.png"]);
     h.act(QuickLook);
     let name = |h: &Harness| h.quicklook().read(&h.cx).item().map(|i| i.name.clone()).unwrap();
     assert_eq!(name(&h), "long.txt");
-    h.act(QuickLookNext);
+    h.key(h.panel(), "right");
     assert_eq!(name(&h), "second.png");
-    h.act(QuickLookNext);
+    h.key(h.panel(), "right");
     assert_eq!(name(&h), "long.txt", "it wraps round the selection");
     assert_eq!(h.tab().read(&h.cx).selected_names(), ["long.txt", "second.png"], "the selection stays");
+}
+
+#[test]
+fn quick_look_closes_while_a_sound_plays() {
+    let dir = home().join("sounds");
+    fs::create_dir_all(&dir).unwrap();
+    // One second of 8-bit silence at 8 kHz.
+    let mut wav =
+        b"RIFF\x64\x1f\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x40\x1f\0\0".to_vec();
+    wav.resize(wav.len() + 8000, 128);
+    fs::write(dir.join("tone.wav"), wav).unwrap();
+    let mut h = Harness::at(dir);
+    h.select(&["tone.wav"]);
+    for from_panel in [true, false] {
+        for key in ["escape", "space"] {
+            h.act(QuickLook);
+            let panel = h.panel();
+            assert_eq!(by_test_id(&mut h.cx, panel, "preview-play").unwrap().name, "Pause", "it plays");
+            h.key(if from_panel { panel } else { h.window.id() }, key);
+            assert!(h.cx.window(panel).is_none());
+        }
+    }
+}
+
+#[test]
+fn quick_look_follows_main_window_selection_and_handles_both_close_buttons() {
+    let mut h = Harness::at(look());
+    h.act(QuickLook);
+    assert_eq!(h.cx.window_ids().count(), 1, "no selection");
+    h.select(&["sub"]);
+    h.act(TogglePreview);
+    h.act(QuickLook);
+    let panel = h.panel();
+    assert!(by_test_id(&mut h.cx, panel, "quicklook-summary").is_some());
+    assert!(nd::test::text(&mut h.cx, panel).contains("Modified"));
+    h.select(&["long.txt"]);
+    assert_eq!(h.panel(), panel);
+    assert!(by_test_id(&mut h.cx, panel, "preview-lines").is_some());
+    assert_eq!(h.cx.window(panel).unwrap().title().as_ref(), "long.txt");
+    h.key(panel, "space");
+    assert!(h.cx.window(panel).is_none());
+    assert!(h.has("preview"));
+    h.act(QuickLook);
+    let panel = h.panel();
+    assert!(h.cx.request_close(panel));
+    assert!(!h.quicklook().read(&h.cx).is_open());
+    h.act(QuickLook);
+    let panel = h.panel();
+    assert!(h.cx.request_close(h.window.id()));
+    assert!(h.cx.window(panel).is_none());
+}
+
+#[test]
+fn opening_a_folder_from_quick_look_shows_it_in_the_main_window() {
+    let mut h = Harness::at(look());
+    h.select(&["sub"]);
+    h.act(QuickLook);
+    let panel = h.panel();
+    h.key(panel, "enter");
+    assert!(h.cx.window(panel).is_none());
+    assert_eq!(h.tab().read(&h.cx).location(), &Location::Dir(look().join("sub")));
 }
 
 #[test]
