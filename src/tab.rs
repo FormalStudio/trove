@@ -140,7 +140,7 @@ pub struct Tab {
     /// An element to focus on the next frame, for state changes that arrive without a window.
     focus_next: Option<&'static str>,
     /// The element [`Tab::focus_target`] named on the last frame, none before the first.
-    focus_shown: &'static str,
+    focus_shown: (&'static str, u64),
     /// The generation whose first names `TROVE_TRACE` reported.
     names_traced: u64,
     /// The rows the view's list was last given.
@@ -224,7 +224,7 @@ impl Tab {
             trash_info: HashMap::new(),
             trash_asked: HashSet::new(),
             focus_next: None,
-            focus_shown: "",
+            focus_shown: ("", 0),
             names_traced: 0,
             synced: (view, Vec::new()),
             pick: None,
@@ -458,6 +458,12 @@ impl Tab {
                     self.extras.columns.current.set_selected(Vec::new(), cx);
                     self.extras.columns.current.invalidate_all(cx);
                     self.refresh(cx);
+                    if self.load == Load::Slow {
+                        self.waiting_for = self.volume_name().into();
+                    }
+                    if self.in_trash {
+                        self.ask_trash_info(cx);
+                    }
                     level.listing
                 } else {
                     crate::columns::watch(dir.clone(), self.show_hidden, me.clone())
@@ -1455,13 +1461,16 @@ impl Render for Tab {
             self.redraw_rows(cx);
         }
         let target = self.focus_target();
-        let was = std::mem::replace(&mut self.focus_shown, target);
+        let (was, listed) = std::mem::replace(&mut self.focus_shown, (target, self.generation));
         if let Some(id) = self.focus_next.take() {
             window.focus(id);
-        } else if was != target && was != crate::results::TABLE && target != crate::results::TABLE {
-            // Another view, or a folder that failed, emptied or answered, put another list in
-            // place of the one with the keys; a field holding them (the picker's name) keeps
-            // them. The results come and go as the search field is typed in, which keeps them;
+        } else if (was, listed) != (target, self.generation)
+            && was != crate::results::TABLE
+            && target != crate::results::TABLE
+        {
+            // Another view, another folder (the columns mount its list in another column), or
+            // one that failed, emptied or answered, put another list in place of the one with
+            // the keys; a field holding them (the picker's name) keeps them. The results come and go as the search field is typed in, which keeps them;
             // the window moves them there and back itself.
             window.focus_if_lost(target);
         }
@@ -2060,7 +2069,8 @@ impl Tab {
                 let fresh = ListState::new(cx).estimated_row_height(px(self.row_size().height));
                 let mut list = std::mem::replace(&mut self.extras.columns.current, fresh);
                 list.invalidate_all(cx);
-                let old = crate::columns::Level {
+                let filtered = self.visible.len() < self.total();
+                let mut old = crate::columns::Level {
                     dir: from.into(),
                     entries: std::mem::take(&mut self.entries),
                     index: std::mem::take(&mut self.index),
@@ -2069,6 +2079,9 @@ impl Tab {
                     load: self.load.clone(),
                     on_path: self.cursor,
                 };
+                if filtered {
+                    old.unfilter(self.show_hidden, self.sort(), cx);
+                }
                 self.extras.columns.exchange(dest, old)
             }
             _ => None,

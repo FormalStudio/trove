@@ -8002,6 +8002,8 @@ dependencies = [
  "jiff",
  "mime_guess",
  "nd",
+ "nd-backend-gpui",
+ "nd-gpui",
  "nd-test",
  "ndshell",
  "notify",

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use nd::core::NodeId;
 use nd::prelude::*;
 use trove_fs::{Change, Entry, EntryId, EntryKind, IdMap, ListEvent, ListOptions, Listing, SortOrder};
 
@@ -41,6 +42,8 @@ pub struct Columns {
     /// change scrolls the end of the row into view.
     shown: Option<(PathBuf, Option<PathBuf>, Option<PathBuf>)>,
     reveal: Reveal,
+    /// The row as last laid out: its node, another one each time the view mounts, and its width.
+    row: Option<(NodeId, f32)>,
 }
 
 /// A scroll to the end of the row, in two frames: the first lays the new column out, and nd
@@ -50,11 +53,12 @@ pub struct Columns {
 struct Reveal {
     turn: usize,
     laid_out: bool,
+    done: bool,
 }
 
 impl Reveal {
     fn again(&mut self) {
-        *self = Self { turn: self.turn + 1, laid_out: false };
+        *self = Self { turn: self.turn + 1, laid_out: false, done: false };
     }
 }
 
@@ -78,6 +82,7 @@ impl Columns {
             preview: None,
             shown: None,
             reveal: Reveal::default(),
+            row: None,
         }
     }
 
@@ -106,6 +111,19 @@ impl Columns {
         let e = level.entries.get(*level.index.get(&id)?)?;
         let is_dir = e.is_dir() || matches!(e.kind, EntryKind::Symlink { .. }) && e.meta.is_none();
         Some((e.path_in(dir), is_dir))
+    }
+
+    /// The row was laid out as `node`, `width` wide, with the last column's end at `end` of it.
+    /// True to scroll that end back into view: a new width leaves it there if it was there, and
+    /// leaves a row scrolled back to an earlier column where it is.
+    fn resized(&mut self, node: Option<NodeId>, width: f32, end: Option<f32>) -> bool {
+        let was = std::mem::replace(&mut self.row, node.map(|n| (n, width)));
+        let scrolled_back =
+            self.reveal.done && was.is_some_and(|(n, was)| Some(n) == node && end.is_some_and(|end| end > was + 1.));
+        if !scrolled_back {
+            self.reveal.again();
+        }
+        !scrolled_back
     }
 
     fn level_mut(&mut self, dir: &Path) -> Option<&mut Level> {
@@ -211,6 +229,9 @@ impl Level {
                             self.entries.push(e);
                         }
                     }
+                    if self.load == Load::Slow {
+                        self.load = Load::Loading;
+                    }
                 }
                 ListEvent::Meta(metas) => {
                     for (id, meta) in metas {
@@ -245,6 +266,7 @@ impl Level {
                 ListEvent::Complete => self.load = Load::Complete,
                 ListEvent::Listed { .. } => self.load = Load::Listed,
                 ListEvent::Error(e) => self.load = Load::Failed(e),
+                ListEvent::Slow if self.entries.is_empty() => self.load = Load::Slow,
                 ListEvent::Slow => {}
             }
         }
@@ -257,6 +279,15 @@ impl Level {
         let keys: Vec<EntryId> = self.entries.iter().filter(|e| show_hidden || !e.hidden).map(|e| e.id).collect();
         self.list.set_items(keys, cx);
         self.reveal_path(cx);
+    }
+
+    /// Shows the entries a search or the picker's file type hid while this was the tab's own
+    /// folder, keeping the one on the path in view.
+    pub(crate) fn unfilter(&mut self, show_hidden: bool, sort: SortOrder, cx: &mut App) {
+        self.order(show_hidden, sort, cx);
+        if let Some(id) = self.on_path {
+            self.list.scroll_to(id, Align::Nearest, px(0.), cx);
+        }
     }
 
     fn reveal_path(&mut self, cx: &mut App) {
@@ -464,6 +495,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         format!("column-box-{}", depth + usize::from(tab.extras.columns.child.is_some()))
     };
     let reveal = tab.extras.columns.reveal;
+    let row_end = end.clone();
     let (laid, resized_row) = (me.clone(), me.clone());
     // Mounted anew for each frame waited on: its size report says that frame is laid out.
     let marker = div()
@@ -474,7 +506,12 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
             window.scroll_into_view(cx, &end);
             let _ = laid.update(cx, |t, cx| {
                 let now = &mut t.extras.columns.reveal;
-                if *now == reveal && !now.laid_out {
+                if *now != reveal {
+                    return;
+                }
+                if now.laid_out {
+                    now.done = true;
+                } else {
                     now.laid_out = true;
                     cx.notify();
                 }
@@ -568,10 +605,16 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     }
     h_flex()
         .id("columns")
-        .on_resize(move |_, _, cx| {
+        .on_resize(move |r, window, cx| {
+            let node = |id: &str| cx.node_with_id(window.id(), id).map(|(node, _)| node);
+            let bounds = |node: Option<NodeId>| cx.backend().probe(node?).bounds;
+            let row = node("columns");
+            let end =
+                bounds(node(&row_end)).zip(bounds(row)).map(|(end, row)| end.origin.x + end.size.width - row.origin.x);
             let _ = resized_row.update(cx, |t, cx| {
-                t.extras.columns.reveal.again();
-                cx.notify();
+                if t.extras.columns.resized(row, r.width, end) {
+                    cx.notify();
+                }
             });
         })
         .when(tab.renaming().is_none(), |d| d.key_context(COLUMNS))
@@ -594,5 +637,40 @@ impl Tab {
 
     pub fn column_view(&self) -> &Columns {
         &self.extras.columns
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use nd::test::{Size, TestApp, by_test_id};
+
+    #[test]
+    fn a_stalled_folder_still_says_it_waits_once_entered() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = crate::demo_root_in(dir.path());
+        std::fs::create_dir_all(home.join("Mounts/Stalled")).unwrap();
+        let start = home.join("Mounts");
+        let mut cx = TestApp::new();
+        let window = cx.open_window(Size { width: 1200., height: 800. }, |window, cx| {
+            crate::init(cx);
+            cx.new(|cx| crate::Root::new(crate::Start::Path(start), window, cx))
+        });
+        let tab = window.root().read(&cx).active_tab().clone();
+        window.root().update(&mut cx, |r, cx| r.drain(Duration::from_secs(5), cx));
+        tab.update(&mut cx, |t, cx| {
+            t.set_view(crate::View::Columns, cx);
+            t.select_names(&["Stalled"], cx);
+        });
+        cx.run_until_idle();
+        tab.update(&mut cx, |t, cx| {
+            let rx = t.extras.columns.child.as_ref().expect("a column for it").listing.events.clone();
+            assert!(t.receive_listing(&rx, vec![ListEvent::Slow], cx));
+            step(t, 1, cx);
+        });
+        cx.run_until_idle();
+        let waiting = by_test_id(&mut cx, window.id(), "waiting").expect("the waiting line");
+        assert!(waiting.name.starts_with("Waiting for ") && waiting.name.len() > "Waiting for \u{2026}".len());
     }
 }

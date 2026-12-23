@@ -503,3 +503,23 @@ fn opening_a_column_reveals_it_on_the_frame_after_its_layout() {
         h.act(MoveRight);
     }
 }
+
+#[test]
+fn a_trashed_folder_left_in_the_columns_keeps_the_trash_details() {
+    let trash = ".local/share/Trash";
+    let mut h = Harness::with(|home| {
+        fs::create_dir_all(home.join(trash).join("files/Old/Inside")).unwrap();
+        fs::create_dir_all(home.join(trash).join("info")).unwrap();
+        let info = "[Trash Info]\nPath=/old/place/Old\nDeletionDate=2026-01-02T03:04:05\n";
+        fs::write(home.join(trash).join("info/Old.trashinfo"), info).unwrap();
+    });
+    h.go(&format!("{trash}/files"));
+    let known = |h: &Harness| h.tab().read(&h.cx).trash_info("Old").is_some();
+    assert!(known(&h));
+    h.act(ColumnsView);
+    h.select(&["Old"]);
+    h.act(MoveRight);
+    h.act(MoveLeft);
+    h.act(ListView);
+    assert!(known(&h), "the listing kept by its column has its details read again");
+}

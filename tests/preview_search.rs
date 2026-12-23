@@ -494,3 +494,21 @@ fn the_status_line_counts_results_while_they_show() {
     let drawn = line.name.clone();
     assert_eq!(drawn, format!("{found} results \u{b7} 1 selected"), "{}", h.snapshot());
 }
+
+#[test]
+fn a_folder_left_for_one_of_its_matches_shows_whole_in_its_column() {
+    let mut h = Harness::at(look());
+    h.act(ColumnsView);
+    let all = h.tab().read(&h.cx).total();
+    h.search("b");
+    let matches = h.tab().read(&h.cx).visible().len();
+    assert!(matches < all, "{matches} of {all}");
+    h.select(&["sub"]);
+    h.act(MoveRight);
+    assert_eq!(h.location(), Location::Dir(look().join("sub")));
+    let window = h.window.id();
+    let node = by_test_id(&mut h.cx, window, "column-1").expect("the column of the folder left").id;
+    let props = h.cx.backend().props(node).unwrap();
+    let handle = props.downcast_ref::<nd::virtual_list::ListProps>().unwrap().handle.clone();
+    assert_eq!(handle.0.borrow().ids().len(), all);
+}
