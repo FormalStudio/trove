@@ -67,6 +67,8 @@ struct Chrome {
     can_back: bool,
     can_forward: bool,
     view: View,
+    /// Results leave the preview less room than the columns do.
+    results: bool,
 }
 
 /// A closed tab as Reopen closed tab brings it back, where it stood in the strip.
@@ -399,6 +401,7 @@ impl Root {
             can_back: tab.can_go_back(),
             can_forward: tab.can_go_forward(),
             view: tab.view(),
+            results: tab.showing_results(),
         };
         if self.chrome.as_ref() == Some(&chrome) {
             return;
@@ -834,7 +837,8 @@ impl Root {
 
     fn preview_fits(&self, cx: &App) -> bool {
         if self.in_columns(cx) {
-            return crate::columns::preview_fits(self.beside_sidebar_w());
+            let results = self.active_tab().read(cx).showing_results();
+            return crate::columns::preview_fits(self.beside_sidebar_w(), results);
         }
         !crate::theme::adwaita() || self.beside_sidebar_w() >= crate::preview::PANE_MIN + ADWAITA_CONTENT_MIN
     }

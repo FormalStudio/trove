@@ -492,9 +492,9 @@ fn preview_of(tab: &mut Tab, item: Option<Item>, cx: &mut Context<Tab>) -> Optio
 }
 
 /// Whether a row `room` wide has any for the preview beside the active column, which stays in
-/// view whole.
-pub fn preview_fits(room: f32) -> bool {
-    room >= COLUMN_W + PREVIEW_LEAST
+/// view whole, or beside the search results in the columns' place.
+pub fn preview_fits(room: f32, results: bool) -> bool {
+    room >= if results { RESULTS_MIN + PREVIEW_MIN } else { COLUMN_W + PREVIEW_LEAST }
 }
 
 fn preview_column(preview: &Entity<Preview>) -> Div {
@@ -515,7 +515,7 @@ fn preview_column(preview: &Entity<Preview>) -> Div {
 /// The search results in place of the columns, which keep the preview as the last column where
 /// it leaves the results room.
 pub fn render_results(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
-    let room = tab.extras.columns.show_preview && width >= PREVIEW_MIN + RESULTS_MIN;
+    let room = tab.extras.columns.show_preview && preview_fits(tab.extras.columns.room, true);
     let item = if room { crate::preview::selection(tab) } else { Vec::new() };
     let preview = preview_of(tab, <[Item; 1]>::try_from(item).ok().map(|[item]| item), cx);
     let width = if preview.is_some() { width - PREVIEW_MIN } else { width };
@@ -537,7 +537,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
 
     let file_path = tab
         .cursor()
-        .filter(|_| tab.extras.columns.show_preview && preview_fits(tab.extras.columns.room))
+        .filter(|_| tab.extras.columns.show_preview && preview_fits(tab.extras.columns.room, false))
         .filter(|_| tab.selected().len() == 1)
         .filter(|id| !tab.is_folder(id))
         .and_then(|id| tab.path_of(&id));

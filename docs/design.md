@@ -349,7 +349,8 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
   in Finder, and takes what the active column leaves it, down to 220. Under that it goes, and
   Ctrl+I opens Quick Look. The preview pane never shows here. The preview button starts off in
   the list and the grid. Once pressed, its state is remembered, carries over between views and
-  goes along to a new window. Search results keep that column while 360 remain for them.
+  goes along to a new window. Search results keep that column
+  while 360 remain for them beside its 280. Under that it goes the same way.
 - Preview pane: the selection's preview and its info, loaded 60 ms after the selection settles;
   several selected show their count and total size. Space opens Quick Look (a window of
   its own, sized to the same content larger, with "Open with <app>" in its header bar; arrows

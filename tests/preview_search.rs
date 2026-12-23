@@ -265,6 +265,36 @@ fn results_over_the_columns_keep_the_preview_in_the_last_column() {
 }
 
 #[test]
+fn results_too_narrow_for_the_preview_hand_its_button_to_quick_look() {
+    let mut h = Harness::at(look());
+    let window = h.window.id();
+    let sidebar = h.root().read(&h.cx).widths().0;
+    h.act(ColumnsView);
+    for room in [440., 639.] {
+        h.cx.resize_window(window, Size { width: sidebar + room, height: 700. });
+        h.settle();
+        h.select(&["photo.png"]);
+        assert!(h.has("column-preview") && h.has("preview-toggle"), "the columns have room at {room}");
+
+        h.search("draft");
+        h.act(FocusResults);
+        assert!(!h.has("column-preview"), "the results have none at {room}");
+        assert!(!h.has("preview-toggle"), "nor a button for it at {room}");
+        h.act(TogglePreview);
+        assert!(h.quicklook().read(&h.cx).is_open(), "Ctrl+I opens Quick Look at {room}");
+        assert_eq!(h.root().read(&h.cx).preview_choice(), None, "and chooses nothing");
+        h.act(TogglePreview);
+        h.act(ClearSearch);
+        assert!(h.has("preview-toggle"), "the columns get the button back at {room}");
+    }
+    h.search("draft");
+    h.act(FocusResults);
+    h.cx.resize_window(window, Size { width: sidebar + 640., height: 700. });
+    h.settle();
+    assert!(h.has("column-preview") && h.has("preview-toggle"), "both fit from 640");
+}
+
+#[test]
 fn a_hidden_pane_loads_nothing() {
     let mut h = Harness::at(look());
     h.select(&["photo.png"]);
