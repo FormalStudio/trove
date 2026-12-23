@@ -368,7 +368,9 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
   Date deleted from `.trashinfo`, under a banner with Empty Trash. An open menu never changes,
   so one with Open with opens once its apps are looked up, or without them after 500 ms. Any
   press, newer menu or tab switch before then drops it. The files' menu acts on the items it
-  opened on.
+  opened on. Open with shows each app's own icon, the default app under its heading and the
+  others under Recommended apps. No other menu has icons, as in GNOME Files. Sort, order and
+  view are radio items.
 - Drag and drop: rows and tiles onto folders, breadcrumb segments and the folder shown; one
   file system moves, another copies; Ctrl held copies and Shift held moves. Files dropped from
   other apps land in the folder shown.

@@ -10,7 +10,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use nd::components::services::{AlertCallback, Chrome, ChromeServices, OpenCallback, SaveCallback};
-use nd::components::{Alert, AlertResponse, ContextMenu, ContextMenuRequested, Menu, MenuItem, OpenDialog, SaveDialog};
+use nd::components::{
+    Alert, AlertResponse, ContextMenu, ContextMenuRequested, Menu, MenuImage, MenuItem, OpenDialog, SaveDialog,
+};
 use nd::core::{NodeId, WindowId};
 use nd::prelude::*;
 use nd::test::{Size, TestApp, by_test_id};
@@ -37,13 +39,16 @@ impl ChromeServices for Platform {
     }
 }
 
-/// The entries under "Open with", a disabled one in parentheses.
+/// The entries under "Open with": a heading behind `#`, an app with its icon in brackets, a disabled
+/// entry in parentheses.
 fn open_with(menu: &ContextMenu) -> Vec<String> {
     let apps = menu.items.iter().find_map(|item| match item {
         MenuItem::Submenu(m) if &*m.title == "Open with" => Some(m),
         _ => None,
     });
     let entries = apps.expect("Open with").items.iter().filter_map(|item| match item {
+        MenuItem::Heading(label) => Some(format!("# {label}")),
+        MenuItem::Action { label, image: Some(MenuImage::App(icon)), .. } => Some(format!("{label} [{icon}]")),
         MenuItem::Action { label, enabled: true, .. } => Some(label.to_string()),
         MenuItem::Action { label, .. } => Some(format!("({label})")),
         _ => None,
@@ -56,8 +61,9 @@ fn the_first_menu_on_a_file_lists_its_apps() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let apps = dir.path().join("share/applications");
     fs::create_dir_all(&apps).unwrap();
-    for (id, name) in [("edit", "Edit"), ("write", "Write")] {
-        let entry = format!("[Desktop Entry]\nType=Application\nName={name}\nExec={id} %f\nMimeType=text/plain;\n");
+    for (id, name, icon) in [("edit", "Edit", ""), ("write", "Write", "Icon=org.example.Write\n")] {
+        let entry =
+            format!("[Desktop Entry]\nType=Application\nName={name}\nExec={id} %f\n{icon}MimeType=text/plain;\n");
         fs::write(apps.join(format!("{id}.desktop")), entry).unwrap();
     }
     fs::write(apps.join("mimeapps.list"), "[Default Applications]\ntext/plain=write.desktop\n").unwrap();
@@ -89,8 +95,8 @@ fn the_first_menu_on_a_file_lists_its_apps() {
     };
     settle(&mut cx);
 
-    for (file, want) in [("notes.txt", vec!["Write (default)", "Edit"]), ("thing.zzz", vec!["(No apps for this type)"])]
-    {
+    let apps = vec!["# Default app", "Write [org.example.Write]", "# Recommended apps", "Edit []"];
+    for (file, want) in [("notes.txt", apps), ("thing.zzz", vec!["(No apps for this type)"])] {
         let node = by_test_id(&mut cx, window.id(), &trove::row_id(file)).expect(file).id;
         cx.emit(node, ContextMenuRequested { node, x: 4., y: 4. });
         settle(&mut cx);

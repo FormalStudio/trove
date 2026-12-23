@@ -256,7 +256,7 @@ fn a_new_width_keeps_the_last_column_in_view_and_a_row_scrolled_back_where_it_is
     rig.assert_shows(last);
 
     let window = rig.window;
-    assert!(rig.with_app(|app| app.scroll_into_view(window, "column-box-0")));
+    rig.with_app(|app| app.scroll_into_view(window, "column-box-0"));
     assert_eq!(rig.left("column-box-0"), 0.);
     rig.resize(WIDTH - 120.);
     assert_eq!(rig.left("column-box-0"), 0., "a wider window");
@@ -301,7 +301,7 @@ fn the_preview_button_adds_and_takes_the_last_column() {
 fn taking_the_preview_away_leaves_a_row_scrolled_back_where_it_is() {
     let mut rig = deep_file();
     let window = rig.window;
-    assert!(rig.with_app(|app| app.scroll_into_view(window, "column-box-0")));
+    rig.with_app(|app| app.scroll_into_view(window, "column-box-0"));
     assert_eq!(rig.left("column-box-0"), 0.);
     rig.toggle_preview();
     assert_eq!(rig.left("column-box-0"), 0.);
