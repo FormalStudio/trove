@@ -150,6 +150,7 @@ fn here() -> Here {
         view: View::List,
         in_trash: false,
         recent: false,
+        column: None,
     }
 }
 

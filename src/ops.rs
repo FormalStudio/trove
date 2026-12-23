@@ -422,6 +422,25 @@ fn verb(op: &Op) -> &'static str {
     }
 }
 
+/// Asks before something is deleted or replaced and runs `then` once `action` is chosen. Cancel is
+/// first, which makes it the button Return presses.
+pub fn confirm(
+    cx: &mut App,
+    window: WindowId,
+    title: impl Into<SharedString>,
+    message: Option<&'static str>,
+    action: &'static str,
+    then: impl FnOnce(&mut App) + 'static,
+) {
+    let mut alert = Alert::new(title).style(AlertStyle::Warning).cancel("Cancel").destructive(action);
+    alert.message = message.map(Into::into);
+    nd::chrome::alert(cx, window, alert, move |answer, cx| {
+        if answer.0 == 1 {
+            then(cx);
+        }
+    });
+}
+
 /// A trash refused on a volume with no trash: asks before deleting what is still there.
 fn offer_delete(cx: &mut App, origin: Origin, paths: Vec<PathBuf>) {
     let jobs = jobs(cx);
@@ -434,13 +453,8 @@ fn offer_delete(cx: &mut App, origin: Origin, paths: Vec<PathBuf>) {
             }
             let title = format!("{} can\u{2019}t be moved to Trash", describe(&left));
             let message = "This volume has no Trash. Delete permanently? This can\u{2019}t be undone.";
-            let mut alert = Alert::confirm(title, "Delete permanently");
-            alert.message = Some(message.into());
-            let window = origin.window;
-            nd::chrome::alert(cx, window, alert, move |r, cx| {
-                if r.0 == 0 {
-                    submit(cx, origin, Op::Delete { paths: left });
-                }
+            confirm(cx, origin.window, title, Some(message), "Delete permanently", move |cx| {
+                submit(cx, origin, Op::Delete { paths: left });
             });
         },
     );

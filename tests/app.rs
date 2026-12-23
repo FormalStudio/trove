@@ -477,6 +477,10 @@ mod picking {
 
     use super::*;
 
+    /// The buttons of a confirmation, in order.
+    const CANCEL: usize = 0;
+    const GO_AHEAD: usize = 1;
+
     /// A platform that keeps each alert's title and answers when the test says.
     #[derive(Default)]
     struct Alerts {
@@ -622,7 +626,7 @@ mod picking {
         assert_eq!((p.name().as_str(), p.outcome().len()), ("Return.pdf", 0), "the name stays, nothing is saved yet");
         p.h.act(PickAccept);
         assert_eq!(p.alerts.shown.borrow().as_slice(), ["\u{201c}Return.pdf\u{201d} already exists. Replace it?"]);
-        p.answer_alert(0);
+        p.answer_alert(GO_AHEAD);
         assert_eq!(p.picked(), [uri("Documents/Taxes 2025/Return.pdf")]);
 
         let mut p = Picking::new(request.clone());
@@ -631,7 +635,7 @@ mod picking {
         p.h.act(PickAccept);
         assert_eq!(p.h.location(), Location::Dir(Harness::demo("")));
         assert_eq!(p.alerts.shown.borrow().len(), 1, "a parent folder's file asks too");
-        p.answer_alert(1);
+        p.answer_alert(CANCEL);
         assert!(p.outcome().is_empty());
 
         let mut p = Picking::new(request);
@@ -754,12 +758,12 @@ mod picking {
         assert!(p.outcome().is_empty(), "nothing is returned before the answer");
         assert_eq!(p.alerts.shown.borrow().as_slice(), ["\u{201c}chapter1.md\u{201d} already exists. Replace it?"]);
         let keep = p.alerts.pending.borrow_mut().remove(0);
-        keep(AlertResponse(1), &mut p.h.cx);
+        keep(AlertResponse(CANCEL), &mut p.h.cx);
         p.h.settle();
         assert!(p.outcome().is_empty(), "Cancel in the alert keeps the picker open");
         p.h.act(PickAccept);
         let replace = p.alerts.pending.borrow_mut().remove(0);
-        replace(AlertResponse(0), &mut p.h.cx);
+        replace(AlertResponse(GO_AHEAD), &mut p.h.cx);
         p.h.settle();
         assert_eq!(p.picked(), [uri("Documents/chapter1.md")]);
     }

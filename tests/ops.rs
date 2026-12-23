@@ -2,7 +2,7 @@
 
 //! Tier 1: file operations through the window, on `TestBackend`, each test on its own copy of
 //! the demo fixture in a temp dir under the target folder. A fake platform keeps the context
-//! menus it was asked to show and answers alerts with their first button.
+//! menus it was asked to show and answers alerts with the button that goes ahead.
 
 use std::cell::RefCell;
 use std::fs;
@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use nd::components::services::{AlertCallback, Chrome, ChromeServices, OpenCallback, SaveCallback};
 use nd::components::{
-    Alert, AlertResponse, ContextMenu, ContextMenuRequested, Menu, MenuItem, OpenDialog, SaveDialog,
+    Alert, AlertResponse, ButtonRole, ContextMenu, ContextMenuRequested, Menu, MenuItem, OpenDialog, SaveDialog,
     SourceMenuRequested, TabMenuRequested, TextCancelled, TextEditingEnded,
 };
 use nd::core::{NodeId, WindowId};
@@ -51,7 +51,11 @@ impl ChromeServices for Platform {
     }
     fn alert(&self, cx: &mut App, _: WindowId, alert: Alert, done: AlertCallback) {
         self.alerts.borrow_mut().push(alert.title.to_string());
-        done(AlertResponse(0), cx);
+        let destructive = alert.buttons.iter().position(|b| b.role == ButtonRole::Destructive);
+        if destructive.is_some() {
+            assert_eq!(alert.buttons[0].role, ButtonRole::Cancel, "Return cancels {:?}", alert.title);
+        }
+        done(AlertResponse(destructive.unwrap_or(0)), cx);
     }
     fn open_dialog(&self, cx: &mut App, _: WindowId, _: OpenDialog, done: OpenCallback) {
         done(None, cx);
@@ -537,6 +541,24 @@ fn the_empty_space_menu_offers_new_items_and_view_options() {
         "Properties\u{2026}",
     ];
     assert_eq!(menu, want, "{menu:?}");
+}
+
+#[test]
+fn the_trash_menu_ends_on_empty_trash() {
+    let mut h = Harness::new(&["old.txt"]);
+    h.select(&["old.txt"]);
+    h.act(Trash);
+    let trash = h.home.join(".local/share/Trash/files");
+    h.go(&trash);
+    let menu = h.menu_on("files");
+    assert_eq!(
+        menu,
+        ["Show hidden files", "Sort by >", "View >", "-", "Properties\u{2026}", "-", "Empty Trash"],
+        "{menu:?}"
+    );
+    h.act(EmptyTrash);
+    assert_eq!(h.platform.alerts.borrow().as_slice(), ["Empty the Trash?"]);
+    assert_eq!(fs::read_dir(&trash).unwrap().count(), 0, "once chosen, it empties");
 }
 
 #[test]

@@ -126,23 +126,28 @@ fn open_with(t: &Target) -> Menu {
 }
 
 /// What the empty-space menu shows checked.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Here {
     pub show_hidden: bool,
     pub sort: trove_fs::SortOrder,
     pub view: View,
     pub in_trash: bool,
     pub recent: bool,
+    /// What the folder's own commands act on in the menu of a column beside the active one, and
+    /// `None` in the menu of the folder shown.
+    pub column: Option<Items>,
 }
 
 /// The menu on a folder's empty space.
 /// `templates` is the last read of the templates folder, `None` while the first is under way.
 pub fn folder(menu: ContextMenu, h: &Here, templates: Option<&[Node]>) -> ContextMenu {
+    let own = |menu: ContextMenu| match &h.column {
+        Some(items) => on_items(menu, items),
+        None => menu,
+    };
     let mut menu = menu;
-    if h.in_trash {
-        menu = menu.item_destructive("Empty Trash", EmptyTrash).separator();
-    } else if !h.recent {
-        menu = menu
+    if !h.in_trash && !h.recent {
+        let folder = ContextMenu::default()
             .item("New folder", NewFolder)
             .item("New file", NewFile)
             .submenu(from_template(templates))
@@ -151,6 +156,7 @@ pub fn folder(menu: ContextMenu, h: &Here, templates: Option<&[Node]>) -> Contex
             .item("Open in terminal", OpenTerminal)
             .item("Disk usage", DiskUsage)
             .separator();
+        menu.items.extend(own(folder).items);
     }
     let key = |label: &'static str, k: SortKey| MenuItem::action(label, SortBy(k)).checked(h.sort.key == k);
     let sort = Menu::new("Sort by").items([
@@ -170,11 +176,16 @@ pub fn folder(menu: ContextMenu, h: &Here, templates: Option<&[Node]>) -> Contex
         MenuItem::action("Grid", GridView).checked(h.view == View::Grid),
         MenuItem::action("Columns", ColumnsView).checked(h.view == View::Columns),
     ]);
-    let menu = menu
+    let mut menu = menu
         .entry(MenuItem::action("Show hidden files", ToggleHidden).checked(h.show_hidden))
         .submenu(sort)
         .submenu(view);
-    if h.recent { menu } else { menu.separator().item("Properties\u{2026}", Properties) }
+    if h.recent {
+        return menu;
+    }
+    menu.items.extend(own(ContextMenu::default().separator().item("Properties\u{2026}", Properties)).items);
+    // Last, as the keyboard opens a menu on its first item.
+    if h.in_trash { menu.separator().item_destructive("Empty Trash", EmptyTrash) } else { menu }
 }
 
 /// "New from template": the templates folder's files, a subfolder as a submenu of its own.
@@ -287,5 +298,33 @@ mod tests {
         let on: Vec<&OnItems> = buttons.iter().map(|b| b.action.as_any().downcast_ref().unwrap()).collect();
         assert!(on.iter().all(|o| o.items.as_ref().unwrap().paths == items.paths));
         assert!(on[0].action.partial_eq(&Copy) && on[1].action.partial_eq(&Cut));
+    }
+
+    #[test]
+    fn a_columns_menu_acts_on_its_own_folder_and_sets_the_view_for_all() {
+        let tab = TestApp::new().new(|_| ()).entity_id();
+        let folder = Some(PathBuf::from("/a"));
+        let here = Here {
+            show_hidden: false,
+            sort: trove_fs::SortOrder::default(),
+            view: View::Columns,
+            in_trash: false,
+            recent: false,
+            column: Some(Items { tab, paths: Vec::new(), target: None, folder: folder.clone(), in_trash: false }),
+        };
+        let menu = super::folder(ContextMenu::default(), &here, Some(&[]));
+        let own: Vec<&str> = menu
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { label, action, .. } => Some((label, action.as_any().downcast_ref::<OnItems>()?)),
+                _ => None,
+            })
+            .map(|(label, on)| {
+                assert_eq!(on.items.as_ref().unwrap().folder, folder, "{label}");
+                label.as_ref()
+            })
+            .collect();
+        assert_eq!(own, ["New folder", "New file", "Paste", "Open in terminal", "Disk usage", "Properties\u{2026}"]);
     }
 }

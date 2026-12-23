@@ -369,7 +369,10 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
   Date deleted from `.trashinfo`, under a banner with Empty Trash. An open menu never changes,
   so one with Open with opens once its apps are looked up, or without them after 500 ms. Any
   press, newer menu or tab switch before then drops it. The files' menu acts on the items it
-  opened on.
+  opened on, and each column's empty space has the menu of its own folder. None opens while a name
+  is being edited. Empty Trash comes last, away from the item the Menu key starts on.
+- Confirmations (delete, empty the Trash, replace, and the optional one before moving to the
+  Trash) start on Cancel, so Return changes nothing.
 - Drag and drop: rows and tiles onto folders, breadcrumb segments and the folder shown; one
   file system moves, another copies; Ctrl held copies and Shift held moves. Files dropped from
   other apps land in the folder shown.

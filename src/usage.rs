@@ -377,10 +377,7 @@ impl UsageView {
         }
         let title = format!("Move \u{201c}{}\u{201d} to the Trash?", ops::name_of(&path));
         let me = cx.weak_entity();
-        nd::chrome::alert(cx, self.window, Alert::confirm(title, "Move to Trash"), move |res, cx| {
-            if res.0 != 0 {
-                return;
-            }
+        ops::confirm(cx, self.window, title, None, "Move to Trash", move |cx| {
             let _ = me.update(cx, |this, cx| this.trash(path, cx));
         });
     }

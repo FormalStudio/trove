@@ -70,7 +70,7 @@ pub struct Items {
     pub paths: Vec<PathBuf>,
     /// The one to open or rename: the cursor's, else the first.
     pub target: Option<Item>,
-    /// The one folder selected, with nothing else.
+    /// The one folder selected, with nothing else, or the folder of the column the menu opened on.
     pub folder: Option<PathBuf>,
     pub in_trash: bool,
 }
@@ -209,7 +209,7 @@ pub struct CopyPathOf(pub PathBuf);
 /// A context no element has: its bindings run nothing.
 const MENU_TEXT: &str = "MenuText";
 
-/// The files' menu shows the keys of the commands it wraps in [`OnItems`].
+/// A menu shows the keys of the commands it wraps in [`OnItems`].
 fn menu_texts() -> Vec<KeyBinding> {
     fn text(key: &'static str, action: impl Action) -> KeyBinding {
         KeyBinding::new(key, OnItems { items: None, action: Box::new(action) }, Some(MENU_TEXT))
@@ -226,6 +226,8 @@ fn menu_texts() -> Vec<KeyBinding> {
         text("secondary-backspace", Restore),
         text("f2", Rename),
         text("secondary-d", Duplicate),
+        text("secondary-v", Paste),
+        text("secondary-shift-n", NewFolder),
     ];
     if crate::theme::adwaita() {
         texts.push(text("alt-enter", Properties));

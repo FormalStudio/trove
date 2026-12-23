@@ -101,6 +101,11 @@ impl Columns {
         self.level(dir).map(|l| l.entries.iter().map(|e| e.name.to_string()).collect()).unwrap_or_default()
     }
 
+    /// Whether `dir` has a column beside the active one.
+    pub(crate) fn has(&self, dir: &Path) -> bool {
+        self.level(dir).is_some()
+    }
+
     fn level(&self, dir: &Path) -> Option<&Level> {
         self.levels.iter().chain(self.child.as_ref()).find(|l| &*l.dir == dir)
     }
@@ -559,7 +564,10 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
             .border_r_1()
             .border_color(separator)
             .child(content)
-            .into_any_element()
+    };
+    let beside = |index: usize, level: &Level, content: AnyElement| {
+        let menu = crate::tab::folder_menu(me.clone(), Some(level.dir.clone()));
+        column(index, content).context_menu(menu).into_any_element()
     };
     let level_list = |level: &Level, id: &str, me: WeakEntity<Tab>, cx: &Context<Tab>| {
         let dir = level.dir.clone();
@@ -597,15 +605,15 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     let mut row_items: Vec<AnyElement> = Vec::new();
     for (i, level) in tab.extras.columns.levels.iter().enumerate() {
         let id = format!("column-{i}");
-        row_items.push(column(i, level_list(level, &id, me.clone(), cx)));
+        row_items.push(beside(i, level, level_list(level, &id, me.clone(), cx)));
     }
     let current = list(CURRENT, &tab.extras.columns.current, cx.processor(Tab::current_row))
         .inset()
         .estimated_row_height(px(tab.row_size().height));
     let current = tab.file_list(current, &tab.extras.columns.current, cx).into_any_element();
-    row_items.push(column(depth, current));
+    row_items.push(column(depth, current).into_any_element());
     if let Some(child) = &tab.extras.columns.child {
-        row_items.push(column(depth + 1, level_list(child, NEXT, me.clone(), cx)));
+        row_items.push(beside(depth + 1, child, level_list(child, NEXT, me.clone(), cx)));
     }
     if let Some(preview) = preview {
         let least = PREVIEW_MIN.min(tab.extras.columns.room - COLUMN_W);

@@ -1594,12 +1594,20 @@ impl Render for Tab {
                     }
                 }
             })
-            .context_menu(move |m, window, cx| {
-                let Some(here) = menu.update(cx, |t, cx| t.here(window, cx)) else { return m };
-                menus::folder(m, &here, crate::templates::cached().as_deref().map(Vec::as_slice))
-            })
+            .context_menu(folder_menu(menu, None))
             .children(banner)
             .child(div().flex_1().min_h_0().child(body))
+    }
+}
+
+/// The menu of the folder `tab` shows, or of its column of `column`.
+pub(crate) fn folder_menu(
+    tab: WeakEntity<Tab>,
+    column: Option<std::sync::Arc<Path>>,
+) -> impl Fn(ContextMenu, &mut Window, &mut App) -> ContextMenu {
+    move |menu, _, cx| match tab.update(cx, |t, cx| t.here(column.as_deref(), cx)) {
+        Some(Some(here)) => menus::folder(menu, &here, crate::templates::cached().as_deref().map(Vec::as_slice)),
+        _ => menu,
     }
 }
 
@@ -1778,22 +1786,41 @@ impl Tab {
         self.front = front;
     }
 
-    /// A right click on empty space clears the selection and shows the folder's menu.
-    fn here(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> menus::Here {
+    /// What the folder's menu shows, or that of the column of `column`. The first clears the
+    /// selection. `None` while a name is being edited: no menu then, and the name stays as typed.
+    fn here(&mut self, column: Option<&Path>, cx: &mut Context<Self>) -> Option<menus::Here> {
+        if self.renaming.is_some() {
+            return None;
+        }
         crate::presses::take_turn(cx);
-        self.commit_rename(cx);
         crate::templates::refresh(cx);
-        if !self.selected().is_empty() {
+        if column.is_none() && !self.selected().is_empty() {
             self.list_state_mut().set_selected(Vec::new(), cx);
             self.cursor = None;
             cx.notify();
         }
-        menus::Here {
+        let in_trash = column.map_or(self.in_trash, |dir| trash::is_trash_files(dir, &self.trash));
+        Some(menus::Here {
             show_hidden: self.show_hidden,
             sort: self.sort(),
             view: self.view,
-            in_trash: self.in_trash,
+            in_trash,
             recent: self.location == Location::Recent,
+            column: column.map(|dir| Items {
+                tab: cx.entity_id(),
+                paths: Vec::new(),
+                target: None,
+                folder: Some(dir.to_path_buf()),
+                in_trash,
+            }),
+        })
+    }
+
+    /// Makes the column of `dir` the active one, as a click in it does.
+    pub(crate) fn enter_column(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view == View::Columns && self.extras.columns.has(dir) {
+            self.retarget(Location::Dir(dir.to_path_buf()), None, cx);
+            window.focus(crate::columns::CURRENT);
         }
     }
 

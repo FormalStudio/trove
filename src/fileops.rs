@@ -39,14 +39,13 @@ pub fn register(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
     let root = on_selection::<AddBookmark>(root, cx);
     let root = on_selection::<DiskUsage>(root, cx);
     let root = on_selection::<Properties>(root, cx);
+    let root = in_folder_shown::<Paste>(root, cx);
+    let root = in_folder_shown::<NewFolder>(root, cx);
+    let root = in_folder_shown::<NewFile>(root, cx);
+    let root = in_folder_shown::<NewFromTemplate>(root, cx);
     root.on_action(cx.listener(|r, OnItems { items, action }: &OnItems, window, cx| {
         if let Some(on) = items {
             run(r, &**action, on, window, cx);
-        }
-    }))
-    .on_action(cx.listener(|r, _: &Paste, _, cx| {
-        if let Some(dest) = here(r, cx) {
-            paste(dest, origin(r, cx), cx);
         }
     }))
     .on_action(cx.listener(|r, _: &Undo, _, cx| {
@@ -56,17 +55,6 @@ pub fn register(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
     .on_action(cx.listener(|r, _: &Redo, _, cx| {
         let o = origin(r, cx);
         ops::redo(cx, o);
-    }))
-    .on_action(cx.listener(|r, _: &NewFolder, _, cx| new_item(r, true, cx)))
-    .on_action(cx.listener(|r, _: &NewFile, _, cx| new_item(r, false, cx)))
-    .on_action(cx.listener(|r, NewFromTemplate(template): &NewFromTemplate, _, cx| {
-        if template.as_os_str().is_empty() {
-            return;
-        }
-        if let Some(parent) = here(r, cx) {
-            let o = origin(r, cx);
-            ops::submit(cx, o, Op::NewFromTemplate { template: template.clone(), parent });
-        }
     }))
     .on_action(cx.listener(|r, OpenTemplatesFolder(dir): &OpenTemplatesFolder, _, cx| {
         let (window, dir) = (r.window_id(), dir.clone());
@@ -128,6 +116,36 @@ fn on_selection<A: Action>(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
     }))
 }
 
+/// `A` from a key, the menu bar or the tab's own menu: puts something in the folder it shows.
+fn in_folder_shown<A: Action>(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
+    root.on_action(cx.listener(|r, action: &A, _, cx| {
+        if let Some(dir) = here(r, cx) {
+            let origin = origin(r, cx);
+            put_in(dir, action, origin, cx);
+        }
+    }))
+}
+
+fn puts_in(action: &dyn std::any::Any) -> bool {
+    action.is::<Paste>() || action.is::<NewFolder>() || action.is::<NewFile>() || action.is::<NewFromTemplate>()
+}
+
+/// Runs one of the actions [`puts_in`] names on `dir`. A new item gets the next free name
+/// ("untitled folder 2") and is already being renamed once it lands.
+fn put_in(dir: PathBuf, action: &dyn std::any::Any, origin: Origin, cx: &mut Context<Root>) {
+    if action.is::<Paste>() {
+        paste(dir, origin, cx);
+    } else if action.is::<NewFolder>() {
+        ops::submit(cx, origin, Op::NewFolder { parent: dir, name: NEW_FOLDER.into() });
+    } else if action.is::<NewFile>() {
+        ops::submit(cx, origin, Op::NewFile { parent: dir, name: NEW_FILE.into() });
+    } else if let Some(NewFromTemplate(template)) = action.downcast_ref()
+        && !template.as_os_str().is_empty()
+    {
+        ops::submit(cx, origin, Op::NewFromTemplate { template: template.clone(), parent: dir });
+    }
+}
+
 /// Runs a command on files on `on`, in the tab it names.
 fn run(r: &mut Root, action: &dyn Action, on: &Items, window: &mut Window, cx: &mut Context<Root>) {
     let Some(tab) = r.tab_of(on.tab) else { return };
@@ -152,9 +170,14 @@ fn run(r: &mut Root, action: &dyn Action, on: &Items, window: &mut Window, cx: &
         }
     } else if action.is::<Properties>() {
         let shown = || tab.read(cx).location().dir().map(Path::to_path_buf);
-        let paths = if some { paths } else { shown().into_iter().collect() };
+        let paths = if some { paths } else { folder.clone().or_else(shown).into_iter().collect() };
         if !paths.is_empty() {
             crate::properties::open(cx, r.window_id(), paths);
+        }
+    } else if puts_in(action) {
+        if let Some(dir) = folder.clone() {
+            tab.update(cx, |t, cx| t.enter_column(&dir, window, cx));
+            put_in(dir, action, origin, cx);
         }
     } else if action.is::<PasteInto>() {
         if let Some(dest) = folder.clone() {
@@ -263,10 +286,8 @@ fn paste(dest: PathBuf, origin: Origin, cx: &mut Context<Root>) {
 fn trash(paths: Vec<PathBuf>, origin: Origin, cx: &mut Context<Root>) {
     if crate::settings::get(cx).confirm_trash {
         let title = format!("Move {} to the Trash?", describe(&paths));
-        nd::chrome::alert(cx, origin.window, Alert::confirm(title, "Move to Trash"), move |res, cx| {
-            if res.0 == 0 {
-                ops::submit(cx, origin, Op::Trash { paths });
-            }
+        ops::confirm(cx, origin.window, title, None, "Move to Trash", move |cx| {
+            ops::submit(cx, origin, Op::Trash { paths });
         });
         return;
     }
@@ -276,37 +297,17 @@ fn trash(paths: Vec<PathBuf>, origin: Origin, cx: &mut Context<Root>) {
 /// Shift+Delete, or Delete in the Trash: asks first, naming the item or the count.
 fn delete(paths: Vec<PathBuf>, origin: Origin, cx: &mut Context<Root>) {
     let title = format!("Delete {} permanently?", describe(&paths));
-    let mut alert = Alert::confirm(title, "Delete");
-    alert.message = Some("This can\u{2019}t be undone.".into());
-    nd::chrome::alert(cx, origin.window, alert, move |res, cx| {
-        if res.0 == 0 {
-            ops::submit(cx, origin, Op::Delete { paths });
-        }
+    ops::confirm(cx, origin.window, title, Some("This can\u{2019}t be undone."), "Delete", move |cx| {
+        ops::submit(cx, origin, Op::Delete { paths });
     });
 }
 
 fn empty_trash(r: &mut Root, cx: &mut Context<Root>) {
     let origin = origin(r, cx);
-    let mut alert = Alert::confirm("Empty the Trash?", "Empty Trash");
-    alert.message = Some("Everything in the Trash is deleted permanently.".into());
-    nd::chrome::alert(cx, origin.window, alert, move |res, cx| {
-        if res.0 == 0 {
-            ops::submit(cx, origin, Op::EmptyTrash);
-        }
+    let message = "Everything in the Trash is deleted permanently.";
+    ops::confirm(cx, origin.window, "Empty the Trash?", Some(message), "Empty Trash", move |cx| {
+        ops::submit(cx, origin, Op::EmptyTrash);
     });
-}
-
-/// Ctrl+Shift+N: "untitled folder" (or the next free "untitled folder 2"), selected and
-/// already being renamed once it lands.
-fn new_item(r: &mut Root, folder: bool, cx: &mut Context<Root>) {
-    let Some(parent) = here(r, cx) else { return };
-    let op = if folder {
-        Op::NewFolder { parent, name: NEW_FOLDER.into() }
-    } else {
-        Op::NewFile { parent, name: NEW_FILE.into() }
-    };
-    let o = origin(r, cx);
-    ops::submit(cx, o, op);
 }
 
 fn open_with(r: &mut Root, id: &str, paths: Vec<PathBuf>, cx: &mut Context<Root>) {

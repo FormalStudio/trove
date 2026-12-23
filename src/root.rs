@@ -1021,13 +1021,10 @@ impl Root {
             Decision::Refuse(title) => nd::chrome::alert(cx, self.window, Alert::new(title), |_, _| {}),
             Decision::Accept(paths) => self.pick_finish(paths, cx),
             Decision::Replace { paths, title } => {
-                let mut alert = Alert::confirm(title, "Replace");
-                alert.message = Some("Replacing overwrites what is there now.".into());
+                let message = "Replacing overwrites what is there now.";
                 let me = self.me();
-                nd::chrome::alert(cx, self.window, alert, move |res, cx| {
-                    if res.0 == 0 {
-                        let _ = me.update(cx, |r, cx| r.pick_finish(paths, cx));
-                    }
+                crate::ops::confirm(cx, self.window, title, Some(message), "Replace", move |cx| {
+                    let _ = me.update(cx, |r, cx| r.pick_finish(paths, cx));
                 });
             }
             Decision::Nothing => {}

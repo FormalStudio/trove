@@ -136,13 +136,44 @@ impl Rig {
     }
 
     fn send_key(&mut self, key: &'static str) {
+        self.key_down(key, false);
+    }
+
+    /// The repeat of a key held down.
+    fn repeat(&mut self, key: &'static str) {
+        self.key_down(key, true);
+        self.settle();
+    }
+
+    fn key_down(&mut self, key: &'static str, is_held: bool) {
         let keystroke = Keystroke::parse(key).unwrap();
         let handle = self.host.window_handle(self.window).unwrap();
         self.cx.update(|cx| {
-            let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+            let event = KeyDownEvent { keystroke, is_held, prefer_character_input: false };
             let _ = handle.update(cx, |_, window, cx| window.dispatch_event(PlatformInput::KeyDown(event), cx));
         });
         self.frames(1);
+    }
+
+    /// Every name under the first `role` shown, itself included.
+    fn names_in(&self, role: Role) -> Option<Vec<String>> {
+        fn first(node: &SemanticNode, role: Role) -> Option<&SemanticNode> {
+            if node.role == role { Some(node) } else { node.children.iter().find_map(|c| first(c, role)) }
+        }
+        fn names(node: &SemanticNode, out: &mut Vec<String>) {
+            out.push(node.name.clone());
+            node.children.iter().for_each(|c| names(c, out));
+        }
+        let tree = self.host.read(|app| app.semantic_window(self.window)).unwrap();
+        let mut out = Vec::new();
+        names(first(&tree.root, role)?, &mut out);
+        Some(out)
+    }
+
+    fn focus(&mut self, id: &'static str) {
+        let window = self.window;
+        self.with_app(|app| app.focus_id(window, id));
+        assert!(self.focused(id), "{id} has the keys");
     }
 
     fn wheel(&mut self, id: &str, dy: f32) {
@@ -369,12 +400,7 @@ fn a_row_too_narrow_for_the_next_column_keeps_the_active_one_whole() {
 fn a_press_drops_a_menu_still_waiting() {
     let mut rig = deep_file();
     let row = trove::row_id("notes.txt");
-    let menu = |rig: &Rig| {
-        fn any(node: &SemanticNode) -> bool {
-            node.role == Role::Menu || node.children.iter().any(any)
-        }
-        any(&rig.host.read(|app| app.semantic_window(rig.window)).unwrap().root)
-    };
+    let menu = |rig: &Rig| rig.names_in(Role::Menu).is_some();
     rig.press(&row, gpui::MouseButton::Right);
     rig.settle();
     assert!(menu(&rig), "left alone, it opens");
@@ -397,13 +423,6 @@ fn a_press_drops_a_menu_still_waiting() {
 /// The Menu key on a selected item that is scrolled out of view shows it and opens its own menu.
 #[test]
 fn the_menu_key_opens_the_menu_of_a_selected_item_out_of_view() {
-    fn menu(node: &SemanticNode) -> Option<&SemanticNode> {
-        if node.role == Role::Menu { Some(node) } else { node.children.iter().find_map(menu) }
-    }
-    fn names(node: &SemanticNode, out: &mut Vec<String>) {
-        out.push(node.name.clone());
-        node.children.iter().for_each(|c| names(c, out));
-    }
     let trash = "../.local/share/Trash";
     let mut rig = Rig::library(|library| {
         for dir in [library.join("Many"), library.join(trash).join("files")] {
@@ -429,13 +448,114 @@ fn the_menu_key_opens_the_menu_of_a_selected_item_out_of_view() {
             rig.wheel(&row, -5000.);
             assert!(rig.node(&last).is_some(), "{at}: scrolled to the end");
             rig.key("menu");
-            let tree = rig.host.read(|app| app.semantic_window(window)).unwrap();
-            let mut shown = Vec::new();
-            names(menu(&tree.root).unwrap_or_else(|| panic!("{at}: no menu")), &mut shown);
+            let shown = rig.names_in(Role::Menu).unwrap_or_else(|| panic!("{at}: no menu"));
             assert!(shown.iter().any(|n| n == its_own), "{at}: {shown:?}");
             assert_eq!(rig.selected(), ["Item 101"], "{at}");
             assert!(rig.node(&last).is_none(), "{at}: scrolled back");
             rig.key("escape");
         }
     }
+}
+
+/// Holding Enter runs through the menu and the question it opens without emptying anything.
+#[test]
+fn enter_held_from_the_menu_key_on_leaves_the_trash_as_it_is() {
+    let mut rig = Rig::library(|library| {
+        let trash = library.join("../.local/share/Trash");
+        fs::create_dir_all(trash.join("files/Keep me")).unwrap();
+        fs::create_dir_all(trash.join("info")).unwrap();
+    });
+    let (bin, window) = (rig.home.join(".local/share/Trash/files"), rig.window);
+    let kept = bin.join("Keep me");
+    let to = bin.clone();
+    rig.with_app(|app| app.dispatch_action(window, &trove::actions::GoTo(to)));
+    rig.with_app(|app| app.dispatch_action(window, &trove::actions::FocusFiles));
+    assert!(rig.selected().is_empty());
+
+    rig.key("menu");
+    let menu = rig.names_in(Role::Menu).expect("the Trash's menu");
+    assert_eq!(menu.last().map(String::as_str), Some("Empty Trash"), "{menu:?}");
+    rig.key("enter");
+    for _ in 0..3 {
+        rig.repeat("enter");
+    }
+    assert!(rig.names_in(Role::Dialog).is_none() && kept.exists());
+    rig.key("escape");
+
+    for answer in ["enter", "space", "escape"] {
+        rig.with_app(|app| app.dispatch_action(window, &trove::actions::EmptyTrash));
+        assert!(rig.names_in(Role::Dialog).is_some(), "it asks");
+        if answer == "enter" {
+            rig.repeat("enter");
+        }
+        rig.key(answer);
+        assert!(kept.exists(), "{answer} keeps what is there");
+        if rig.names_in(Role::Dialog).is_some() {
+            rig.key("escape");
+        }
+    }
+    rig.with_app(|app| app.dispatch_action(window, &trove::actions::EmptyTrash));
+    rig.key("tab");
+    rig.key("enter");
+    assert!(!kept.exists(), "the other button empties it");
+}
+
+#[test]
+fn every_column_has_the_menu_of_its_own_folder() {
+    let mut rig = Rig::library(folders);
+    let (library, window) = (rig.home.join("Library"), rig.window);
+    for (column, folder) in [("column-next", library.join("Album")), ("column-0", rig.home.clone())] {
+        rig.with_tab(|t, cx| t.select_names(&["Album"], cx));
+        rig.focus(column);
+        rig.key("menu");
+        let menu = rig.names_in(Role::Menu).unwrap_or_else(|| panic!("{column}: no menu"));
+        assert!(menu.iter().any(|n| n == "New folder"), "{menu:?}");
+        assert_eq!(rig.selected(), ["Album"], "{column}: the menu leaves the active column as it is");
+        rig.key("enter");
+        let made = folder.join("untitled folder");
+        assert!(made.is_dir(), "{column}: {} is made", made.display());
+        assert!(!library.join("untitled folder").exists(), "{column}");
+        assert_eq!(rig.location(), Location::Dir(folder), "{column}: it takes over, to name what it made");
+        assert_eq!(rig.tab(|t| t.renaming().map(|r| r.original.clone())).as_deref(), Some("untitled folder"));
+        rig.key("escape");
+        let to = library.clone();
+        rig.with_app(|app| app.dispatch_action(window, &trove::actions::GoTo(to)));
+    }
+}
+
+#[test]
+fn a_right_click_in_a_column_pastes_into_its_folder() {
+    let mut rig = Rig::library(|library| {
+        folders(library);
+        fs::write(library.join("notes.txt"), "x").unwrap();
+    });
+    let (library, window) = (rig.home.join("Library"), rig.window);
+    rig.with_tab(|t, cx| t.select_names(&["notes.txt"], cx));
+    rig.with_app(|app| app.dispatch_action(window, &trove::actions::Copy));
+    rig.with_tab(|t, cx| t.select_names(&["Album"], cx));
+    rig.press("column-box-2", gpui::MouseButton::Right);
+    rig.settle();
+    for _ in 0..4 {
+        rig.key("down");
+    }
+    let menu = rig.names_in(Role::Menu).expect("a menu");
+    rig.key("enter");
+    assert!(library.join("Album/notes.txt").is_file(), "{menu:?}");
+    assert_eq!(rig.location(), Location::Dir(library.join("Album")));
+    assert_eq!(rig.selected(), ["notes.txt"]);
+    assert!(rig.focused("files-columns"));
+}
+
+#[test]
+fn the_menu_key_leaves_a_name_being_edited_alone() {
+    let mut rig = Rig::library(folders);
+    rig.with_tab(|t, cx| t.select_names(&["Album"], cx));
+    rig.key("f2");
+    rig.with_tab(|t, cx| t.set_rename_text("Half".into(), cx));
+    rig.key("menu");
+    let menu = rig.names_in(Role::Menu).unwrap_or_default();
+    assert!(!menu.iter().any(|n| n == "New folder"), "{menu:?}");
+    assert_eq!(rig.tab(|t| t.renaming().map(|r| r.text.to_string())).as_deref(), Some("Half"));
+    let library = rig.home.join("Library");
+    assert!(library.join("Album").is_dir() && !library.join("Half").exists());
 }
