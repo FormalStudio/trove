@@ -108,20 +108,22 @@ fn open_with(t: &Target) -> Menu {
     let Some(apps) = crate::ops::apps_for(first) else {
         return menu.item(MenuItem::action("Could not list the apps", OpenWith(String::new())).enabled(false));
     };
-    if apps.is_empty() {
+    if apps.list.is_empty() {
         return menu.item(MenuItem::action("No apps for this type", OpenWith(String::new())).enabled(false));
     }
     let icon = |app: &trove_ops::AppInfo| app.icon.clone().unwrap_or_default();
     let open =
         |app: &trove_ops::AppInfo| MenuItem::action(app.name.clone(), OpenWith(app.id.clone())).app_icon(icon(app));
-    menu = menu.item(MenuItem::heading("Default app")).item(open(&apps[0]));
-    if apps.len() > 1 {
-        menu = menu.item(MenuItem::separator()).item(MenuItem::heading("Recommended apps"));
-        menu = menu.items(apps[1..].iter().map(open));
+    let (default, others) = apps.split();
+    if let Some(app) = default {
+        menu = menu.item(MenuItem::heading("Default app")).item(open(app)).item(MenuItem::separator());
     }
-    if apps.len() > 1 && !crate::env::get().demo {
+    if !others.is_empty() {
+        menu = menu.item(MenuItem::heading("Recommended apps")).items(others.iter().map(open));
+    }
+    if !others.is_empty() && !crate::env::get().demo {
         let mut set = Menu::new("Set as default");
-        for app in &apps[1..] {
+        for app in others {
             set = set.item(MenuItem::action(app.name.clone(), SetDefaultApp(app.id.clone())).app_icon(icon(app)));
         }
         menu = menu.item(MenuItem::separator()).item(MenuItem::submenu(set));

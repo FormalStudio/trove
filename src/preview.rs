@@ -133,7 +133,7 @@ fn run(g: u64, job: Job, out: &flume::Sender<Part>, current: &AtomicU64) {
             let content = crate::thumbs::engine().preview_sized(&path, max_text, thumb);
             let _ = out.send(Part::Content(g, content));
             if quick_look && !stale() {
-                let name = trove_ops::apps_for(&mime).into_iter().next().map(|a| a.name);
+                let name = trove_ops::apps_for(&mime).split().0.map(|a| a.name.clone());
                 let _ = out.send(Part::App(g, name));
             }
         }

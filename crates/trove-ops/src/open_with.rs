@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-pub use crate::desktop::{AppInfo, Env, Registry};
+pub use crate::desktop::{AppInfo, Apps, Env, Registry};
 
 const SNIFF_BYTES: usize = 8192;
 

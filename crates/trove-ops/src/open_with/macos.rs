@@ -6,11 +6,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::AppInfo;
+use super::{AppInfo, Apps};
 use crate::job::io_message;
 
-pub fn apps_for(_mime: &str) -> Vec<AppInfo> {
-    Vec::new()
+pub fn apps_for(_mime: &str) -> Apps {
+    Apps::default()
 }
 
 /// Opens each file with its default app.

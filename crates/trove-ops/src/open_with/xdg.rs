@@ -6,12 +6,12 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::{AppInfo, Env, Registry, mime_of, refresh, registry};
+use super::{AppInfo, Apps, Env, Registry, mime_of, refresh, registry};
 use crate::desktop::{Launch, expand_exec, in_terminal, set_default_text, terminal_in};
 use crate::job::io_message;
 
 /// Apps that can open `mime`, the default first.
-pub fn apps_for(mime: &str) -> Vec<AppInfo> {
+pub fn apps_for(mime: &str) -> Apps {
     registry().apps_for(mime)
 }
 

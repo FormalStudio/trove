@@ -610,7 +610,7 @@ const LOOKUP_LIMIT: Duration = Duration::from_millis(500);
 /// Apps per MIME type, filled off the main thread before a menu that lists them opens.
 #[derive(Default)]
 struct Apps {
-    by_mime: HashMap<String, Vec<trove_ops::AppInfo>>,
+    by_mime: HashMap<String, trove_ops::Apps>,
     mime_of: HashMap<PathBuf, String>,
 }
 
@@ -626,7 +626,7 @@ fn warm_open_with() {
 }
 
 /// The apps [`look_up_apps`] last found for `path`, default first; `None` when it found out nothing.
-pub fn apps_for(path: &Path) -> Option<Vec<trove_ops::AppInfo>> {
+pub fn apps_for(path: &Path) -> Option<trove_ops::Apps> {
     APPS.with(|a| {
         let a = a.borrow();
         a.mime_of.get(path).and_then(|m| a.by_mime.get(m)).cloned()
@@ -647,7 +647,7 @@ pub fn look_up_apps(path: PathBuf, done: impl FnOnce(&mut App) + 'static) {
         let apps = trove_ops::apps_for(&mime);
         (mime, apps)
     };
-    let finish = move |found: Option<(String, Vec<trove_ops::AppInfo>)>, cx: &mut App| {
+    let finish = move |found: Option<(String, trove_ops::Apps)>, cx: &mut App| {
         if let Some((mime, apps)) = found {
             APPS.with(|a| {
                 let mut a = a.borrow_mut();
@@ -686,7 +686,7 @@ pub fn app_by_id(path: &Path, id: &str) -> Option<trove_ops::AppInfo> {
     APPS.with(|a| {
         let a = a.borrow();
         let mime = a.mime_of.get(path)?;
-        a.by_mime.get(mime)?.iter().find(|app| app.id == id).cloned()
+        a.by_mime.get(mime)?.list.iter().find(|app| app.id == id).cloned()
     })
 }
 

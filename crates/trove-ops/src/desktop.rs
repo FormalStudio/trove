@@ -23,6 +23,24 @@ pub struct AppInfo {
     pub desktop_file: Option<PathBuf>,
 }
 
+/// The apps that can open a type.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Apps {
+    pub list: Vec<AppInfo>,
+    /// The first of `list` is the default. False when there is none, or it is one that is not listed.
+    pub default_first: bool,
+}
+
+impl Apps {
+    /// The default, when it is listed, and the others.
+    pub fn split(&self) -> (Option<&AppInfo>, &[AppInfo]) {
+        match self.list.split_first() {
+            Some((first, others)) if self.default_first => (Some(first), others),
+            _ => (None, &self.list),
+        }
+    }
+}
+
 /// Where everything is looked up. Built from the environment in production; tests pass their own.
 #[derive(Clone, Debug)]
 pub struct Env {
@@ -227,22 +245,26 @@ impl Registry {
 
     /// Apps that can open `mime`, default first. NoDisplay, Hidden and entries whose TryExec is
     /// missing are left out.
-    pub fn apps_for(&self, mime: &str) -> Vec<AppInfo> {
+    pub fn apps_for(&self, mime: &str) -> Apps {
         let mut ids = self.ids_for(mime);
         if mime.starts_with("text/") && mime != "text/plain" {
             for id in self.ids_for("text/plain") {
                 push_unique(&mut ids, &id);
             }
         }
-        if let Some(default) = self.default_app(mime).map(|a| a.id.clone()) {
-            ids.retain(|id| *id != default);
-            ids.insert(0, default);
+        let default = self.default_app(mime).map(|a| a.id.clone());
+        if let Some(default) = &default {
+            ids.retain(|id| id != default);
+            ids.insert(0, default.clone());
         }
-        ids.iter()
+        let list: Vec<_> = ids
+            .iter()
             .filter_map(|id| self.by_id.get(id.as_str()).map(|&i| &self.entries[i]))
             .filter(|e| !e.no_display && !e.hidden && e.try_exec.as_deref().is_none_or(|t| self.env.has_tool(t)))
             .map(|e| e.info.clone())
-            .collect()
+            .collect();
+        let default_first = list.first().is_some_and(|app| Some(&app.id) == default.as_ref());
+        Apps { list, default_first }
     }
 }
 

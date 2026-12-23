@@ -66,7 +66,11 @@ fn the_first_menu_on_a_file_lists_its_apps() {
             format!("[Desktop Entry]\nType=Application\nName={name}\nExec={id} %f\n{icon}MimeType=text/plain;\n");
         fs::write(apps.join(format!("{id}.desktop")), entry).unwrap();
     }
-    fs::write(apps.join("mimeapps.list"), "[Default Applications]\ntext/plain=write.desktop\n").unwrap();
+    let unlisted =
+        "[Desktop Entry]\nType=Application\nName=Quiet\nExec=quiet %f\nNoDisplay=true\nMimeType=text/html;\n";
+    fs::write(apps.join("quiet.desktop"), unlisted).unwrap();
+    let defaults = "[Default Applications]\ntext/plain=write.desktop\ntext/html=quiet.desktop\n";
+    fs::write(apps.join("mimeapps.list"), defaults).unwrap();
     // SAFETY: the only test of this process, and nothing it started reads the environment yet.
     unsafe {
         std::env::set_var("XDG_DATA_DIRS", dir.path().join("share"));
@@ -78,6 +82,7 @@ fn the_first_menu_on_a_file_lists_its_apps() {
     let work = trove::demo_root_in(dir.path()).join("work");
     fs::create_dir_all(&work).unwrap();
     fs::write(work.join("notes.txt"), "notes").unwrap();
+    fs::write(work.join("page.html"), "<!doctype html><title>page</title>").unwrap();
     fs::write(work.join("thing.zzz"), [0, 1, 2]).unwrap();
     let platform = Rc::new(Platform::default());
     let mut cx = TestApp::new();
@@ -95,8 +100,11 @@ fn the_first_menu_on_a_file_lists_its_apps() {
     };
     settle(&mut cx);
 
-    let apps = vec!["# Default app", "Write [org.example.Write]", "# Recommended apps", "Edit []"];
-    for (file, want) in [("notes.txt", apps), ("thing.zzz", vec!["(No apps for this type)"])] {
+    let write = "Write [org.example.Write]";
+    let apps = vec!["# Default app", write, "# Recommended apps", "Edit []"];
+    let no_default = vec!["# Recommended apps", "Edit []", write];
+    let none = vec!["(No apps for this type)"];
+    for (file, want) in [("notes.txt", apps), ("page.html", no_default), ("thing.zzz", none)] {
         let node = by_test_id(&mut cx, window.id(), &trove::row_id(file)).expect(file).id;
         cx.emit(node, ContextMenuRequested { node, x: 4., y: 4. });
         settle(&mut cx);
