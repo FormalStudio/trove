@@ -576,8 +576,7 @@ impl UsageView {
             .into_any_element()
     }
 
-    fn cell(&self, c: &Cell, node: &DuNode, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme();
+    fn cell(&self, c: &Cell, node: &DuNode, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let child = c.child;
         let (tap, open, hover, menu) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let label = |d: Div| {
@@ -647,7 +646,7 @@ impl UsageView {
     }
 
     fn map(&mut self, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme();
+        let theme = &cx.theme().on(nd::theme::Ground::View);
         let (w, h) = self.area;
         if self.map_of != (self.generation, w, h) {
             let by = if self.dev { Colouring::Developer } else { Colouring::Extensions(&self.legend) };
@@ -679,7 +678,7 @@ impl UsageView {
         let map = self.map.clone();
         let cells: Vec<Div> = match self.folder() {
             Some(folder) => {
-                map.cells.iter().filter_map(|c| Some(self.cell(c, folder.children.get(c.child)?, cx))).collect()
+                map.cells.iter().filter_map(|c| Some(self.cell(c, folder.children.get(c.child)?, theme, cx))).collect()
             }
             None => Vec::new(),
         };
@@ -703,7 +702,7 @@ impl UsageView {
     }
 
     fn crumb_bar(&self, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme();
+        let theme = &cx.theme().on(nd::theme::Ground::View);
         let names = self.crumbs();
         let last = names.len() - 1;
         let mut bar = h_flex()
@@ -955,6 +954,7 @@ impl Render for UsageView {
             .key_context(crate::actions::WINDOW)
             .toolbar(toolbar)
             .content(content)
+            .content_on_view_ground()
             .on_action(cx.listener(|this, ShowInTrove(path): &ShowInTrove, _, cx| this.show(&path.clone(), cx)))
             .on_action(cx.listener(|_, CopyPathOf(path): &CopyPathOf, _, cx| {
                 nd::clipboard::write_text(cx, path.display().to_string());
