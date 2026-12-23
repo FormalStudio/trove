@@ -530,7 +530,10 @@ mod tests {
         assert_eq!(big.children[0].name, "deep");
         assert_eq!(child(big, "b.png").kind, NodeKind::File(FileKind::Image));
         assert!(big.size >= 400_000 && big.size < 500_000, "{}", big.size);
-        assert_eq!(t.size, t.children.iter().map(|c| c.size).sum::<u64>() + on_disk(&fs::metadata(d).expect("md")));
+        // A folder's own blocks count in the folder above it, and only some file systems give it any.
+        let own = |p: &Path| on_disk(&fs::metadata(p).expect("md"));
+        let folders = own(d) + own(&d.join("big")) + own(&d.join("small"));
+        assert_eq!(t.size, t.children.iter().map(|c| c.size).sum::<u64>() + folders);
     }
 
     #[test]
