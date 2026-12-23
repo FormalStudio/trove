@@ -85,13 +85,20 @@ pub fn on_items(mut menu: ContextMenu, items: &Items) -> ContextMenu {
 fn bind(entries: &mut [MenuItem], items: &Items) {
     for entry in entries {
         match entry {
-            MenuItem::Action { action, .. } => {
-                *action = Box::new(OnItems { items: Some(items.clone()), action: action.boxed_clone() });
+            MenuItem::Action { action, .. } => *action = on(items, action.as_ref()),
+            MenuItem::Buttons { buttons, .. } => {
+                for button in buttons {
+                    button.action = on(items, button.action.as_ref());
+                }
             }
             MenuItem::Submenu(menu) => bind(&mut menu.items, items),
             MenuItem::Separator | MenuItem::Role(_) => {}
         }
     }
+}
+
+fn on(items: &Items, action: &dyn Action) -> Box<dyn Action> {
+    Box::new(OnItems { items: Some(items.clone()), action: action.boxed_clone() })
 }
 
 /// "Open with": the apps for the first file's type, the default first, then a submenu that

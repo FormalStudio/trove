@@ -163,6 +163,14 @@ pub struct DropOnto {
     pub mode: crate::fileops::Transfer,
 }
 
+impl DropOnto {
+    /// The files `item` carries, dropped on `dest` with `modifiers` held.
+    pub fn of(item: &DragItem, modifiers: KeyModifiers, dest: PathBuf) -> Self {
+        let paths = item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
+        Self { paths, dest, mode: crate::fileops::Transfer::from_modifiers(modifiers) }
+    }
+}
+
 /// A tab's menu: the commands on the tab it opened on, by the tab's id.
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = trove, no_json)]

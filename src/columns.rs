@@ -5,7 +5,9 @@
 //! columns changes the tab's folder without adding to its history. The columns scroll sideways
 //! from the start folder on, the keyboard's column and what follows it kept in view.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +15,7 @@ use nd::core::NodeId;
 use nd::prelude::*;
 use trove_fs::{Change, Entry, EntryId, EntryKind, IdMap, ListEvent, ListOptions, Listing, SortOrder};
 
-use crate::actions::COLUMNS;
+use crate::actions::{COLUMNS, DropOnto};
 use crate::icons;
 use crate::location::Location;
 use crate::preview::{Item, Preview};
@@ -210,6 +212,11 @@ impl Columns {
                 let mut batch = vec![first];
                 batch.extend(rx.try_iter());
                 level.apply(batch, show_hidden, sort, cx);
+            }
+            // Live changes after the listing finished, as `Tab::drain` takes them.
+            let changes: Vec<ListEvent> = rx.try_iter().collect();
+            if !changes.is_empty() {
+                level.apply(changes, show_hidden, sort, cx);
             }
         }
     }
@@ -603,7 +610,13 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         let (sel, act) = (me.clone(), me);
         let at = dir.clone();
         let dir_of_act = dir.clone();
-        list(id.to_owned(), &level.list, move |key, w, cx| render((dir.clone(), key), w, cx))
+        let rows = level.list.rendered().into_iter().chain(level.on_path);
+        let paths: HashMap<EntryId, (PathBuf, bool)> =
+            rows.filter_map(|id| Some((id, tab.extras.columns.path_in(&dir, id)?))).collect();
+        let ids = paths.iter().map(|(id, (path, _))| (*id, path.display().to_string().into())).collect();
+        let (paths, onto) = (Rc::new(paths), dir.clone());
+        let folders = paths.clone();
+        let list = list(id.to_owned(), &level.list, move |key, w, cx| render((dir.clone(), key), w, cx))
             .inset()
             .estimated_row_height(px(tab.row_size().height))
             .selected_opt(level.on_path)
@@ -626,8 +639,14 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
                         crate::keys::open_file(&path, window, cx);
                     }
                 });
-            })
-            .into_any_element()
+            });
+        let is_folder = move |id: &EntryId| folders.get(id).is_some_and(|(_, is_dir)| *is_dir);
+        crate::tab::drags_files(list, Rc::new(ids), is_folder, move |e, window, cx| {
+            let folder = e.key.and_then(|id| paths.get(&id)).filter(|(_, is_dir)| *is_dir);
+            let dest = folder.map_or_else(|| onto.to_path_buf(), |(path, _)| path.clone());
+            cx.dispatch_action(window.id(), &DropOnto::of(&e.item, e.modifiers, dest));
+        })
+        .into_any_element()
     };
 
     let mut row_items: Vec<AnyElement> = Vec::new();

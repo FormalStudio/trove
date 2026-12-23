@@ -745,9 +745,7 @@ impl Root {
                     tab.and_then(|i| r.tabs[i].1.read(cx).location().dir().map(PathBuf::from))
                 };
                 let Some(dest) = dest else { return };
-                let paths = e.item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
-                let mode = crate::fileops::Transfer::from_modifiers(e.modifiers);
-                cx.dispatch_action(window.id(), &DropOnto { paths, dest, mode });
+                cx.dispatch_action(window.id(), &DropOnto::of(&e.item, e.modifiers, dest));
             })
     }
 
@@ -774,14 +772,12 @@ impl Root {
         let mut bar = toolbar();
         if adwaita {
             bar = bar.sidebar_toggle();
-            if !self.sidebar_collapsed
-                && let Some(button) = menu.take()
-            {
+            if let Some(button) = menu.take() {
                 bar = bar
                     .flexible_space()
                     .leading(text("Trove").font_weight(FontWeight::BOLD))
                     .flexible_space()
-                    .leading(button);
+                    .sidebar_end(button);
             }
         }
         let toolbar = bar
@@ -813,15 +809,19 @@ impl Root {
             toolbar.item(field.tooltip("Search"))
         };
         // The system's inspector toggle sits over the preview pane, at the window's trailing edge.
+        let results = self.active_tab().read(cx).showing_results();
+        let room = if results { self.beside_sidebar_w() } else { self.size.0 };
         let toolbar = if titled && !self.in_columns(cx) {
             toolbar.inspector_toggle()
-        } else if !self.preview_fits(cx) {
+        } else if !self.preview_fits(room, cx) {
             toolbar
         } else {
+            // Where only the sidebar leaves the pane no room the button stays, and opens the Quick
+            // Look instead: it does not come and go while the sidebar slides.
             toolbar.item(
                 icon_button("preview-toggle", Icon::PanelRight)
                     .tooltip("Preview")
-                    .checked(self.shows_preview(cx))
+                    .checked(self.shows_preview(cx) && self.preview_fits(self.beside_sidebar_w(), cx))
                     .dispatch(TogglePreview),
             )
         };
@@ -835,12 +835,13 @@ impl Root {
         if self.sidebar_collapsed { self.size.0 } else { self.size.0 - self.sidebar_w }
     }
 
-    fn preview_fits(&self, cx: &App) -> bool {
+    /// Whether a preview fits in `room`, the width beside the sidebar.
+    fn preview_fits(&self, room: f32, cx: &App) -> bool {
         if self.in_columns(cx) {
             let results = self.active_tab().read(cx).showing_results();
-            return crate::columns::preview_fits(self.beside_sidebar_w(), results);
+            return crate::columns::preview_fits(room, results);
         }
-        !crate::theme::adwaita() || self.beside_sidebar_w() >= crate::preview::PANE_MIN + ADWAITA_CONTENT_MIN
+        !crate::theme::adwaita() || room >= crate::preview::PANE_MIN + ADWAITA_CONTENT_MIN
     }
 
     fn in_columns(&self, cx: &App) -> bool {
@@ -850,7 +851,7 @@ impl Root {
     /// Whether the preview pane shows. The columns view never has it: there the preview is the
     /// row's last column, under the same button.
     fn preview_visible(&self, cx: &App) -> bool {
-        self.shows_preview(cx) && self.preview_fits(cx) && !self.in_columns(cx)
+        self.shows_preview(cx) && self.preview_fits(self.beside_sidebar_w(), cx) && !self.in_columns(cx)
     }
 
     /// The preview pane's width as drawn: it gives up its own width, down to its least, before
@@ -920,7 +921,7 @@ impl Root {
         .on_action(cx.listener(|this, _: &ListView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::List, cx))))
         .on_action(cx.listener(|this, _: &GridView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::Grid, cx))))
         .on_action(cx.listener(|this, _: &TogglePreview, window, cx| {
-            if !this.preview_fits(cx) {
+            if !this.preview_fits(this.beside_sidebar_w(), cx) {
                 let tab = this.active_tab().clone();
                 this.quicklook.update(cx, |q, cx| q.toggle(&tab, window, cx));
                 return;

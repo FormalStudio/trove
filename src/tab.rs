@@ -18,7 +18,6 @@ use trove_fs::{
 };
 
 use crate::actions::{DRAG_FILES, DropOnto, FILES, Item, Items, OpenPlaceInNewTab, RENAMING};
-use crate::fileops::Transfer;
 use crate::format::{self, Today};
 use crate::icons;
 use crate::location::Location;
@@ -1185,8 +1184,7 @@ impl Tab {
             _ if self.extras.results.shown() => None,
             _ => self.location.dir().map(Path::to_path_buf),
         }?;
-        let paths = e.item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
-        Some(DropOnto { paths, dest, mode: Transfer::from_modifiers(e.modifiers) })
+        Some(DropOnto::of(&e.item, e.modifiers, dest))
     }
 
     /// What a dragged row carries: its path.
@@ -1633,18 +1631,18 @@ impl Tab {
         if self.in_trash {
             return list;
         }
-        let ids = self.drag_ids(state);
         let folders = self.folders.clone();
-        carry_files_out(list, ids.clone())
-            .drag_rows(DRAG_FILES, move |id| ids.get(id).cloned())
-            .accepts_drops([DRAG_FILES, DragItem::FILES])
-            .drop_on(move |id| folders.contains(id))
-            .on_drop(move |e: &RowDropped<EntryId>, window, cx| {
+        drags_files(
+            list,
+            self.drag_ids(state),
+            move |id| folders.contains(id),
+            move |e, window, cx| {
                 let Some(tab) = drop.upgrade() else { return };
                 if let Some(action) = tab.read(cx).drop_on_row(e) {
                     cx.dispatch_action(window.id(), &action);
                 }
-            })
+            },
+        )
     }
 
     fn pinch_zoom(&mut self, event: &PinchEvent) -> Option<usize> {
@@ -2178,9 +2176,24 @@ impl Tab {
     }
 }
 
+/// Rows that drag their files, in the app and out of it, and take files dropped on a folder or
+/// beside the rows.
+pub(crate) fn drags_files(
+    list: List<EntryId>,
+    ids: Rc<HashMap<EntryId, SharedString>>,
+    is_folder: impl Fn(&EntryId) -> bool + 'static,
+    on_drop: impl Fn(&RowDropped<EntryId>, &mut Window, &mut App) + 'static,
+) -> List<EntryId> {
+    carry_files_out(list, ids.clone())
+        .drag_rows(DRAG_FILES, move |id| ids.get(id).cloned())
+        .accepts_drops([DRAG_FILES, DragItem::FILES])
+        .drop_on(is_folder)
+        .on_drop(on_drop)
+}
+
 /// Rows dragged out of the window carry their files to the app they land on, where the platform
 /// can start that drag.
-pub(crate) fn carry_files_out(list: List<EntryId>, ids: Rc<HashMap<EntryId, SharedString>>) -> List<EntryId> {
+fn carry_files_out(list: List<EntryId>, ids: Rc<HashMap<EntryId, SharedString>>) -> List<EntryId> {
     if !nd::platform::has(nd::platform::Feature::DragFilesOut) {
         return list;
     }

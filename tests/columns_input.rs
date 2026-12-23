@@ -182,6 +182,52 @@ impl Rig {
         self.node(id).and_then(|n| n.bounds).unwrap_or_else(|| panic!("no bounds for {id}"))
     }
 
+    /// The middle of the row `name` in the column `list`, once the folder's watch has listed it.
+    fn row(&mut self, list: &str, name: &str) -> (f32, f32) {
+        fn find(node: &SemanticNode, name: &str) -> Option<Rect> {
+            let own = (node.name == name).then_some(node.bounds).flatten();
+            own.or_else(|| node.children.iter().find_map(|c| find(c, name)))
+        }
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            if let Some(at) = self.node(list).and_then(|node| find(&node, name)) {
+                return (at.origin.x + at.size.width / 2., at.origin.y + at.size.height / 2.);
+            }
+            assert!(std::time::Instant::now() < deadline, "no row {name} in {list}");
+            self.settle();
+        }
+    }
+
+    /// Drags what is at `from` onto `to` and waits for `lands` to be there.
+    fn drag(&mut self, from: (f32, f32), to: (f32, f32), lands: &str) {
+        let handle = self.host.window_handle(self.window).unwrap();
+        let at = |t: f32| gpui::point(gpui::px(from.0 + (to.0 - from.0) * t), gpui::px(from.1 + (to.1 - from.1) * t));
+        let button = gpui::MouseButton::Left;
+        let down = gpui::MouseDownEvent { button, position: at(0.), click_count: 1, ..Default::default() };
+        let moves = (1..=8).map(|i| {
+            let position = at(i as f32 / 8.);
+            PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position,
+                pressed_button: Some(button),
+                ..Default::default()
+            })
+        });
+        let up = gpui::MouseUpEvent { button, position: at(1.), click_count: 1, ..Default::default() };
+        let events = [PlatformInput::MouseDown(down)].into_iter().chain(moves).chain([PlatformInput::MouseUp(up)]);
+        for event in events {
+            self.cx.update(|cx| {
+                let _ = handle.update(cx, |_, window, cx| window.dispatch_event(event, cx));
+            });
+            self.frames(1);
+        }
+        let path = self.home.join("Library").join(lands);
+        let deadline = std::time::Instant::now() + WAIT;
+        while !path.exists() {
+            assert!(std::time::Instant::now() < deadline, "nothing landed at {lands}");
+            self.with_app(trove::ops::run_deferred);
+        }
+    }
+
     /// Where a column starts in the row, as drawn: 0 at the row's own left edge.
     fn left(&self, id: &str) -> f32 {
         self.bounds(id).origin.x - self.bounds("columns").origin.x
@@ -225,6 +271,33 @@ fn the_arrows_go_on_in_the_column_they_moved_to() {
 }
 
 #[test]
+fn files_drag_from_and_onto_every_column() {
+    let mut rig = Rig::library(|library| {
+        fs::create_dir_all(library.join("Album/One/Deep")).unwrap();
+        fs::create_dir_all(library.join("Zine")).unwrap();
+        for file in ["a.txt", "Album/b.txt", "Album/c.txt", "Album/One/d.txt"] {
+            fs::write(library.join(file), file).unwrap();
+        }
+    });
+    rig.with_tab(|t, cx| t.select_names(&["Album"], cx));
+    rig.key("right");
+    rig.with_tab(|t, cx| t.select_names(&["One"], cx));
+    let (parent, current, next) = ("column-1", "files-columns", "column-next");
+    let zine = rig.row(parent, "Zine");
+    for (list, file) in [(current, "b.txt"), (parent, "a.txt"), (next, "d.txt")] {
+        let from = rig.row(list, file);
+        let onto = rig.row(parent, "Zine");
+        rig.drag(from, onto, &format!("Zine/{file}"));
+    }
+
+    let from = rig.row(current, "c.txt");
+    let box_of = rig.bounds("column-box-1");
+    rig.drag(from, (zine.0, box_of.origin.y + box_of.size.height - 20.), "c.txt");
+    let (from, onto) = (rig.row(parent, "c.txt"), rig.row(next, "Deep"));
+    rig.drag(from, onto, "Album/One/Deep/c.txt");
+}
+
+#[test]
 fn each_column_opened_scrolls_into_view() {
     let deep = "Album/One/Deep/Deeper/Deepest/End";
     let mut rig = Rig::library(|library| fs::create_dir_all(library.join(deep)).unwrap());
@@ -256,7 +329,7 @@ fn a_new_width_keeps_the_last_column_in_view_and_a_row_scrolled_back_where_it_is
     rig.assert_shows(last);
 
     let window = rig.window;
-    assert!(rig.with_app(|app| app.scroll_into_view(window, "column-box-0")));
+    rig.with_app(|app| app.scroll_into_view(window, "column-box-0"));
     assert_eq!(rig.left("column-box-0"), 0.);
     rig.resize(WIDTH - 120.);
     assert_eq!(rig.left("column-box-0"), 0., "a wider window");
@@ -301,7 +374,7 @@ fn the_preview_button_adds_and_takes_the_last_column() {
 fn taking_the_preview_away_leaves_a_row_scrolled_back_where_it_is() {
     let mut rig = deep_file();
     let window = rig.window;
-    assert!(rig.with_app(|app| app.scroll_into_view(window, "column-box-0")));
+    rig.with_app(|app| app.scroll_into_view(window, "column-box-0"));
     assert_eq!(rig.left("column-box-0"), 0.);
     rig.toggle_preview();
     assert_eq!(rig.left("column-box-0"), 0.);

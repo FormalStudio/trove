@@ -38,7 +38,7 @@ fn labels(items: &[MenuItem]) -> Vec<String> {
             MenuItem::Action { label, .. } => format!("({label})"),
             MenuItem::Submenu(m) => format!("{} >", m.title),
             MenuItem::Separator => "-".to_owned(),
-            MenuItem::Role(_) => "?".to_owned(),
+            MenuItem::Buttons { .. } | MenuItem::Role(_) => "?".to_owned(),
         })
         .collect()
 }

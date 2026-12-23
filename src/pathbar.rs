@@ -11,7 +11,6 @@ use nd::prelude::*;
 use trove_fs::Volume;
 
 use crate::actions::{DRAG_FILES, DropOnto, FocusFiles, GoTo, OpenPlaceInNewTab, PATH_EDIT};
-use crate::fileops::Transfer;
 use crate::icons;
 use crate::location::Location;
 use crate::pump::pump;
@@ -561,9 +560,7 @@ impl Render for PathBar {
                             })
                             .accepts_drops([DRAG_FILES, DragItem::FILES])
                             .on_drop(move |e: &Dropped, window, cx| {
-                                let paths = e.item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
-                                let mode = Transfer::from_modifiers(e.modifiers);
-                                cx.dispatch_action(window.id(), &DropOnto { paths, dest: dest.clone(), mode });
+                                cx.dispatch_action(window.id(), &DropOnto::of(&e.item, e.modifiers, dest.clone()));
                             })
                     }
                     None => crumb,

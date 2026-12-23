@@ -13,7 +13,6 @@ use trove_fs::{Place, PlaceIcon, Usage, Volume, VolumeKind};
 
 use crate::actions::{DRAG_FILES, DropOnto, OpenPlaceInNewTab};
 use crate::env::is_device;
-use crate::fileops::Transfer;
 use crate::format;
 use crate::icons;
 use crate::location::Location;
@@ -210,14 +209,13 @@ impl Sidebar {
         if kind != DRAG_FILES && kind != DragItem::FILES {
             return;
         }
-        let paths: Vec<PathBuf> = e.item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
         if let Some(on) = e.slot.as_ref().and_then(|s| s.on.as_deref()) {
             if let Some(Location::Dir(dest)) = self.location_of(on) {
-                let mode = Transfer::from_modifiers(e.modifiers);
-                cx.dispatch_action(window.id(), &DropOnto { paths, dest, mode });
+                cx.dispatch_action(window.id(), &DropOnto::of(&e.item, e.modifiers, dest));
             }
             return;
         }
+        let paths: Vec<PathBuf> = e.item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
         let into_bookmarks = e.slot.as_ref().and_then(|s| s.parent.as_deref()) == Some("bookmarks")
             || self.bookmarks.is_empty() && e.slot.is_some();
         if !into_bookmarks {
