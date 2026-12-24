@@ -2,6 +2,7 @@
 //! preview pane. It owns the tabs and routes every command to the active one; each piece that
 //! changes on its own (sidebar, path bar, tab content, status, preview) is its own view.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -676,8 +677,8 @@ impl Root {
             closable: true,
         });
         let (select, close, add) = (self.me(), self.me(), self.me());
-        let shown = |(_, tab): &(u64, Entity<Tab>)| tab.read(cx).location().dir().map(PathBuf::from);
-        let folders: Rc<Vec<Option<PathBuf>>> = Rc::new(self.tabs.iter().map(shown).collect());
+        let shown = |(id, tab): &(u64, Entity<Tab>)| Some((*id, tab.read(cx).location().dir()?.to_path_buf()));
+        let folders: Rc<HashMap<u64, PathBuf>> = Rc::new(self.tabs.iter().filter_map(shown).collect());
         let refused = folders.clone();
         let count = self.tabs.len();
         tab_strip("tabs")
@@ -715,11 +716,11 @@ impl Root {
             })
             .accepts_drops([DRAG_FILES, DragItem::FILES])
             .refuses_drops(move |item, slot| {
-                let tab = slot.filter(|s| s.on.is_some()).and_then(|s| refused.get(s.index)?.as_ref());
+                let tab = slot.and_then(|s| refused.get(&tab_id(s.on.as_ref()?)?));
                 tab.is_none_or(|dir| crate::actions::carries(item, dir))
             })
             .on_drop_files(move |e, files, window, cx| {
-                let tab = e.slot.as_ref().filter(|s| s.on.is_some()).and_then(|s| folders.get(s.index)?.clone());
+                let tab = e.slot.as_ref().and_then(|s| folders.get(&tab_id(s.on.as_ref()?)?).cloned());
                 if let Some(dest) = tab {
                     DropOnto::send(files, e.modifiers, dest, window, cx);
                 }

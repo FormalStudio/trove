@@ -15,7 +15,7 @@ use nd::components::{
     Alert, AlertResponse, ButtonRole, ContextMenu, ContextMenuRequested, Menu, MenuItem, OpenDialog, SaveDialog,
     SourceMenuRequested, TabMenuRequested, TextCancelled, TextEditingEnded,
 };
-use nd::core::{NodeId, WindowId};
+use nd::core::{NodeId, Point, WindowId};
 use nd::prelude::*;
 use nd::test::{Size, TestApp, by_test_id};
 use trove::actions::*;
@@ -477,6 +477,33 @@ fn a_conflict_waits_for_an_answer() {
     h.settle();
     assert_eq!(h.names(), ["a 2.txt", "a.txt"]);
     assert!(jobs.read(&h.cx).asking().is_none());
+}
+
+#[test]
+fn a_drop_on_a_tab_goes_to_the_tab_it_names_wherever_that_is_by_now() {
+    let mut h = Harness::new(&["a.txt", "one/", "two/"]);
+    h.go(&h.work().join("one"));
+    h.act(OpenPlaceInNewTab(Location::Dir(h.work().join("two"))));
+    let ids = h.root().read(&h.cx).tab_ids();
+    let strip = h.node("tabs");
+    let drop = |tab: u64, index: usize, file: PathBuf| Dropped {
+        item: DragItem::new(DRAG_FILES, file.display().to_string()),
+        position: Point::default(),
+        local: Point::default(),
+        source_window: h.window.id(),
+        slot: Some(DropSlot { parent: None, index, on: Some(format!("tab-{tab}").into()) }),
+        modifiers: KeyModifiers::default(),
+    };
+    let (moved, gone) = (drop(ids[1], 0, h.work().join("a.txt")), drop(99, 0, h.work().join("two/a.txt")));
+    h.cx.emit(strip, moved);
+    h.cx.run_until_idle();
+    trove::ops::run_deferred(&mut h.cx);
+    h.eventually("lands in the second tab's folder", |h| h.work().join("two/a.txt").exists());
+    h.cx.emit(strip, gone);
+    h.cx.run_until_idle();
+    trove::ops::run_deferred(&mut h.cx);
+    h.settle();
+    assert!(h.work().join("two/a.txt").exists(), "a tab that is gone takes nothing");
 }
 
 #[test]
