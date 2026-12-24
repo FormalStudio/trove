@@ -14,7 +14,7 @@ mod extras;
 #[cfg(target_os = "linux")]
 pub mod file_manager;
 mod fileops;
-mod filewatch;
+pub mod filewatch;
 mod format;
 mod icons;
 pub mod keys;
