@@ -720,6 +720,32 @@ fn a_trash_takes_drops_on_its_items_folder_alone() {
     assert!(trove::ops::jobs(&h.cx).read(&h.cx).notices().is_empty());
 }
 
+/// The Trash has no copies: with the copy key held a drop on it trashes all the same, and the app
+/// the files come from hears that they were taken.
+#[test]
+fn a_drop_on_the_trash_trashes_whatever_keys_are_held() {
+    let mut h = Harness::new(&["copy.txt", "move.txt", "plain.txt"]);
+    let window = h.window.id();
+    h.cx.backend_mut().set_window_frame(window, nd::core::Rect::new(0., 0., 1200., 800.));
+    let trash = h.home.join(".local/share/Trash");
+    h.go(&trash.join("files"));
+    let held = |control, shift| KeyModifiers { control, shift, ..KeyModifiers::default() };
+    for (name, modifiers) in
+        [("copy.txt", held(true, false)), ("move.txt", held(false, true)), ("plain.txt", held(false, false))]
+    {
+        let path = h.work().join(name);
+        let at = by_test_id(&mut h.cx, window, "files-body").and_then(|n| n.bounds).unwrap();
+        let at = nd::core::Point { x: at.origin.x + at.size.width / 2., y: at.origin.y + at.size.height / 2. };
+        h.cx.begin_external_drag(window, DragItem::many(DragItem::FILES, [path.to_str().unwrap().to_owned()]));
+        h.cx.set_drag_modifiers(modifiers);
+        assert!(h.cx.drag_released(window, at), "{name}");
+        h.settle();
+        assert_eq!(h.cx.backend_mut().take_settled(), [true], "{name}");
+        assert!(!path.exists() && trash.join("files").join(name).exists(), "{name}");
+        assert!(trash.join(format!("info/{name}.trashinfo")).exists(), "{name}");
+    }
+}
+
 /// Another app deletes several files at once: those go from the list, and no others.
 #[test]
 fn files_deleted_together_leave_the_others_listed() {
