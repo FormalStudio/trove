@@ -160,7 +160,7 @@ impl QuickLook {
         self.loaded = Loaded::default();
         match &item {
             Some(i) => {
-                self.loader.request(Job::One { path: i.path.clone(), app: true });
+                self.loader.request(Job::One { path: i.path.clone(), app: true, watch: !i.is_dir });
             }
             None => {
                 self.loader.forget();
@@ -255,6 +255,12 @@ impl QuickLook {
     }
 
     fn receive(&mut self, parts: Vec<preview::Part>, cx: &mut Context<Self>) {
+        if let Some(item) = &self.item
+            && self.loaded.changed(&parts)
+        {
+            self.loader.request(Job::One { path: item.path.clone(), app: self.loaded.app.is_none(), watch: false });
+            self.view.update(cx, |v, cx| v.reload(cx));
+        }
         let current = self.loader.current();
         let mut changed = false;
         for part in parts {
@@ -294,7 +300,9 @@ impl QuickLook {
     pub fn drain(&mut self, timeout: Duration, cx: &mut Context<Self>) {
         // nd-allow(clock-in-ui): a test drain's deadline, run with no executor
         let deadline = std::time::Instant::now() + timeout;
-        while self.item.is_some() && !self.loaded.gone && self.loaded.app.is_none() {
+        let waiting = self.loader.rx.try_iter().collect();
+        self.receive(waiting, cx);
+        while self.item.is_some() && !(self.loaded.is_known() && (self.loaded.gone || self.loaded.app.is_some())) {
             // nd-allow(clock-in-ui): as above
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             let Ok(part) = self.loader.rx.recv_timeout(left) else { return };

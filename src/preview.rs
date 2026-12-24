@@ -14,6 +14,7 @@ use nd::theme::Ground;
 use trove_fs::FileKind;
 use trove_preview::Info;
 
+use crate::filewatch::FileWatch;
 use crate::format::{self, Today};
 use crate::icons;
 use crate::pump::pump;
@@ -30,6 +31,8 @@ pub enum Job {
         path: PathBuf,
         /// Whether to find the default app's name too.
         app: bool,
+        /// Whether to tell of changes to the file from here on.
+        watch: bool,
     },
     /// The total apparent size of files picked together (folders count nothing).
     Total(Vec<PathBuf>),
@@ -43,12 +46,20 @@ pub enum Part {
     Total(u64, u64),
     /// The path could not be stat'd.
     Gone(u64),
+    Watch(u64, FileWatch),
+    /// The file changed, by the watch of this generation.
+    Changed(u64),
 }
 
 impl Part {
     fn generation(&self) -> u64 {
         match self {
-            Part::Info(g, _) | Part::App(g, _) | Part::Total(g, _) | Part::Gone(g) => *g,
+            Part::Info(g, _)
+            | Part::App(g, _)
+            | Part::Total(g, _)
+            | Part::Watch(g, _)
+            | Part::Gone(g)
+            | Part::Changed(g) => *g,
         }
     }
 }
@@ -114,7 +125,15 @@ impl Default for Loader {
 fn run(g: u64, job: Job, out: &flume::Sender<Part>, current: &AtomicU64) {
     let stale = || current.load(Ordering::Relaxed) != g;
     match job {
-        Job::One { path, app } => {
+        Job::One { path, app, watch } => {
+            // Before the file is read, so no change falls between the two.
+            if watch {
+                let changes = out.clone();
+                let told = move || drop(changes.send(Part::Changed(g)));
+                if let Some(watch) = FileWatch::new(&path, told) {
+                    let _ = out.send(Part::Watch(g, watch));
+                }
+            }
             let Some(info) = trove_preview::info_blocking(&path) else {
                 let _ = out.send(Part::Gone(g));
                 return;
@@ -177,16 +196,41 @@ pub struct Loaded {
     /// The bytes of files picked together, or in a folder.
     pub total: Option<u64>,
     pub gone: bool,
+    /// The watch on the file, by the generation it reports as.
+    watch: Option<(u64, FileWatch)>,
+    /// The file changed, and its information is on the way again.
+    again: bool,
 }
 
 impl Loaded {
+    /// Whether one of `parts` says that the file changed. What loaded stays until it is replaced.
+    pub fn changed(&mut self, parts: &[Part]) -> bool {
+        let told = |w: &(u64, FileWatch)| parts.iter().any(|p| matches!(p, Part::Changed(g) if *g == w.0));
+        let changed = self.watch.as_ref().is_some_and(told);
+        self.again |= changed;
+        changed
+    }
+
+    /// Whether the information is there and up to date.
+    pub fn is_known(&self) -> bool {
+        self.gone || self.info.is_some() && !self.again
+    }
+
     /// Takes one part in; false when it belongs to an older request.
     pub fn take(&mut self, part: Part, current: u64) -> bool {
         if part.generation() != current {
             return false;
         }
         match part {
-            Part::Info(_, i) => self.info = Some(*i),
+            Part::Info(_, i) => {
+                self.info = Some(*i);
+                (self.gone, self.again) = (false, false);
+            }
+            Part::Watch(g, watch) => {
+                self.watch = Some((g, watch));
+                return false;
+            }
+            Part::Changed(_) => return false,
             Part::App(_, a) => self.app = Some(a),
             Part::Total(_, t) => self.total = Some(t),
             Part::Gone(_) => self.gone = true,
@@ -349,7 +393,7 @@ impl Preview {
         self.picture = None;
         match &subject {
             Some(Subject::One(item)) => {
-                self.loader.request(Job::One { path: item.path.clone(), app: false });
+                self.loader.request(Job::One { path: item.path.clone(), app: false, watch: !item.is_dir });
             }
             Some(Subject::Many(paths)) => {
                 self.loader.request(Job::Total(paths.clone()));
@@ -373,6 +417,12 @@ impl Preview {
     }
 
     fn receive(&mut self, parts: Vec<Part>, cx: &mut Context<Self>) {
+        if let Some(Subject::One(item)) = &self.subject
+            && self.loaded.changed(&parts)
+        {
+            self.loader.request(Job::One { path: item.path.clone(), app: false, watch: false });
+            self.view.update(cx, |v, cx| v.reload(cx));
+        }
         let current = self.loader.current();
         let mut changed = false;
         for part in parts {
@@ -388,9 +438,11 @@ impl Preview {
     pub fn drain(&mut self, timeout: Duration, cx: &mut Context<Self>) {
         // nd-allow(clock-in-ui): a test drain's deadline, run with no executor
         let deadline = std::time::Instant::now() + timeout;
+        let waiting = self.loader.rx.try_iter().collect();
+        self.receive(waiting, cx);
         loop {
             let done = match &self.subject {
-                Some(Subject::One(_)) => self.loaded.gone || self.loaded.info.is_some(),
+                Some(Subject::One(_)) => self.loaded.is_known(),
                 Some(Subject::Many(_)) => self.loaded.total.is_some(),
                 _ => true,
             };

@@ -204,6 +204,42 @@ fn preview_pane_follows_the_selection() {
     assert_eq!(total, Some(want));
 }
 
+/// Settles until `text` is on screen, which a watch on a file has to bring.
+fn comes(h: &mut Harness, text: &str) {
+    for _ in 0..100 {
+        h.settle();
+        if h.shows(text) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("no {text:?} in\n{}", h.snapshot());
+}
+
+#[test]
+fn a_file_that_changes_on_disk_shows_again() {
+    let dir = home().join("changes");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("live.txt");
+    fs::write(&file, "one\n").unwrap();
+    let mut h = Harness::at(dir.clone());
+    h.act(TogglePreview);
+    h.select(&["live.txt"]);
+    assert!(h.shows("one"));
+    fs::write(&file, "two, longer\n").unwrap();
+    comes(&mut h, "two, longer");
+    // An editor that saves by putting a new file in its place.
+    fs::write(dir.join(".live.tmp"), "three, and longer still\n").unwrap();
+    fs::rename(dir.join(".live.tmp"), &file).unwrap();
+    comes(&mut h, "three, and longer still");
+
+    h.act(TogglePreview);
+    h.act(QuickLook);
+    fs::write(&file, "four, the longest one of them all\n").unwrap();
+    comes(&mut h, "four, the longest");
+    assert!(h.quicklook().read(&h.cx).loaded().app.is_some(), "the app to open it with stays known");
+}
+
 #[test]
 fn one_preview_shows_and_keeps_its_state_across_views() {
     let mut h = Harness::at(look());
