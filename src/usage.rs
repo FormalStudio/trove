@@ -477,7 +477,7 @@ impl UsageView {
 
     /// A row of the developer's view: what the folder is, where, and how much it holds.
     fn find_row(&self, i: u32, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let Some(find) = self.finds.get(i as usize) else { return div().into_any_element() };
         let name = find.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let inside = find.path.parent().map(|p| p.display().to_string()).filter(|p| !p.is_empty());
@@ -523,7 +523,7 @@ impl UsageView {
             };
             crate::sysicons::icon(&path, is_dir, kind, ICON, window, cx)?.decoded((ICON, ICON), window, cx)
         });
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let Some(folder) = self.folder() else { return div().into_any_element() };
         let Some(node) = folder.children.get(i as usize) else { return div().into_any_element() };
         let share = if folder.size > 0 { node.size as f64 / folder.size as f64 } else { 0. };
@@ -573,8 +573,7 @@ impl UsageView {
             .into_any_element()
     }
 
-    fn cell(&self, c: &Cell, node: &DuNode, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme();
+    fn cell(&self, c: &Cell, node: &DuNode, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let child = c.child;
         let (tap, open, hover, menu) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let label = |d: Div| {
@@ -596,7 +595,7 @@ impl UsageView {
             .w(px(c.rect.w))
             .h(px(c.rect.h))
             .border_1()
-            .border_color(theme.surface.base)
+            .border_color(theme.surface.view)
             .hover(|s| s.border_color(theme.text.primary))
             .when(self.selected == Some(child), |d| d.border_2().border_color(theme.accent))
             .on_hover(move |over: &bool, _, cx| {
@@ -644,7 +643,7 @@ impl UsageView {
     }
 
     fn map(&mut self, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let (w, h) = self.area;
         if self.map_of != (self.generation, w, h) {
             let by = if self.dev { Colouring::Developer } else { Colouring::Extensions(&self.legend) };
@@ -654,7 +653,7 @@ impl UsageView {
             self.map_of = (self.generation, w, h);
         }
         let fills = self.map.clone();
-        let (frame, frame_odd, closed) = (theme.surface.raised, theme.surface.base, theme.border.strong);
+        let (frame, frame_odd, closed) = (theme.surface.raised, theme.surface.view, theme.border.strong);
         let drawing = canvas(move |_, paint, _| {
             for f in &fills.fills {
                 let color = match f.paint {
@@ -676,7 +675,7 @@ impl UsageView {
         let map = self.map.clone();
         let cells: Vec<Div> = match self.folder() {
             Some(folder) => {
-                map.cells.iter().filter_map(|c| Some(self.cell(c, folder.children.get(c.child)?, cx))).collect()
+                map.cells.iter().filter_map(|c| Some(self.cell(c, folder.children.get(c.child)?, theme, cx))).collect()
             }
             None => Vec::new(),
         };
@@ -700,7 +699,7 @@ impl UsageView {
     }
 
     fn crumb_bar(&self, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let names = self.crumbs();
         let last = names.len() - 1;
         let mut bar = h_flex()
@@ -746,7 +745,7 @@ impl UsageView {
     }
 
     fn legend(&self, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let key = |color: Hsla, label: String, bytes: Option<u64>| {
             h_flex()
                 .gap(theme.spacing.xs)
@@ -813,7 +812,7 @@ impl UsageView {
     }
 
     fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let name = title_of(&self.root);
         match &self.scan {
             Scan::Running(p) => {
@@ -841,7 +840,7 @@ impl UsageView {
             }
             Scan::Done if self.dev && self.finds.is_empty() => {
                 let map = self.map(cx);
-                let theme = cx.theme();
+                let theme = &crate::theme::on_view(cx);
                 let map = div().flex_1().min_w_0().h_full().p(theme.spacing.sm).child(map);
                 let none = status_page("Nothing to rebuild")
                     .id("usage-no-finds")
@@ -952,6 +951,7 @@ impl Render for UsageView {
             .key_context(crate::actions::WINDOW)
             .toolbar(toolbar)
             .content(content)
+            .content_on_view_ground()
             .on_action(cx.listener(|this, ShowInTrove(path): &ShowInTrove, _, cx| this.show(&path.clone(), cx)))
             .on_action(cx.listener(|_, CopyPathOf(path): &CopyPathOf, _, cx| {
                 nd::clipboard::write_text(cx, path.display().to_string());

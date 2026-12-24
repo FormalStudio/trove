@@ -169,7 +169,7 @@ fn fraction(row: &JobRow) -> Option<f32> {
 
 impl Render for StatusBar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let (left, right) = self.summary(cx);
         let line = |s: String, id: SharedString| {
             text(s).id(id).text_size(theme.type_scale.footnote).text_color(theme.text.secondary).tabular_nums()

@@ -399,7 +399,7 @@ impl QuickLook {
         }
         let sound = self.sound.read(cx).state_of(&item.path);
         let scale = Scale::Large { width: room.0, height: room.1 };
-        let art = preview::art(item, system, &self.loaded, &self.text, sound, scale, cx);
+        let art = preview::art(item, system, &self.loaded, &self.text, sound, scale, theme);
         match &self.loaded.content {
             Some(Content::Audio { title, artist, album, .. }) => {
                 let title = title.clone().unwrap_or_else(|| item.name.clone());

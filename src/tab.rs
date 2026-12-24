@@ -1086,7 +1086,7 @@ impl Tab {
         let size = self.row_size();
         let thumb =
             if col_id == "name" { crate::thumbs::for_entry(self.path_of(&id), e, size.art, window, cx) } else { None };
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let info = self.trash_info.get(&id);
         let quiet = |s: String| text(s).text_color(theme.text.secondary).tabular_nums().truncate().into_any_element();
         let content = match col_id {
@@ -1201,7 +1201,7 @@ impl Tab {
             .entry(&r.id)
             .filter(|_| !tile)
             .and_then(|e| crate::thumbs::for_entry(self.path_of(&r.id), e, size.art, window, cx));
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let (change, end, cancel) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let folder = self.listed_folder(&r.id);
         let field = text_field(RENAME_FIELD)
@@ -1272,7 +1272,7 @@ impl Tab {
         let lit = !crate::theme::adwaita() && self.lit.contains(&id);
         let size = self.tile_size();
         let art = crate::thumbs::tile_art(path, e, lit, size, window, cx);
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let label = match field {
             Some(field) => field,
             None => div()
@@ -1303,7 +1303,7 @@ impl Tab {
         // The grid fills a selected cell whole; a lit tile covers that with the listing's own
         // background and draws Finder's selection instead: a plate behind the picture and the
         // name on an accent pill.
-        let tile = div().id(row_id(&e.name)).w_full().h(px(size.tile.1)).when(lit, |d| d.bg(theme.surface.base)).child(
+        let tile = div().id(row_id(&e.name)).w_full().h(px(size.tile.1)).when(lit, |d| d.bg(theme.surface.view)).child(
             v_flex()
                 .size_full()
                 .items_center()
@@ -1517,7 +1517,7 @@ impl Render for Tab {
             self.light_tiles(cx);
         }
         let width = self.table_width;
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let me = cx.weak_entity();
         let body: AnyElement = match &self.load {
             _ if self.extras.results.shown() && self.view == View::Columns => {

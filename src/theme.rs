@@ -2,6 +2,7 @@
 //! hold the most space and one for every other file. Everything else reads the theme's tokens.
 
 use nd::prelude::*;
+use nd::theme::Ground;
 
 use trove_fs::DevTag;
 
@@ -9,6 +10,11 @@ use crate::treemap::SLOTS;
 
 pub fn adwaita() -> bool {
     nd::theme::Preset::current() == nd::theme::Preset::Adwaita
+}
+
+/// The theme for what sits on the content pane, which has the view's text colours.
+pub fn on_view(cx: &App) -> Theme {
+    cx.theme().on(Ground::View)
 }
 
 pub fn inset_row(theme: &Theme) -> Div {

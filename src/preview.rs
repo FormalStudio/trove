@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use nd::prelude::*;
+use nd::theme::Ground;
 use trove_fs::FileKind;
 use trove_preview::{Info, Preview as Content, ThumbSize};
 
@@ -240,6 +241,7 @@ pub struct Preview {
     loaded: Loaded,
     text: Entity<TextView>,
     sound: Entity<Sound>,
+    ground: Ground,
     visible: bool,
     /// The pane's width, which the user drags.
     width: f32,
@@ -249,7 +251,8 @@ pub struct Preview {
 }
 
 impl Preview {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    /// `ground` is the pane it sits on, whose text colours it takes.
+    pub fn new(ground: Ground, cx: &mut Context<Self>) -> Self {
         let loader = Loader::new();
         pump(loader.rx.clone(), cx.weak_entity(), |this: &mut Preview, parts, cx| {
             this.receive(parts, cx);
@@ -266,6 +269,7 @@ impl Preview {
             loaded: Loaded::default(),
             text: cx.new(TextView::new),
             sound,
+            ground,
             visible: true,
             width: PANE_W,
             _watch: None,
@@ -427,7 +431,7 @@ impl Render for Preview {
             Subject::One(item) => crate::sysicons::icon(&item.path, item.is_dir, item.kind, FOLDER_ART, window, cx),
             _ => None,
         };
-        let theme = cx.theme();
+        let theme = &cx.theme().on(self.ground);
         let today = Today::now();
         let body = match &subject {
             Subject::Folder { title, items, .. } => v_flex()
@@ -453,14 +457,14 @@ impl Render for Preview {
             }
             Subject::One(item) => {
                 let sound = self.sound.read(cx).state_of(&item.path);
-                let art = art(item, picture, &self.loaded, &self.text, sound, Scale::Pane(self.width), cx);
+                let art = art(item, picture, &self.loaded, &self.text, sound, Scale::Pane(self.width), theme);
                 v_flex()
                     .items_center()
                     .gap(theme.spacing.sm)
                     .child(art)
                     .child(title_text(item.name.clone()))
                     .child(quiet(subtitle(item, &self.loaded), theme))
-                    .child(info_section(item, &self.loaded, &today, cx))
+                    .child(info_section(item, &self.loaded, &today, theme))
             }
         };
         v_flex().id("preview").size_full().overflow_y_scroll().p(theme.spacing.lg).child(body)
@@ -526,9 +530,8 @@ pub fn art(
     text: &Entity<TextView>,
     sound: Option<bool>,
     scale: Scale,
-    cx: &App,
+    theme: &Theme,
 ) -> AnyElement {
-    let theme = cx.theme();
     let large = matches!(scale, Scale::Large { .. });
     let height = px(if large { 0. } else { PANE_ART });
     let room = match scale {
@@ -583,7 +586,7 @@ pub fn art(
                 .rounded(theme.radius.md)
                 .border_1()
                 .border_color(theme.border.subtle)
-                .bg(theme.surface.base)
+                .bg(theme.surface.view)
                 .overflow_hidden()
                 .child(text.clone())
                 .into_any_element()
@@ -660,8 +663,7 @@ pub fn info_rows(item: &Item, loaded: &Loaded, today: &Today) -> Vec<(&'static s
     rows
 }
 
-pub fn info_section(item: &Item, loaded: &Loaded, today: &Today, cx: &App) -> Div {
-    let theme = cx.theme();
+pub fn info_section(item: &Item, loaded: &Loaded, today: &Today, theme: &Theme) -> Div {
     let rows = info_rows(item, loaded, today);
     v_flex()
         .id("preview-info")
@@ -758,7 +760,7 @@ impl TextView {
     }
 
     fn line(&mut self, i: u32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let Some(line) = self.lines.get(i as usize).cloned() else { return div().into_any_element() };
         let mono = theme.fonts.mono.family.clone();
         let digits = self.lines.len().to_string().len().max(2) as f32;
@@ -797,7 +799,7 @@ impl Render for TextView {
         if !self.numbered && self.appearance.changed(window) {
             self.list.invalidate_all(cx);
         }
-        let theme = cx.theme();
+        let theme = &crate::theme::on_view(cx);
         let note = self.note.clone();
         v_flex()
             .id("preview-text")
