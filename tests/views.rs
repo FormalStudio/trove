@@ -5,7 +5,7 @@
 //! fixture: zoom and single click write the settings file, which lives inside it.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use nd::prelude::*;
@@ -392,6 +392,34 @@ fn dragged_rows_carry_their_files_out() {
     h.settle();
     assert!(h.tab().read(&h.cx).showing_results());
     check(&h, "search results");
+}
+
+/// Trashed items drag from every view, inside the app only: another app that moved one would leave
+/// its record behind.
+#[test]
+fn trashed_rows_drag_inside_the_app() {
+    use nd::virtual_list::ListProps;
+    let mut h = Harness::new();
+    h.select(&["Documents"]);
+    h.act(Trash);
+    let trash = h.home.join(".local/share/Trash/files");
+    h.go(".local/share/Trash/files");
+    for view in ["list", "grid", "columns"] {
+        match view {
+            "grid" => h.act(GridView),
+            "columns" => h.act(ColumnsView),
+            _ => {}
+        }
+        h.select(&["Documents"]);
+        let backend = h.cx.backend();
+        let of_trash = |p: &ListProps| p.drag_ids.values().any(|id| Path::new(id.as_ref()).starts_with(&trash));
+        let lists = backend.find(|_, p| p.downcast_ref::<ListProps>().is_some_and(of_trash));
+        assert!(!lists.is_empty(), "{view}: its rows drag");
+        for id in lists {
+            let props = backend.props(id).and_then(|p| p.downcast_ref::<ListProps>()).unwrap();
+            assert!(!props.drag_files.values().any(|f| f.parent() == Some(trash.as_path())), "{view}");
+        }
+    }
 }
 
 #[test]

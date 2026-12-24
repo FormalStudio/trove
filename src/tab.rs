@@ -1638,9 +1638,6 @@ impl Tab {
             .on_activate(move |e: &ActivateEvent<EntryId>, window, cx| {
                 let _ = act.update(cx, |t, cx| t.activate(e.key, window, cx));
             });
-        if self.in_trash {
-            return list;
-        }
         drags_files(list, self.drag_ids(state), self.drop_dests(state), move |id, window, cx| {
             let _ = spring.update(cx, |t, cx| t.spring_open(*id, window, cx));
         })
@@ -2263,10 +2260,14 @@ pub(crate) fn takes_files(element: Div, dir: PathBuf) -> Div {
 }
 
 /// Rows dragged out of the window carry their files to the app they land on, where the platform
-/// can start that drag.
+/// can start that drag. Items in the Trash stay in the app: another one would move the file and
+/// leave its `.trashinfo` behind.
 fn carry_files_out(list: List<EntryId>, ids: Rc<HashMap<EntryId, SharedString>>) -> List<EntryId> {
     if !nd::platform::has(nd::platform::Feature::DragFilesOut) {
         return list;
     }
-    list.drag_out_files(move |id| ids.get(id).filter(|p| !p.is_empty()).map(|p| PathBuf::from(p.to_string())))
+    list.drag_out_files(move |id| {
+        let path = ids.get(id).filter(|p| !p.is_empty()).map(|p| PathBuf::from(p.to_string()))?;
+        (!trove_fs::is_trashed(&path, &crate::env::get().trash)).then_some(path)
+    })
 }

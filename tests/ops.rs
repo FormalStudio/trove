@@ -676,6 +676,25 @@ fn a_folder_dropped_into_itself_stays_with_all_beside_it() {
     }
 }
 
+/// Dragged out of the Trash, a file leaves nothing of itself there, and Undo puts all of it back.
+#[test]
+fn a_file_dragged_out_of_the_trash_is_restored_where_it_lands() {
+    let mut h = Harness::new(&["a.txt", "Folder/"]);
+    let work = h.work();
+    h.select(&["a.txt"]);
+    h.act(Trash);
+    let trash = h.home.join(".local/share/Trash");
+    let info = trash.join("info/a.txt.trashinfo");
+    assert!(info.exists());
+    let paths = vec![trash.join("files/a.txt")];
+    h.act(DropOnto { paths, dest: work.join("Folder"), mode: Transfer::Auto, offer: 0 });
+    trove::ops::run_deferred(&mut h.cx);
+    h.settle();
+    assert!(work.join("Folder/a.txt").exists() && !info.exists());
+    h.act(Undo);
+    assert!(trash.join("files/a.txt").exists() && info.exists());
+}
+
 /// Another app deletes several files at once: those go from the list, and no others.
 #[test]
 fn files_deleted_together_leave_the_others_listed() {

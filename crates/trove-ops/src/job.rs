@@ -13,7 +13,14 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(50);
 #[derive(Clone, Debug)]
 pub(crate) enum Job {
     Op(Op),
-    Pairs(Vec<(PathBuf, PathBuf)>),
+    Pairs { pairs: Vec<(PathBuf, PathBuf)>, infos: Vec<TrashInfoFile> },
+}
+
+/// A `.trashinfo` a move out of the trash removed, for the undo that puts its item back.
+#[derive(Clone, Debug)]
+pub(crate) struct TrashInfoFile {
+    pub path: PathBuf,
+    pub text: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -69,6 +76,8 @@ pub(crate) struct Ctx {
     pub created: Vec<PathBuf>,
     /// Moves and renames that happened, as (from, to).
     pub pairs: Vec<(PathBuf, PathBuf)>,
+    /// What moves out of the trash removed from its `info` folder.
+    pub infos: Vec<TrashInfoFile>,
     /// Items sent to the trash, as (original, trashed).
     pub trashed: Vec<(PathBuf, PathBuf)>,
     /// Items taken out of the trash, as (trashed, restored).
@@ -111,6 +120,7 @@ impl Ctx {
             last_emit: Instant::now() - PROGRESS_EVERY,
             created: Vec::new(),
             pairs: Vec::new(),
+            infos: Vec::new(),
             trashed: Vec::new(),
             restored: Vec::new(),
             modes: Vec::new(),

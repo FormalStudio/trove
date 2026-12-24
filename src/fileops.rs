@@ -438,6 +438,12 @@ pub fn transfer(
         let job = ops::submit(cx, origin, op);
         ops::answer_when_done(cx, job, answer);
     };
+    // An item leaves the Trash wherever it goes, as in Files.
+    let trash = &crate::env::get().trash;
+    let mode = match mode {
+        Transfer::Auto if sources.iter().all(|s| trove_fs::is_trashed(s, trash)) => Transfer::Move,
+        mode => mode,
+    };
     if mode != Transfer::Auto {
         submit(cx, sources, dest, mode == Transfer::Copy);
         return;

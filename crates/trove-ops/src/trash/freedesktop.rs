@@ -87,7 +87,7 @@ fn usable_shared(dir: &Path) -> bool {
 
 /// A volume's trash and its `files` and `info` count only as real folders we own: anyone who can
 /// write to the drive could plant a link there that would make emptying reach outside the trash.
-fn private_dir(dir: &Path, uid: u32) -> bool {
+pub(super) fn private_dir(dir: &Path, uid: u32) -> bool {
     fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir() && sys::owner(&m) == uid)
 }
 

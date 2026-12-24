@@ -7,6 +7,7 @@ pub mod entry;
 pub mod listing;
 pub mod os;
 pub mod places;
+pub mod trash;
 pub mod volumes;
 
 pub use du::{
@@ -21,4 +22,5 @@ pub use places::{
     Place, PlaceIcon, add_bookmark, bookmarks, file_uri, parse_templates_dir, recent, remove_bookmark, state_home,
     templates_dir, trash_dir, trash_files_dir, uri_path, user_dirs,
 };
+pub use trash::{TrashPlace, is_trashed, trash_info_file, trash_place};
 pub use volumes::{Usage, Volume, VolumeKind, is_network_path, unmount, usage, volumes, watch_volumes};

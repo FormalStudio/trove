@@ -5,9 +5,10 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 use crate::Resolution;
-use crate::job::{At, Ctx, R, Stop, fail, name_of};
+use crate::job::{At, Ctx, R, Stop, TrashInfoFile, fail, name_of};
 use crate::names::{copy_name, exists, free_name, keep_both, link_name};
 use crate::sys::{self, ModeExt};
+use crate::trash;
 
 pub(crate) const CHUNK: usize = 1 << 20;
 
@@ -126,6 +127,7 @@ pub(crate) fn transfer(ctx: &mut Ctx, mode: Mode, items: &[(PathBuf, PathBuf)]) 
             Mode::Move => {
                 let skipped = ctx.skipped;
                 move_entry(ctx, src, &dest, replace)?;
+                trash::forget(ctx, src);
                 if ctx.skipped == skipped {
                     ctx.pairs.push((src.clone(), dest.clone()));
                 }
@@ -148,8 +150,9 @@ fn left_in_place(ctx: &Ctx) -> R<()> {
     }
 }
 
-/// Moves `src` to exactly `dest`, which must not exist.
-pub(crate) fn move_exact(ctx: &mut Ctx, pairs: &[(PathBuf, PathBuf)]) -> R<()> {
+/// Moves each source to exactly its destination, which must not exist. One that goes back into a
+/// trash gets its record among `infos` again.
+pub(crate) fn move_exact(ctx: &mut Ctx, pairs: &[(PathBuf, PathBuf)], infos: &[TrashInfoFile]) -> R<()> {
     ctx.total_files += pairs.len() as u64;
     for (from, to) in pairs {
         ctx.check_cancel()?;
@@ -162,7 +165,14 @@ pub(crate) fn move_exact(ctx: &mut Ctx, pairs: &[(PathBuf, PathBuf)]) -> R<()> {
             ensure_dir(parent).at(parent)?;
         }
         let skipped = ctx.skipped;
-        move_entry(ctx, from, to, false)?;
+        let info = trash::record(ctx, to, infos)?;
+        if let Err(e) = move_entry(ctx, from, to, false) {
+            if let Some(info) = info {
+                let _ = fs::remove_file(info);
+            }
+            return Err(e);
+        }
+        trash::forget(ctx, from);
         if ctx.skipped == skipped {
             ctx.pairs.push((from.clone(), to.clone()));
         }
@@ -455,6 +465,7 @@ pub(crate) fn delete_paths(ctx: &mut Ctx, paths: &[PathBuf]) -> R<()> {
     count(ctx, paths)?;
     for path in paths {
         delete_tree(ctx, path)?;
+        trash::forget(ctx, path);
     }
     ctx.progress(true);
     Ok(())

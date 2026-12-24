@@ -13,9 +13,14 @@ use macos as native;
 #[cfg(windows)]
 use windows as native;
 
-use std::path::PathBuf;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
-use crate::job::{Ctx, R};
+use trove_fs::trash_info_file;
+
+use crate::job::{At, Ctx, R, TrashInfoFile};
+use crate::sys::ModeExt;
 
 pub const NO_VOLUME_TRASH: &str = "Cannot move to Trash on this volume";
 
@@ -51,6 +56,11 @@ impl TrashConfig {
         self.data_home.join("Trash")
     }
 
+    /// Where the `.trashinfo` of `item` is, if it is an item in a trash that keeps one.
+    fn info_of(&self, item: &Path) -> Option<PathBuf> {
+        trash_info_file(item, &self.data_home.join("Trash/files"))
+    }
+
     /// Every trash directory that exists: the home one and each volume's.
     pub fn all_trashes(&self) -> Vec<PathBuf> {
         #[cfg(any(target_os = "macos", windows))]
@@ -83,4 +93,43 @@ pub(crate) fn empty_trash(ctx: &mut Ctx) -> R<()> {
         return native::empty_trash(ctx);
     }
     freedesktop::empty_trash(ctx)
+}
+
+/// More than any record holds.
+const INFO_MAX: u64 = 64 * 1024;
+
+/// Whether the `info` folder that holds `record`, and its trash, are ours: see
+/// [`freedesktop::private_dir`].
+fn in_our_trash(ctx: &Ctx, record: &Path) -> bool {
+    record.ancestors().skip(1).take(2).all(|dir| freedesktop::private_dir(dir, ctx.trash.uid))
+}
+
+/// Removes the record of `item` once it has left the trash, and keeps it for the undo.
+pub(crate) fn forget(ctx: &mut Ctx, item: &Path) {
+    let Some(path) = ctx.trash.info_of(item).filter(|_| !crate::names::exists(item)) else { return };
+    let plain = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file() && m.len() <= INFO_MAX);
+    if !plain || !in_our_trash(ctx, &path) {
+        return;
+    }
+    let Ok(text) = fs::read(&path) else { return };
+    if fs::remove_file(&path).is_ok() {
+        ctx.infos.push(TrashInfoFile { path, text });
+    }
+}
+
+/// Writes the record of `item`, about to go back into the trash, and returns where it is.
+pub(crate) fn record(ctx: &Ctx, item: &Path, infos: &[TrashInfoFile]) -> R<Option<PathBuf>> {
+    let Some(path) = ctx.trash.info_of(item) else { return Ok(None) };
+    let Some(info) = infos.iter().find(|i| i.path == path) else { return Ok(None) };
+    if let Some(dir) = path.parent() {
+        DirBuilder::new().recursive(true).unix_mode(0o700).create(dir).at(dir)?;
+    }
+    if !in_our_trash(ctx, &path) {
+        return Ok(None);
+    }
+    // One left by an item that is gone; a new file never follows a link.
+    let _ = fs::remove_file(&path);
+    let mut file = OpenOptions::new().write(true).create_new(true).unix_mode(0o600).open(&path).at(&path)?;
+    file.write_all(&info.text).at(&path)?;
+    Ok(Some(path))
 }
