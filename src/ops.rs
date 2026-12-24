@@ -77,6 +77,36 @@ pub fn submit(cx: &mut App, origin: Origin, op: Op) -> JobId {
     job
 }
 
+/// Keeps the answer to a drop until its action is handled.
+pub fn offer(cx: &mut App, answer: DropAnswer) -> u64 {
+    hub(cx).jobs.clone().update(cx, |j, _| {
+        j.next_offer += 1;
+        j.offers.insert(j.next_offer, answer);
+        j.next_offer
+    })
+}
+
+pub fn take_offer(cx: &mut App, offer: u64) -> Option<DropAnswer> {
+    hub(cx).jobs.clone().update(cx, |j, _| j.offers.remove(&offer))
+}
+
+/// Tells the app that dropped `job`'s files that they were taken, once `job` took every one.
+pub fn answer_when_done(cx: &mut App, job: JobId, answer: Option<DropAnswer>) {
+    hub(cx).jobs.clone().update(cx, |j, _| {
+        if let Some(tracked) = j.tracked.get_mut(&job) {
+            tracked.answer = answer;
+        }
+    });
+}
+
+/// Shows a message in `window`.
+pub fn notify(cx: &mut App, window: WindowId, title: String) {
+    hub(cx).jobs.clone().update(cx, |j, cx| {
+        j.notify_window(window, title);
+        cx.notify();
+    });
+}
+
 pub fn undo(cx: &mut App, origin: Origin) -> Option<JobId> {
     let job = hub(cx).ops.clone().undo()?;
     hub(cx).jobs.clone().update(cx, |j, _| j.track(job, origin, None));
@@ -128,6 +158,7 @@ pub struct Notice {
 struct Tracked {
     origin: Origin,
     op: Option<Op>,
+    answer: Option<DropAnswer>,
 }
 
 pub struct Jobs {
@@ -139,6 +170,8 @@ pub struct Jobs {
     sheet: Option<(JobId, WindowId)>,
     notices: Vec<Notice>,
     next_notice: u64,
+    offers: HashMap<u64, DropAnswer>,
+    next_offer: u64,
     tabs: Vec<WeakEntity<Tab>>,
     /// Every event seen, for tests.
     seen: Vec<OpEvent>,
@@ -155,6 +188,8 @@ impl Jobs {
             sheet: None,
             notices: Vec::new(),
             next_notice: 0,
+            offers: HashMap::new(),
+            next_offer: 0,
             tabs: Vec::new(),
             seen: Vec::new(),
         }
@@ -188,7 +223,7 @@ impl Jobs {
 
     fn track(&mut self, job: JobId, origin: Origin, op: Option<Op>) {
         self.open.insert(job);
-        self.tracked.insert(job, Tracked { origin, op });
+        self.tracked.insert(job, Tracked { origin, op, answer: None });
     }
 
     pub fn dismiss_notice(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -269,7 +304,19 @@ impl Jobs {
                         });
                     }
                     self.deliver(job, &created, cx);
-                    self.tracked.remove(&job);
+                    if let Some(Tracked { op: Some(op), answer: Some(answer), .. }) = self.tracked.remove(&job) {
+                        // One left out over a conflict is not among those created, and one that was
+                        // there already is as it was.
+                        let whole = match &op {
+                            Op::Move { sources, .. } => {
+                                created.len() == sources.len() && !created.iter().any(|c| sources.contains(c))
+                            }
+                            _ => true,
+                        };
+                        if whole {
+                            answer.taken();
+                        }
+                    }
                 }
                 OpEvent::Failed { job, error } => {
                     self.end(job, cx);

@@ -1,7 +1,7 @@
 //! Every command is an action, so a key, a toolbar button and a menu item never disagree. The
 //! keys follow the Keys table in `docs/design.md`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use nd::prelude::*;
 
@@ -161,20 +161,30 @@ pub struct DropOnto {
     pub paths: Vec<PathBuf>,
     pub dest: PathBuf,
     pub mode: crate::fileops::Transfer,
+    /// Where [`ops`](crate::ops) keeps the answer for the app the files come from: it cannot go
+    /// between threads, as an action can.
+    pub offer: u64,
+}
+
+/// Whether the files a drag carries are `place` or hold it: the place neither opens nor takes them.
+pub fn carries(item: &DragItem, place: &Path) -> bool {
+    item.ids.iter().any(|id| place.starts_with(id.as_ref()))
 }
 
 impl DropOnto {
-    /// The files `item` carries, dropped on `dest` with `modifiers` held.
-    pub fn of(item: &DragItem, modifiers: KeyModifiers, dest: PathBuf) -> Self {
-        let paths = item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
-        Self { paths, dest, mode: crate::fileops::Transfer::from_modifiers(modifiers) }
-    }
-
     /// Puts `files` in `dest` once they are known. `dest` is what they were dropped on, whatever the
     /// window shows by then.
     pub fn send(files: &DropFiles, modifiers: KeyModifiers, dest: PathBuf, window: &mut Window, cx: &mut App) {
-        files.then(window, cx, move |item, window, cx| {
-            cx.dispatch_action(window.id(), &Self::of(item, modifiers, dest));
+        files.if_lost(|window, cx| {
+            crate::ops::notify(cx, window.id(), "The other app did not say which files were dropped".to_owned());
+        });
+        files.then(window, cx, move |item, answer, window, cx| {
+            let paths = item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
+            let mode = crate::fileops::Transfer::from_modifiers(modifiers);
+            let offer = crate::ops::offer(cx, answer);
+            if !cx.dispatch_action(window.id(), &Self { paths, dest, mode, offer }) {
+                crate::ops::take_offer(cx, offer);
+            }
         });
     }
 }

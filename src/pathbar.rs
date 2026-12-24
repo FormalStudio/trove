@@ -10,7 +10,7 @@ use std::rc::Rc;
 use nd::prelude::*;
 use trove_fs::Volume;
 
-use crate::actions::{DRAG_FILES, DropOnto, FocusFiles, GoTo, OpenPlaceInNewTab, PATH_EDIT};
+use crate::actions::{DRAG_FILES, DropOnto, FocusFiles, GoTo, OpenPlaceInNewTab, PATH_EDIT, carries};
 use crate::icons;
 use crate::location::Location;
 use crate::pump::pump;
@@ -563,7 +563,11 @@ impl Render for PathBar {
                             .on_drop_files(move |e, files, window, cx| {
                                 DropOnto::send(files, e.modifiers, dest.clone(), window, cx);
                             })
-                            .on_spring_load(move |_: &SpringLoaded, window, cx| on_spring(to.clone(), window, cx))
+                            .on_spring_load(move |e: &SpringLoaded, window, cx| {
+                                if !to.dir().is_some_and(|dir| carries(&e.item, dir)) {
+                                    on_spring(to.clone(), window, cx);
+                                }
+                            })
                     }
                     None => crumb,
                 });

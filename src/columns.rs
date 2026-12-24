@@ -614,7 +614,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         let rows = level.list.rendered().into_iter().chain(level.on_path);
         let paths: HashMap<EntryId, (PathBuf, bool)> =
             rows.filter_map(|id| Some((id, tab.extras.columns.path_in(&dir, id)?))).collect();
-        let ids = paths.iter().map(|(id, (path, _))| (*id, path.display().to_string().into())).collect();
+        let ids = paths.iter().filter_map(|(id, (path, _))| Some((*id, path.to_str()?.to_owned().into()))).collect();
         let (paths, onto) = (Rc::new(paths), dir.clone());
         let folders = paths.clone();
         let list = list(id.to_owned(), &level.list, move |key, w, cx| render((dir.clone(), key), w, cx))

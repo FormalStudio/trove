@@ -550,3 +550,57 @@ fn a_path_bar_segment_has_its_own_menu() {
     let menu = h.menu_on("crumb-drop-0");
     assert_eq!(menu[..3], ["Open in new tab", "Open in terminal", "Copy path"], "{menu:?}");
 }
+
+/// The app files are dropped from can delete the ones it hears were moved. It hears that once they
+/// are all in their new folder, and never of files that stayed.
+#[test]
+fn a_drop_answers_the_app_it_came_from_once_the_files_have_moved() {
+    let mut h = Harness::new(&["taken.txt"]);
+    let window = h.window.id();
+    h.cx.backend_mut().set_window_frame(window, nd::core::Rect::new(0., 0., 1200., 800.));
+    let other = h.home.join("other");
+    fs::create_dir_all(&other).unwrap();
+    let copy = KeyModifiers { control: true, ..KeyModifiers::default() };
+    let drop = |h: &mut Harness, paths: &[PathBuf], modifiers: KeyModifiers| {
+        let at = by_test_id(&mut h.cx, window, "files-table").and_then(|n| n.bounds).unwrap();
+        let at = nd::core::Point { x: at.origin.x + at.size.width / 2., y: at.origin.y + at.size.height / 2. };
+        let ids = paths.iter().map(|p| p.to_str().unwrap().to_owned());
+        h.cx.begin_external_drag(window, DragItem::many(DragItem::FILES, ids));
+        h.cx.set_drag_modifiers(modifiers);
+        assert!(h.cx.drag_released(window, at));
+        h.cx.run_until_idle();
+        trove::ops::run_deferred(&mut h.cx);
+        h.settle();
+        h.cx.backend_mut().take_settled()
+    };
+    let file = |name: &str| {
+        let path = other.join(name);
+        fs::write(&path, name).unwrap();
+        path
+    };
+    let (one, two, taken) = (file("one.txt"), file("two.txt"), file("taken.txt"));
+    let work = h.work();
+
+    assert_eq!(drop(&mut h, std::slice::from_ref(&one), KeyModifiers::default()), [true]);
+    assert!(work.join("one.txt").exists() && !one.exists());
+    assert_eq!(drop(&mut h, std::slice::from_ref(&two), copy), [true]);
+    assert!(work.join("two.txt").exists() && two.exists());
+
+    assert_eq!(drop(&mut h, &[work.join("one.txt")], KeyModifiers::default()), [false], "it is there already");
+    assert_eq!(
+        drop(&mut h, &[other.clone(), work.join("one.txt")], KeyModifiers::default()),
+        [false],
+        "one is not new"
+    );
+    assert_eq!(drop(&mut h, std::slice::from_ref(&work), KeyModifiers::default()), [false], "onto itself");
+    assert_eq!(drop(&mut h, &[work.join("gone")], KeyModifiers::default()), [false], "a failure");
+
+    fs::create_dir_all(&other).unwrap();
+    fs::write(&taken, "newer").unwrap();
+    assert!(drop(&mut h, std::slice::from_ref(&taken), KeyModifiers::default()).is_empty(), "it asks first");
+    let choice = ResolutionChoice { resolution: Resolution::Skip, apply_to_all: false };
+    trove::ops::jobs(&h.cx).update(&mut h.cx, |j, cx| j.answer(choice, cx));
+    h.settle();
+    assert_eq!(h.cx.backend_mut().take_settled(), [false], "skipped");
+    assert!(taken.exists());
+}

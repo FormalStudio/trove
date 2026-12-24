@@ -11,7 +11,7 @@ use std::time::Duration;
 use nd::prelude::*;
 use trove_fs::{Place, PlaceIcon, Usage, Volume, VolumeKind};
 
-use crate::actions::{DRAG_FILES, DropOnto, OpenPlaceInNewTab};
+use crate::actions::{DRAG_FILES, DropOnto, OpenPlaceInNewTab, carries};
 use crate::env::is_device;
 use crate::format;
 use crate::icons;
@@ -221,7 +221,7 @@ impl Sidebar {
             return;
         }
         let me = cx.weak_entity();
-        files.then(window, cx, move |item, _, cx| {
+        files.then(window, cx, move |item, _, _, cx| {
             let paths: Vec<PathBuf> = item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
             let _ = me.clone().update(cx, |_, cx| {
                 crate::ops::background(
@@ -372,7 +372,9 @@ impl Render for Sidebar {
                 let on = e.slot.as_ref().and_then(|s| s.on.clone());
                 let found =
                     on.and_then(|id| spring.update(cx, |this, _| (this.location_of(&id), this.on_open.clone())));
-                if let Some((Some(location), on_open)) = found {
+                if let Some((Some(location), on_open)) = found
+                    && !location.dir().is_some_and(|dir| carries(&e.item, dir))
+                {
                     on_open(location, window, cx);
                 }
             });

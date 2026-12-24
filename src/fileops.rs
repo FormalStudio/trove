@@ -397,15 +397,20 @@ impl Transfer {
 }
 
 /// Files dropped on a folder. Dropping into the Trash trashes them; dropping where they already
-/// are does nothing unless the drop asks for a copy.
+/// are does nothing unless the drop asks for a copy, nor does dropping a folder in itself, along
+/// with whatever was dragged beside it, as in Files.
 fn drop_onto(r: &mut Root, e: &DropOnto, cx: &mut Context<Root>) {
     let dest = e.dest.clone();
-    let sources: Vec<PathBuf> =
-        e.paths.iter().filter(|s| **s != dest && !dest.starts_with(s.as_path())).cloned().collect();
+    let answer = ops::take_offer(cx, e.offer);
+    let sources = e.paths.clone();
+    if sources.iter().any(|s| dest.starts_with(s)) {
+        return;
+    }
     let o = origin(r, cx);
     if dest == crate::env::get().trash {
         if !sources.is_empty() {
-            ops::submit(cx, o, Op::Trash { paths: sources });
+            let job = ops::submit(cx, o, Op::Trash { paths: sources });
+            ops::answer_when_done(cx, job, answer);
         }
         return;
     }
@@ -414,10 +419,11 @@ fn drop_onto(r: &mut Root, e: &DropOnto, cx: &mut Context<Root>) {
         return;
     }
     let root = cx.weak_entity();
-    transfer(cx, root, o, sources, dest, e.mode);
+    transfer(cx, root, o, sources, dest, e.mode, answer);
 }
 
-/// Copies or moves `sources` into `dest`: `Auto` moves when they share its file system.
+/// Copies or moves `sources` into `dest`: `Auto` moves when they share its file system. `answer` is
+/// for another app that dropped them, and was told of a move: that `Auto` copied, it does not hear.
 pub fn transfer(
     cx: &mut App,
     root: WeakEntity<Root>,
@@ -425,10 +431,13 @@ pub fn transfer(
     sources: Vec<PathBuf>,
     dest: PathBuf,
     mode: Transfer,
+    answer: Option<DropAnswer>,
 ) {
     let submit = move |cx: &mut App, sources, dest, copy: bool| {
+        let answer = answer.filter(|_| !copy || mode == Transfer::Copy);
         let op = if copy { Op::Copy { sources, dest_dir: dest } } else { Op::Move { sources, dest_dir: dest } };
-        ops::submit(cx, origin, op);
+        let job = ops::submit(cx, origin, op);
+        ops::answer_when_done(cx, job, answer);
     };
     if mode != Transfer::Auto {
         submit(cx, sources, dest, mode == Transfer::Copy);

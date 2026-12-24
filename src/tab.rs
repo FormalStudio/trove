@@ -1175,20 +1175,24 @@ impl Tab {
     /// Where a drop on a row or on empty space goes: into the folder dropped on, else the folder
     /// shown. Nothing lands in a trash, in Recent or on the results' empty space.
     pub(crate) fn drop_on_row(&self, e: &RowDropped<EntryId>) -> Option<PathBuf> {
-        let kind = e.item.kind.as_ref();
+        self.drop_dest(&e.item, e.key)
+    }
+
+    fn drop_dest(&self, item: &DragItem, on: Option<EntryId>) -> Option<PathBuf> {
+        let kind = item.kind.as_ref();
         if self.in_trash || kind != DRAG_FILES && kind != DragItem::FILES {
             return None;
         }
-        match e.key {
+        match on {
             Some(id) if self.is_folder(&id) => self.path_of(&id),
             _ if self.extras.results.shown() => None,
             _ => self.location.dir().map(Path::to_path_buf),
         }
     }
 
-    /// What a dragged row carries: its path.
-    pub(crate) fn drag_id(&self, id: &EntryId) -> SharedString {
-        self.path_of(id).map(|p| p.display().to_string()).unwrap_or_default().into()
+    /// What a dragged row carries: its path. A drag has no way to say one that is not text.
+    fn drag_id(&self, id: &EntryId) -> Option<SharedString> {
+        Some(self.path_of(id)?.to_str()?.to_owned().into())
     }
 
     /// The name field of a rename in progress, in a row or (`tile`) under a tile's picture.
@@ -1556,7 +1560,7 @@ impl Render for Tab {
                 View::Columns => crate::columns::render(self, cx),
             },
         };
-        let (resize, menu, zoom, pinch) = (me.clone(), me.clone(), me.clone(), me);
+        let (resize, menu, zoom, pinch, drop) = (me.clone(), me.clone(), me.clone(), me.clone(), me);
         let banner = (self.in_trash && !self.entries.is_empty()).then(|| {
             banner("trash-banner", "Items stay in the Trash until you empty it.").action("Empty Trash").on_action(
                 |_: &BannerActionClicked, window, cx| {
@@ -1594,6 +1598,14 @@ impl Render for Tab {
             .context_menu(move |m, window, cx| {
                 let Some(here) = menu.update(cx, |t, cx| t.here(window, cx)) else { return m };
                 menus::folder(m, &here, crate::templates::cached().as_deref().map(Vec::as_slice))
+            })
+            // A folder a drag just opened has no list to drop on until it is read.
+            .accepts_drops([DRAG_FILES, DragItem::FILES])
+            .on_drop_files(move |e, files, window, cx| {
+                let Some(tab) = drop.upgrade() else { return };
+                if let Some(dest) = tab.read(cx).drop_dest(&e.item, None) {
+                    DropOnto::send(files, e.modifiers, dest, window, cx);
+                }
             })
             .children(banner)
             .child(div().flex_1().min_h_0().child(body))
@@ -1692,7 +1704,7 @@ impl Tab {
     /// The paths the rows a drag can start on carry: the ones drawn and the ones selected.
     pub(crate) fn drag_ids(&self, state: &ListState<EntryId>) -> Rc<HashMap<EntryId, SharedString>> {
         let rows = state.rendered().into_iter().chain(state.selected());
-        Rc::new(rows.map(|id| (id, self.drag_id(&id))).collect())
+        Rc::new(rows.filter_map(|id| Some((id, self.drag_id(&id)?))).collect())
     }
 
     fn table_cell(&mut self, (id, col): (EntryId, usize), window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

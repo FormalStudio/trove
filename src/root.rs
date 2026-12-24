@@ -612,9 +612,13 @@ impl Root {
         crate::session::save(cx, session);
     }
 
-    /// Files from another app dropped where nothing takes them land in the folder the active
-    /// tab shows.
+    /// Files from another app dropped on a macOS window land in the folder the active tab shows.
     fn register_drops(&self) {
+        // Elsewhere they are drops like any other, with the keys held and an app that waits to
+        // hear what became of its files.
+        if !cfg!(target_os = "macos") {
+            return;
+        }
         let me = self.me();
         let window = self.window;
         // nd: on macOS files from other apps arrive only as FileDrop, with a position but no
@@ -633,7 +637,7 @@ impl Root {
                 (crate::ops::Origin { window, tab: Some(r.active_tab().downgrade()) }, dest)
             };
             if let Some(dest) = dest {
-                crate::fileops::transfer(cx, at, origin, paths.clone(), dest, crate::fileops::Transfer::Auto);
+                crate::fileops::transfer(cx, at, origin, paths.clone(), dest, crate::fileops::Transfer::Auto, None);
             }
         });
     }

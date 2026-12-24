@@ -11,11 +11,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nd::components::services::Chrome;
-use nd::core::{Rect, WindowId};
+use nd::core::{Point, Rect, WindowId};
 use nd::prelude::*;
 use nd::test::{Role, SemanticNode};
 use nd_backend_gpui::{GpuiBackend, GpuiChrome, GpuiHost};
 use nd_gpui::gpui::{self, HeadlessAppContext, KeyDownEvent, Keystroke, PlatformInput};
+use trove::actions::GoTo;
 use trove::{Location, Root, Start, Tab, View};
 
 const WIDTH: f32 = 1200.;
@@ -473,6 +474,14 @@ impl Rig {
         gpui::ExternalPaths(vec![path].into())
     }
 
+    /// Longer than a drag rests on a folder before it opens.
+    fn rest(&mut self) {
+        let since = std::time::Instant::now();
+        while since.elapsed().as_secs_f64() < nd::test::SPRING_LOAD_DELAY + 0.1 {
+            self.frames(1);
+        }
+    }
+
     /// Runs until `done`, on the frame clock a resting drag waits on.
     fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
         let deadline = std::time::Instant::now() + WAIT;
@@ -566,4 +575,123 @@ fn a_row_dragged_into_an_empty_folder_that_opened_lands_there() {
     let up = gpui::MouseUpEvent { button, position: point_at(to), click_count: 1, ..Default::default() };
     rig.input(PlatformInput::MouseUp(up));
     rig.until("lands in it", |_| library.join("Hollow/loose.txt").exists());
+}
+
+/// Four folders deep, as a drag that rests on a list finds them: each fills the row the last one was
+/// on.
+fn nested(library: &Path) {
+    fs::create_dir_all(library.join("Alpha/A1/B1/C1")).unwrap();
+}
+
+/// The first folder a drag rests on opens, and none under it until the pointer has moved on. Let go
+/// there, the files land in the folder now under the pointer, as in Files.
+#[test]
+fn a_drag_at_rest_opens_one_folder() {
+    let mut rig = Rig::library(nested);
+    let library = rig.home.join("Library");
+    rig.with_tab(|t, cx| t.set_view(View::List, cx));
+    let at = rig.row("files-table", "Alpha");
+    let position = point_at(at);
+    let paths = rig.stray("far.txt");
+    rig.file_drop(gpui::FileDropEvent::Entered { position, paths });
+    rig.file_drop(gpui::FileDropEvent::Pending { position });
+    let alpha = Location::Dir(library.join("Alpha"));
+    rig.until("Alpha opens", |r| r.location() == alpha);
+    rig.settle();
+    for shift in [0., 3.] {
+        let position = point_at((at.0 + shift, at.1));
+        rig.file_drop(gpui::FileDropEvent::Pending { position });
+        rig.rest();
+        assert_eq!(rig.location(), alpha, "moved by {shift}");
+    }
+    rig.file_drop(gpui::FileDropEvent::Submit { position });
+    let landed = library.join("Alpha/A1/far.txt");
+    rig.until("lands in the row under the pointer", |_| landed.exists());
+}
+
+/// The drop comes after the window went to a folder and before that folder's list has a place in
+/// it: it goes there, and the keys held still count.
+#[test]
+fn a_drop_as_a_folder_opens_copies_with_control() {
+    let mut rig = Rig::library(folders);
+    let library = rig.home.join("Library");
+    rig.with_tab(|t, cx| t.set_view(View::List, cx));
+    let at = rig.row("files-table", "Zine");
+    let position = point_at(at);
+    let paths = rig.stray("far.txt");
+    let from = paths.paths()[0].clone();
+    rig.file_drop(gpui::FileDropEvent::Entered { position, paths });
+    rig.file_drop(gpui::FileDropEvent::Modifiers(gpui::Modifiers::control()));
+    rig.file_drop(gpui::FileDropEvent::Pending { position });
+    let (host, window) = (&rig.host, rig.window);
+    rig.cx.update(|cx| {
+        // In one go: the window lays the new list out as soon as this returns.
+        host.update(cx, |app| {
+            app.dispatch_action(window, &GoTo(library.join("Album")));
+            app.frame();
+            app.drag_released(window, Point { x: at.0, y: at.1 });
+        });
+    });
+    let landed = library.join("Album/far.txt");
+    rig.until("lands in the folder opened", |_| landed.exists());
+    assert!(from.exists(), "a copy leaves the other app's file");
+}
+
+/// A folder dragged a little and let go where it was, or on another of the folders dragged with it,
+/// stays, and so do the others.
+#[test]
+fn a_dragged_folder_takes_no_part_of_its_drag() {
+    let mut rig = Rig::library(|library| {
+        nested(library);
+        fs::create_dir_all(library.join("Beta")).unwrap();
+        fs::write(library.join("loose.txt"), "loose").unwrap();
+    });
+    let library = rig.home.join("Library");
+    rig.with_tab(|t, cx| t.set_view(View::List, cx));
+    let button = gpui::MouseButton::Left;
+    for (selected, onto) in [(&["Alpha"][..], "Alpha"), (&["Alpha", "Beta", "loose.txt"], "Beta")] {
+        rig.with_tab(|t, cx| t.select_names(selected, cx));
+        rig.frames(2);
+        let (from, to) = (rig.row("files-table", "Alpha"), rig.row("files-table", onto));
+        let down = gpui::MouseDownEvent { button, position: point_at(from), click_count: 1, ..Default::default() };
+        rig.input(PlatformInput::MouseDown(down));
+        rig.drag_to((from.0 + 14., from.1));
+        rig.drag_to(to);
+        rig.rest();
+        assert_eq!(rig.location(), Location::Dir(library.clone()), "{onto} does not open");
+        let up = gpui::MouseUpEvent { button, position: point_at(to), click_count: 1, ..Default::default() };
+        rig.input(PlatformInput::MouseUp(up));
+        rig.frames(10);
+        rig.with_app(trove::ops::run_deferred);
+        rig.settle();
+        for name in ["Alpha/A1/B1/C1", "Beta", "loose.txt"] {
+            assert!(library.join(name).exists(), "{name} after a drop on {onto}");
+        }
+    }
+}
+
+/// Files the other app never names, and a folder that is gone by the time it does.
+#[test]
+fn a_drop_that_comes_to_nothing_says_so() {
+    let mut rig = Rig::library(folders);
+    let library = rig.home.join("Library");
+    let notices = |rig: &Rig| {
+        rig.host.read(|cx| trove::ops::jobs(cx).read(cx).notices().iter().map(|n| n.title.clone()).collect::<Vec<_>>())
+    };
+    let hold = |rig: &mut Rig| {
+        let position = point_at(rig.row("files-columns", "Zine"));
+        rig.file_drop(gpui::FileDropEvent::Held { position, modifiers: gpui::Modifiers::none() });
+    };
+    hold(&mut rig);
+    rig.file_drop(gpui::FileDropEvent::Arrived(None));
+    rig.frames(2);
+    assert_eq!(notices(&rig), ["The other app did not say which files were dropped"]);
+
+    hold(&mut rig);
+    fs::remove_dir_all(library.join("Zine")).unwrap();
+    let stray = rig.stray("kept.txt");
+    let from = stray.paths()[0].clone();
+    rig.file_drop(gpui::FileDropEvent::Arrived(Some(stray)));
+    rig.until("the failure shows", |rig| notices(rig).len() == 2);
+    assert!(from.exists());
 }
