@@ -564,9 +564,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     }
     let resized_row = me.clone();
     let separator = crate::theme::on_view(cx).separator;
-    let trash = tab.is_trash();
     let column = |index: usize, dir: Option<&Path>, content: AnyElement| {
-        let dir = dir.filter(|_| !trash).map(Path::to_path_buf);
         let column = div()
             .id(format!("column-box-{index}"))
             .flex_shrink_0()
@@ -576,7 +574,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
             .border_color(separator)
             .child(content);
         match dir {
-            Some(dir) => crate::tab::takes_files(column, dir),
+            Some(dir) => crate::tab::takes_files(column, dir.to_path_buf()),
             None => column,
         }
     };
@@ -595,7 +593,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
             rows.filter_map(|id| Some((id, tab.extras.columns.path_in(&dir, id)?))).collect();
         let ids = paths.iter().filter_map(|(id, (path, _))| Some((*id, path.to_str()?.to_owned().into()))).collect();
         let folders = paths.iter().filter(|(_, (_, is_dir))| *is_dir).map(|(id, (path, _))| (*id, path.clone()));
-        let dests = crate::tab::Destinations { here: (!trash).then(|| dir.to_path_buf()), folders: folders.collect() };
+        let dests = crate::tab::Destinations { here: Some(dir.to_path_buf()), folders: folders.collect() };
         let list = list(id.to_owned(), &level.list, move |key, w, cx| render((dir.clone(), key), w, cx))
             .inset()
             .estimated_row_height(px(tab.row_size().height))

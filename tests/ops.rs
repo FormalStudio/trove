@@ -695,6 +695,31 @@ fn a_file_dragged_out_of_the_trash_is_restored_where_it_lands() {
     assert!(trash.join("files/a.txt").exists() && info.exists());
 }
 
+/// A drop whose files were named after it was let go is judged again once they are known.
+#[test]
+fn a_trash_takes_drops_on_its_items_folder_alone() {
+    let mut h = Harness::new(&["a.txt", "b.txt", ".Trash-1000/files/Old/", ".Trash-1000/info/"]);
+    let work = h.work();
+    let home_trash = h.home.join(".local/share/Trash");
+    let usb = work.join(".Trash-1000");
+    let drop = |h: &mut Harness, path: PathBuf, dest: PathBuf| {
+        h.act(DropOnto { paths: vec![path], dest, mode: Transfer::Auto, offer: 0 });
+        trove::ops::run_deferred(&mut h.cx);
+        h.settle();
+    };
+    for inside in ["files/Old", "info", ""] {
+        drop(&mut h, work.join("a.txt"), usb.join(inside));
+        assert!(work.join("a.txt").exists(), "{inside:?} takes nothing");
+    }
+    drop(&mut h, work.join("a.txt"), usb.join("files"));
+    assert!(!work.join("a.txt").exists() && home_trash.join("info/a.txt.trashinfo").exists());
+
+    drop(&mut h, usb.join("files/Old"), home_trash.join("files"));
+    drop(&mut h, home_trash.join("files/a.txt"), usb.join("files"));
+    assert!(usb.join("files/Old").exists() && home_trash.join("files/a.txt").exists(), "trashed already");
+    assert!(trove::ops::jobs(&h.cx).read(&h.cx).notices().is_empty());
+}
+
 /// Another app deletes several files at once: those go from the list, and no others.
 #[test]
 fn files_deleted_together_leave_the_others_listed() {

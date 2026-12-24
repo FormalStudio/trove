@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use nd::prelude::*;
+use trove_fs::{TrashPlace, trash_place};
 
 pub use crate::fileops::Transfer;
 
@@ -168,9 +169,22 @@ pub struct DropOnto {
     pub offer: u64,
 }
 
-/// Whether the files a drag carries are `place` or hold it: the place neither opens nor takes them.
-pub fn carries(item: &DragItem, place: &Path) -> bool {
-    item.ids.iter().any(|id| place.starts_with(id.as_ref()))
+/// Whether `place` takes none of the files a drag carries: they are it or hold it, or
+/// [`trash_refuses`] them.
+pub fn refuses(item: &DragItem, place: &Path) -> bool {
+    let mut paths = item.ids.iter().map(|id| Path::new(id.as_ref()));
+    paths.clone().any(|p| place.starts_with(p)) || trash_refuses(&mut paths, place)
+}
+
+/// Whether `place` is in a trash and takes no `files`: a trash takes them on its folder of items
+/// alone, where they get a record, and none that are in one already.
+pub fn trash_refuses<'a>(files: &mut impl Iterator<Item = &'a Path>, place: &Path) -> bool {
+    let trash = &crate::env::get().trash;
+    match trash_place(place, trash) {
+        Some(TrashPlace::Files) => files.any(|f| trash_place(f, trash).is_some()),
+        Some(TrashPlace::Inside) => true,
+        None => false,
+    }
 }
 
 impl DropOnto {
