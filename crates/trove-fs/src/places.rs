@@ -67,8 +67,9 @@ pub fn bookmarks() -> Vec<Place> {
     read_bookmarks(&sys::bookmarks_file())
 }
 
-pub fn add_bookmark(path: &Path, label: Option<&str>) -> io::Result<()> {
-    add_bookmark_in(&sys::bookmarks_file(), path, label)
+/// Adds `path` before the bookmark of `before`, or after them all.
+pub fn add_bookmark(path: &Path, label: Option<&str>, before: Option<&Path>) -> io::Result<()> {
+    add_bookmark_in(&sys::bookmarks_file(), path, label, before)
 }
 
 pub fn remove_bookmark(path: &Path) -> io::Result<()> {
@@ -182,8 +183,8 @@ fn read_bookmarks(file: &Path) -> Vec<Place> {
     parse_bookmarks(&fs::read_to_string(file).unwrap_or_default())
 }
 
-pub(crate) fn add_bookmark_in(file: &Path, path: &Path, label: Option<&str>) -> io::Result<()> {
-    let mut text = match fs::read_to_string(file) {
+pub(crate) fn add_bookmark_in(file: &Path, path: &Path, label: Option<&str>, before: Option<&Path>) -> io::Result<()> {
+    let text = match fs::read_to_string(file) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e),
@@ -191,16 +192,18 @@ pub(crate) fn add_bookmark_in(file: &Path, path: &Path, label: Option<&str>) -> 
     if parse_bookmarks(&text).iter().any(|p| p.icon != PlaceIcon::Network && p.path == path) {
         return Ok(());
     }
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str(&file_uri(path));
+    let mut lines: Vec<&str> = text.lines().collect();
+    let names = |line: &&str, path: &Path| {
+        parse_bookmark_line(line).is_some_and(|p| p.icon != PlaceIcon::Network && p.path == path)
+    };
+    let at = before.and_then(|before| lines.iter().position(|line| names(line, before))).unwrap_or(lines.len());
+    let mut added = file_uri(path);
     if let Some(l) = label.map(str::trim).filter(|l| !l.is_empty()) {
-        text.push(' ');
-        text.push_str(l);
+        added.push(' ');
+        added.push_str(l);
     }
-    text.push('\n');
-    write_atomic(file, &text)
+    lines.insert(at, &added);
+    write_atomic(file, &(lines.join("\n") + "\n"))
 }
 
 pub(crate) fn remove_bookmark_in(file: &Path, path: &Path) -> io::Result<()> {
@@ -271,11 +274,17 @@ file://otherhost/srv/x
     fn bookmark_add_remove_roundtrip() {
         let dir = tempfile::tempdir().expect("tempdir");
         let file = dir.path().join("gtk-3.0/bookmarks");
-        add_bookmark_in(&file, Path::new("/home/kyan/Projects"), None).expect("add");
-        add_bookmark_in(&file, Path::new("/home/kyan/My Stuff #1"), Some("Stuff")).expect("add");
-        add_bookmark_in(&file, Path::new("/home/kyan/Projects"), Some("again")).expect("dup add");
+        add_bookmark_in(&file, Path::new("/home/kyan/Projects"), None, None).expect("add");
+        add_bookmark_in(&file, Path::new("/home/kyan/My Stuff #1"), Some("Stuff"), None).expect("add");
+        add_bookmark_in(&file, Path::new("/home/kyan/Projects"), Some("again"), None).expect("dup add");
         let text = fs::read_to_string(&file).expect("read");
         assert_eq!(text, "file:///home/kyan/Projects\nfile:///home/kyan/My%20Stuff%20%231 Stuff\n");
+        add_bookmark_in(&file, Path::new("/srv/between"), None, Some(Path::new("/home/kyan/My Stuff #1")))
+            .expect("add");
+        let between = fs::read_to_string(&file).expect("read");
+        assert_eq!(between.lines().nth(1), Some("file:///srv/between"));
+        remove_bookmark_in(&file, Path::new("/srv/between")).expect("remove");
+        assert_eq!(fs::read_to_string(&file).expect("read"), text);
         let p = read_bookmarks(&file);
         assert_eq!(p[1].path, Path::new("/home/kyan/My Stuff #1"));
 

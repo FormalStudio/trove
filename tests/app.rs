@@ -478,8 +478,8 @@ mod picking {
     use super::*;
 
     /// The buttons of a confirmation, in order.
-    const CANCEL: usize = 0;
-    const GO_AHEAD: usize = 1;
+    const GO_AHEAD: usize = 0;
+    const CANCEL: usize = 1;
 
     /// A platform that keeps each alert's title and answers when the test says.
     #[derive(Default)]
@@ -576,7 +576,7 @@ mod picking {
 
         fn answer_alert(&mut self, button: usize) {
             let done = self.alerts.pending.borrow_mut().remove(0);
-            done(AlertResponse(button), &mut self.h.cx);
+            done(AlertResponse::Button(button), &mut self.h.cx);
             self.h.settle();
         }
     }
@@ -758,12 +758,12 @@ mod picking {
         assert!(p.outcome().is_empty(), "nothing is returned before the answer");
         assert_eq!(p.alerts.shown.borrow().as_slice(), ["\u{201c}chapter1.md\u{201d} already exists. Replace it?"]);
         let keep = p.alerts.pending.borrow_mut().remove(0);
-        keep(AlertResponse(CANCEL), &mut p.h.cx);
+        keep(AlertResponse::Button(CANCEL), &mut p.h.cx);
         p.h.settle();
         assert!(p.outcome().is_empty(), "Cancel in the alert keeps the picker open");
         p.h.act(PickAccept);
         let replace = p.alerts.pending.borrow_mut().remove(0);
-        replace(AlertResponse(GO_AHEAD), &mut p.h.cx);
+        replace(AlertResponse::Button(GO_AHEAD), &mut p.h.cx);
         p.h.settle();
         assert_eq!(p.picked(), [uri("Documents/chapter1.md")]);
     }

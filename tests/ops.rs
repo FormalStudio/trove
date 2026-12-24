@@ -54,9 +54,10 @@ impl ChromeServices for Platform {
         self.alerts.borrow_mut().push(alert.title.to_string());
         let destructive = alert.buttons.iter().position(|b| b.role == ButtonRole::Destructive);
         if destructive.is_some() {
-            assert_eq!(alert.buttons[0].role, ButtonRole::Cancel, "Return cancels {:?}", alert.title);
+            let default = alert.default_index().map(|i| alert.buttons[i].role);
+            assert_eq!(default, Some(ButtonRole::Cancel), "Return cancels {:?}", alert.title);
         }
-        done(AlertResponse(destructive.unwrap_or(0)), cx);
+        done(AlertResponse::Button(destructive.unwrap_or(0)), cx);
     }
     fn open_dialog(&self, cx: &mut App, _: WindowId, _: OpenDialog, done: OpenCallback) {
         done(None, cx);
@@ -573,4 +574,88 @@ fn a_path_bar_segment_has_its_own_menu() {
     h.settle();
     let menu = h.menu_on("crumb-drop-0");
     assert_eq!(menu[..3], ["Open in new tab", "Open in terminal", "Copy path"], "{menu:?}");
+}
+
+/// The app files are dropped from can delete the ones it hears were moved. It hears that once they
+/// are all in their new folder, and never of files that stayed.
+#[test]
+fn a_drop_answers_the_app_it_came_from_once_the_files_have_moved() {
+    let mut h = Harness::new(&["taken.txt"]);
+    let window = h.window.id();
+    h.cx.backend_mut().set_window_frame(window, nd::core::Rect::new(0., 0., 1200., 800.));
+    let other = h.home.join("other");
+    fs::create_dir_all(&other).unwrap();
+    let copy = KeyModifiers { control: true, ..KeyModifiers::default() };
+    let drop = |h: &mut Harness, paths: &[PathBuf], modifiers: KeyModifiers| {
+        let at = by_test_id(&mut h.cx, window, "files-table").and_then(|n| n.bounds).unwrap();
+        let at = nd::core::Point { x: at.origin.x + at.size.width / 2., y: at.origin.y + at.size.height / 2. };
+        let ids = paths.iter().map(|p| p.to_str().unwrap().to_owned());
+        h.cx.begin_external_drag(window, DragItem::many(DragItem::FILES, ids));
+        h.cx.set_drag_modifiers(modifiers);
+        let itself = paths.contains(&h.work());
+        assert_eq!(h.cx.drag_released(window, at), !itself);
+        h.cx.run_until_idle();
+        trove::ops::run_deferred(&mut h.cx);
+        h.settle();
+        h.cx.backend_mut().take_settled()
+    };
+    let file = |name: &str| {
+        let path = other.join(name);
+        fs::write(&path, name).unwrap();
+        path
+    };
+    let (one, two, taken) = (file("one.txt"), file("two.txt"), file("taken.txt"));
+    let work = h.work();
+
+    assert_eq!(drop(&mut h, std::slice::from_ref(&one), KeyModifiers::default()), [true]);
+    assert!(work.join("one.txt").exists() && !one.exists());
+    assert_eq!(drop(&mut h, std::slice::from_ref(&two), copy), [true]);
+    assert!(work.join("two.txt").exists() && two.exists());
+
+    assert_eq!(drop(&mut h, &[work.join("one.txt")], KeyModifiers::default()), [false], "it is there already");
+    assert_eq!(
+        drop(&mut h, &[other.clone(), work.join("one.txt")], KeyModifiers::default()),
+        [false],
+        "one is not new"
+    );
+    assert_eq!(drop(&mut h, std::slice::from_ref(&work), KeyModifiers::default()), [false], "onto itself");
+    assert_eq!(drop(&mut h, &[work.join("gone")], KeyModifiers::default()), [false], "a failure");
+
+    fs::create_dir_all(&other).unwrap();
+    fs::write(&taken, "newer").unwrap();
+    assert!(drop(&mut h, std::slice::from_ref(&taken), KeyModifiers::default()).is_empty(), "it asks first");
+    let choice = ResolutionChoice { resolution: Resolution::Skip, apply_to_all: false };
+    trove::ops::jobs(&h.cx).update(&mut h.cx, |j, cx| j.answer(choice, cx));
+    h.settle();
+    assert_eq!(h.cx.backend_mut().take_settled(), [false], "skipped");
+    assert!(taken.exists());
+}
+
+/// A folder does not go into itself or a folder in it, nor does what was dragged beside it, however
+/// the drop came about: its files can be named after what they were let go on was picked.
+#[test]
+fn a_folder_dropped_into_itself_stays_with_all_beside_it() {
+    let mut h = Harness::new(&["Outer/", "Outer/Inner/", "loose.txt"]);
+    let work = h.work();
+    for (dest, mode) in [("Outer", Transfer::Auto), ("Outer/Inner", Transfer::Auto), ("Outer/Inner", Transfer::Copy)] {
+        let paths = vec![work.join("Outer"), work.join("loose.txt")];
+        h.act(DropOnto { paths, dest: work.join(dest), mode, offer: 0 });
+        trove::ops::run_deferred(&mut h.cx);
+        h.settle();
+        assert_eq!(h.on_disk(), ["Outer", "loose.txt"], "{dest}");
+        assert_eq!(fs::read_dir(work.join("Outer/Inner")).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(work.join("Outer")).unwrap().count(), 1);
+        assert!(trove::ops::jobs(&h.cx).read(&h.cx).notices().is_empty(), "no job was tried");
+    }
+}
+
+/// Another app deletes several files at once: those go from the list, and no others.
+#[test]
+fn files_deleted_together_leave_the_others_listed() {
+    let mut h = Harness::new(&["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]);
+    for name in ["a.txt", "b.txt", "d.txt"] {
+        fs::remove_file(h.work().join(name)).unwrap();
+    }
+    h.eventually("the deleted files go", |h| h.names().len() == 2);
+    assert_eq!(h.names(), ["c.txt", "e.txt"]);
 }

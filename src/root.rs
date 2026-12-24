@@ -240,7 +240,6 @@ impl Root {
             let _ = preview.update(cx, |q, cx| q.close(cx));
             true
         });
-        this.register_drops();
         this.activate(active, window, cx);
         this
     }
@@ -613,32 +612,6 @@ impl Root {
         crate::session::save(cx, session);
     }
 
-    /// Files from another app dropped where nothing takes them land in the folder the active
-    /// tab shows.
-    fn register_drops(&self) {
-        let me = self.me();
-        let window = self.window;
-        // nd: on macOS files from other apps arrive only as FileDrop, with a position but no
-        // element, so there a drop on a folder row or a sidebar place lands here too.
-        nd::system::on_event(&nd::system::system(), move |event, cx| {
-            let nd::system::SystemEvent::FileDrop { window: on, paths, .. } = event else { return };
-            if *on != window || paths.is_empty() {
-                return;
-            }
-            let Some(root) = me.upgrade() else { return };
-            let at = me.clone();
-            let (origin, dest) = {
-                let r = root.read(cx);
-                let tab = r.active_tab().read(cx);
-                let dest = tab.location().dir().map(PathBuf::from).filter(|_| !tab.is_trash());
-                (crate::ops::Origin { window, tab: Some(r.active_tab().downgrade()) }, dest)
-            };
-            if let Some(dest) = dest {
-                crate::fileops::transfer(cx, at, origin, paths.clone(), dest, crate::fileops::Transfer::Auto);
-            }
-        });
-    }
-
     fn view_switch(&self) -> impl IntoElement + use<> {
         let view = self.chrome.as_ref().map_or(View::List, |c| c.view);
         let at = match view {
@@ -681,7 +654,7 @@ impl Root {
 
     fn tab_strip(&self, cx: &App) -> impl IntoElement + use<> {
         if crate::theme::adwaita() {
-            return div().id("tab-strip").w_full().child(self.tab_bar());
+            return div().id("tab-strip").w_full().child(self.tab_bar(cx));
         }
         let theme = cx.theme();
         let count = self.tabs.len();
@@ -690,11 +663,11 @@ impl Root {
             .w_full()
             .items_stretch()
             .bg(theme.surface.sidebar)
-            .child(div().min_w_0().w(px(TAB_W * count as f32 + ADD_W)).child(self.tab_bar()))
+            .child(div().min_w_0().w(px(TAB_W * count as f32 + ADD_W)).child(self.tab_bar(cx)))
             .child(div().flex_1().border_b_1().border_color(theme.border.subtle))
     }
 
-    fn tab_bar(&self) -> TabStrip {
+    fn tab_bar(&self, cx: &App) -> TabStrip {
         let active = format!("tab-{}", self.tabs[self.active].0);
         let specs = self.tabs.iter().zip(&self.titles).map(|((id, _), title)| nd::components::TabSpec {
             id: format!("tab-{id}").into(),
@@ -702,7 +675,10 @@ impl Root {
             icon: None,
             closable: true,
         });
-        let (select, close, add, drop) = (self.me(), self.me(), self.me(), self.me());
+        let (select, close, add) = (self.me(), self.me(), self.me());
+        let shown = |(_, tab): &(u64, Entity<Tab>)| tab.read(cx).location().dir().map(PathBuf::from);
+        let folders: Rc<Vec<Option<PathBuf>>> = Rc::new(self.tabs.iter().map(shown).collect());
+        let refused = folders.clone();
         let count = self.tabs.len();
         tab_strip("tabs")
             .presentation(TabStyle::Strip)
@@ -738,17 +714,15 @@ impl Root {
                 });
             })
             .accepts_drops([DRAG_FILES, DragItem::FILES])
-            .on_drop(move |e: &Dropped, window, cx| {
-                let Some(this) = drop.upgrade() else { return };
-                let dest = {
-                    let r = this.read(cx);
-                    let tab = e.slot.as_ref().and_then(|s| s.on.as_deref()).and_then(|id| r.index_of(id));
-                    tab.and_then(|i| r.tabs[i].1.read(cx).location().dir().map(PathBuf::from))
-                };
-                let Some(dest) = dest else { return };
-                let paths = e.item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
-                let mode = crate::fileops::Transfer::from_modifiers(e.modifiers);
-                cx.dispatch_action(window.id(), &DropOnto { paths, dest, mode });
+            .refuses_drops(move |item, slot| {
+                let tab = slot.filter(|s| s.on.is_some()).and_then(|s| refused.get(s.index)?.as_ref());
+                tab.is_none_or(|dir| crate::actions::carries(item, dir))
+            })
+            .on_drop_files(move |e, files, window, cx| {
+                let tab = e.slot.as_ref().filter(|s| s.on.is_some()).and_then(|s| folders.get(s.index)?.clone());
+                if let Some(dest) = tab {
+                    DropOnto::send(files, e.modifiers, dest, window, cx);
+                }
             })
     }
 
@@ -775,14 +749,12 @@ impl Root {
         let mut bar = toolbar();
         if adwaita {
             bar = bar.sidebar_toggle();
-            if !self.sidebar_collapsed
-                && let Some(button) = menu.take()
-            {
+            if let Some(button) = menu.take() {
                 bar = bar
                     .flexible_space()
                     .leading(text("Trove").font_weight(FontWeight::BOLD))
                     .flexible_space()
-                    .leading(button);
+                    .sidebar_end(button);
             }
         }
         let toolbar = bar
@@ -814,15 +786,19 @@ impl Root {
             toolbar.item(field.tooltip("Search"))
         };
         // The system's inspector toggle sits over the preview pane, at the window's trailing edge.
+        let results = self.active_tab().read(cx).showing_results();
+        let room = if results { self.beside_sidebar_w() } else { self.size.0 };
         let toolbar = if titled && !self.in_columns(cx) {
             toolbar.inspector_toggle()
-        } else if !self.preview_fits(cx) {
+        } else if !self.preview_fits(room, cx) {
             toolbar
         } else {
+            // Where only the sidebar leaves the pane no room the button stays, and opens the Quick
+            // Look instead: it does not come and go while the sidebar slides.
             toolbar.item(
                 icon_button("preview-toggle", Icon::PanelRight)
                     .tooltip("Preview")
-                    .checked(self.shows_preview(cx))
+                    .checked(self.shows_preview(cx) && self.preview_fits(self.beside_sidebar_w(), cx))
                     .dispatch(TogglePreview),
             )
         };
@@ -836,12 +812,13 @@ impl Root {
         if self.sidebar_collapsed { self.size.0 } else { self.size.0 - self.sidebar_w }
     }
 
-    fn preview_fits(&self, cx: &App) -> bool {
+    /// Whether a preview fits in `room`, the width beside the sidebar.
+    fn preview_fits(&self, room: f32, cx: &App) -> bool {
         if self.in_columns(cx) {
             let results = self.active_tab().read(cx).showing_results();
-            return crate::columns::preview_fits(self.beside_sidebar_w(), results);
+            return crate::columns::preview_fits(room, results);
         }
-        !crate::theme::adwaita() || self.beside_sidebar_w() >= crate::preview::PANE_MIN + ADWAITA_CONTENT_MIN
+        !crate::theme::adwaita() || room >= crate::preview::PANE_MIN + ADWAITA_CONTENT_MIN
     }
 
     fn in_columns(&self, cx: &App) -> bool {
@@ -851,7 +828,7 @@ impl Root {
     /// Whether the preview pane shows. The columns view never has it: there the preview is the
     /// row's last column, under the same button.
     fn preview_visible(&self, cx: &App) -> bool {
-        self.shows_preview(cx) && self.preview_fits(cx) && !self.in_columns(cx)
+        self.shows_preview(cx) && self.preview_fits(self.beside_sidebar_w(), cx) && !self.in_columns(cx)
     }
 
     /// The preview pane's width as drawn: it gives up its own width, down to its least, before
@@ -921,7 +898,7 @@ impl Root {
         .on_action(cx.listener(|this, _: &ListView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::List, cx))))
         .on_action(cx.listener(|this, _: &GridView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::Grid, cx))))
         .on_action(cx.listener(|this, _: &TogglePreview, window, cx| {
-            if !this.preview_fits(cx) {
+            if !this.preview_fits(this.beside_sidebar_w(), cx) {
                 let tab = this.active_tab().clone();
                 this.quicklook.update(cx, |q, cx| q.toggle(&tab, window, cx));
                 return;

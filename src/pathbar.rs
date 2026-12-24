@@ -10,8 +10,7 @@ use std::rc::Rc;
 use nd::prelude::*;
 use trove_fs::Volume;
 
-use crate::actions::{DRAG_FILES, DropOnto, FocusFiles, GoTo, OpenPlaceInNewTab, PATH_EDIT};
-use crate::fileops::Transfer;
+use crate::actions::{FocusFiles, GoTo, OpenPlaceInNewTab, PATH_EDIT};
 use crate::icons;
 use crate::location::Location;
 use crate::pump::pump;
@@ -546,25 +545,21 @@ impl Render for PathBar {
                 );
             } else {
                 let on_go = self.on_go.clone();
-                let to = seg.location.clone();
+                let (to, target) = (seg.location.clone(), seg.location.clone());
+                let on_spring = on_go.clone();
                 let b = seg
                     .button(format!("crumb-{i}"))
-                    .on_click(move |_: &ClickEvent, window, cx| on_go(to.clone(), window, cx));
+                    .on_click(move |_: &ClickEvent, window, cx| on_go(target.clone(), window, cx));
                 let crumb = div().id(format!("crumb-drop-{i}")).flex_shrink_0().child(b);
                 row = row.child(match seg.location.dir().map(Path::to_path_buf) {
                     Some(dest) => {
                         let tab_dest = dest.clone();
-                        crumb
+                        crate::tab::takes_files(crumb, dest.clone())
                             .context_menu(crumb_menu(cx.weak_entity(), dest.clone()))
                             .on_middle_click(move |_: &MiddleClickEvent, window, cx| {
                                 cx.dispatch_action(window.id(), &OpenPlaceInNewTab(Location::Dir(tab_dest.clone())));
                             })
-                            .accepts_drops([DRAG_FILES, DragItem::FILES])
-                            .on_drop(move |e: &Dropped, window, cx| {
-                                let paths = e.item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
-                                let mode = Transfer::from_modifiers(e.modifiers);
-                                cx.dispatch_action(window.id(), &DropOnto { paths, dest: dest.clone(), mode });
-                            })
+                            .on_spring_load(move |_: &SpringLoaded, window, cx| on_spring(to.clone(), window, cx))
                     }
                     None => crumb,
                 });

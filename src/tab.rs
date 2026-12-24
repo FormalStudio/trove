@@ -12,13 +12,12 @@ use nd::components::services::show_context_menu;
 use nd::components::{ContextMenuRequested, ScopedContainer};
 use nd::core::WindowId;
 use nd::prelude::*;
-use nd::virtual_list::{List, RowDropped, SelectionChanged};
+use nd::virtual_list::{List, SelectionChanged};
 use trove_fs::{
     Change, Entry, EntryId, EntryKind, IdMap, IdSet, ListError, ListEvent, Listing, Meta, SortKey, SortOrder, Usage,
 };
 
-use crate::actions::{DRAG_FILES, DropOnto, FILES, Item, Items, OpenPlaceInNewTab, RENAMING};
-use crate::fileops::Transfer;
+use crate::actions::{DRAG_FILES, DropOnto, FILES, Item, Items, OpenPlaceInNewTab, RENAMING, carries};
 use crate::format::{self, Today};
 use crate::icons;
 use crate::location::Location;
@@ -121,8 +120,6 @@ pub struct Tab {
     /// Items "Show in folder" named: selected once the folder has listed its names.
     show_items: Vec<EntryId>,
     table_width: f32,
-    /// The shown folders, which take drops on their rows.
-    folders: Rc<IdSet>,
     /// The tiles last drawn selected. The grid redraws a tile only when its version moves, and
     /// a tile draws its own selection, so a change of selection bumps the tiles it touches.
     lit: IdSet,
@@ -216,7 +213,6 @@ impl Tab {
             reveal: None,
             show_items: Vec::new(),
             table_width: DEFAULT_WIDTH,
-            folders: Rc::default(),
             maybe_file: false,
             home: crate::env::get().home.clone(),
             trash: crate::env::get().trash.clone(),
@@ -694,7 +690,11 @@ impl Tab {
 
     fn remove(&mut self, id: EntryId) -> bool {
         let Some(i) = self.index.remove(&id) else { return false };
-        self.entries.remove(i);
+        // The caller sorts once every change is in, and until then the others keep their places.
+        self.entries.swap_remove(i);
+        if let Some(moved) = self.entries.get(i) {
+            self.index.insert(moved.id, i);
+        }
         self.versions.remove(&id);
         true
     }
@@ -709,9 +709,8 @@ impl Tab {
     /// hands the keys to the view in use. Only rows whose version moved render again.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let filter = Filter::new(self.query.trim());
-        let (show_hidden, in_trash) = (self.show_hidden, self.in_trash);
+        let show_hidden = self.show_hidden;
         let pick = self.pick.clone();
-        let mut folders = IdSet::default();
         self.visible.clear();
         for e in &self.entries {
             if (show_hidden || !e.hidden)
@@ -719,12 +718,8 @@ impl Tab {
                 && pick.as_ref().is_none_or(|p| p.shows(e, listed_folder(e)))
             {
                 self.visible.push(e.id);
-                if !in_trash && listed_folder(e) {
-                    folders.insert(e.id);
-                }
             }
         }
-        self.folders = Rc::new(folders);
         // Search results cover the listing; its list catches up when they go, which spares a
         // keystroke handing a 100k-row list over that nobody sees.
         if !self.extras.results.shown() {
@@ -1175,23 +1170,20 @@ impl Tab {
 
     /// Where a drop on a row or on empty space goes: into the folder dropped on, else the folder
     /// shown. Nothing lands in a trash, in Recent or on the results' empty space.
-    pub(crate) fn drop_on_row(&self, e: &RowDropped<EntryId>) -> Option<DropOnto> {
-        let kind = e.item.kind.as_ref();
-        if self.in_trash || kind != DRAG_FILES && kind != DragItem::FILES {
+    fn drop_dest(&self, on: Option<EntryId>) -> Option<PathBuf> {
+        if self.in_trash {
             return None;
         }
-        let dest = match e.key {
+        match on {
             Some(id) if self.is_folder(&id) => self.path_of(&id),
             _ if self.extras.results.shown() => None,
             _ => self.location.dir().map(Path::to_path_buf),
-        }?;
-        let paths = e.item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
-        Some(DropOnto { paths, dest, mode: Transfer::from_modifiers(e.modifiers) })
+        }
     }
 
-    /// What a dragged row carries: its path.
-    pub(crate) fn drag_id(&self, id: &EntryId) -> SharedString {
-        self.path_of(id).map(|p| p.display().to_string()).unwrap_or_default().into()
+    /// What a dragged row carries: its path. A drag has no way to say one that is not text.
+    fn drag_id(&self, id: &EntryId) -> Option<SharedString> {
+        Some(self.path_of(id)?.to_str()?.to_owned().into())
     }
 
     /// The name field of a rename in progress, in a row or (`tile`) under a tile's picture.
@@ -1567,6 +1559,14 @@ impl Render for Tab {
                 },
             )
         });
+        let body = div().id("files-body").flex_1().min_h_0().child(body);
+        // The columns take drops each for its own folder. A folder a drag just opened has no list
+        // to drop on until it is read.
+        let whole = (self.view != View::Columns).then(|| self.drop_dest(None)).flatten();
+        let body = match whole {
+            Some(dir) => takes_files(body, dir),
+            None => body,
+        };
         div()
             .id(VIEW_ID)
             .key_context(if self.renaming.is_some() { RENAMING } else { FILES })
@@ -1596,7 +1596,7 @@ impl Render for Tab {
             })
             .context_menu(folder_menu(menu, None))
             .children(banner)
-            .child(div().flex_1().min_h_0().child(body))
+            .child(body)
     }
 }
 
@@ -1629,7 +1629,7 @@ impl Tab {
         cx: &mut Context<Self>,
     ) -> List<EntryId> {
         let me = cx.weak_entity();
-        let (sel, act, drop) = (me.clone(), me.clone(), me);
+        let (sel, act, spring) = (me.clone(), me.clone(), me);
         let list = self
             .selection_mode(list, state)
             .on_selection_change(move |e: &SelectionChanged<EntryId>, _, cx| {
@@ -1641,18 +1641,27 @@ impl Tab {
         if self.in_trash {
             return list;
         }
-        let ids = self.drag_ids(state);
-        let folders = self.folders.clone();
-        carry_files_out(list, ids.clone())
-            .drag_rows(DRAG_FILES, move |id| ids.get(id).cloned())
-            .accepts_drops([DRAG_FILES, DragItem::FILES])
-            .drop_on(move |id| folders.contains(id))
-            .on_drop(move |e: &RowDropped<EntryId>, window, cx| {
-                let Some(tab) = drop.upgrade() else { return };
-                if let Some(action) = tab.read(cx).drop_on_row(e) {
-                    cx.dispatch_action(window.id(), &action);
-                }
-            })
+        drags_files(list, self.drag_ids(state), self.drop_dests(state), move |id, window, cx| {
+            let _ = spring.update(cx, |t, cx| t.spring_open(*id, window, cx));
+        })
+    }
+
+    /// Where the rows `state` shows and the space beside them take a drop.
+    pub(crate) fn drop_dests(&self, state: &ListState<EntryId>) -> Destinations {
+        let folders = state.rendered().into_iter().filter(|id| self.is_folder(id));
+        Destinations {
+            here: self.drop_dest(None),
+            folders: folders.filter_map(|id| Some((id, self.drop_dest(Some(id))?))).collect(),
+        }
+    }
+
+    /// Opens the folder a drag rests on: as the next column, or in place of this one.
+    pub(crate) fn spring_open(&mut self, id: EntryId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view == View::Columns && !self.extras.results.shown() {
+            self.select_only(id, cx);
+        } else if let Some(path) = self.path_of(&id) {
+            self.navigate(Location::Dir(path), window, cx);
+        }
     }
 
     fn pinch_zoom(&mut self, event: &PinchEvent) -> Option<usize> {
@@ -1691,7 +1700,7 @@ impl Tab {
     /// The paths the rows a drag can start on carry: the ones drawn and the ones selected.
     pub(crate) fn drag_ids(&self, state: &ListState<EntryId>) -> Rc<HashMap<EntryId, SharedString>> {
         let rows = state.rendered().into_iter().chain(state.selected());
-        Rc::new(rows.map(|id| (id, self.drag_id(&id))).collect())
+        Rc::new(rows.filter_map(|id| Some((id, self.drag_id(&id)?))).collect())
     }
 
     fn table_cell(&mut self, (id, col): (EntryId, usize), window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -2205,9 +2214,57 @@ impl Tab {
     }
 }
 
+/// Where a list takes drops: the folder each of its rows is, and the one beside the rows, which is
+/// the whole list's.
+#[derive(Default)]
+pub(crate) struct Destinations {
+    pub here: Option<PathBuf>,
+    pub folders: HashMap<EntryId, PathBuf>,
+}
+
+impl Destinations {
+    fn of(&self, on: Option<&EntryId>) -> Option<&PathBuf> {
+        on.map_or(self.here.as_ref(), |id| self.folders.get(id))
+    }
+}
+
+/// Rows that drag their files, in the app and out of it, and take files dropped on a folder or
+/// beside the rows. A drag that rests on a folder opens it.
+pub(crate) fn drags_files(
+    list: List<EntryId>,
+    ids: Rc<HashMap<EntryId, SharedString>>,
+    dests: Destinations,
+    on_spring: impl Fn(&EntryId, &mut Window, &mut App) + 'static,
+) -> List<EntryId> {
+    let dests = Rc::new(dests);
+    let (rows, refused) = (dests.clone(), dests.clone());
+    carry_files_out(list, ids.clone())
+        .drag_rows(DRAG_FILES, move |id| ids.get(id).cloned())
+        .accepts_drops([DRAG_FILES, DragItem::FILES])
+        .drop_on(move |id| rows.folders.contains_key(id))
+        .drops_into_list()
+        .refuses_drops(move |item, on| refused.of(on).is_none_or(|dest| carries(item, dest)))
+        .on_drop_files(move |e, files, window, cx| {
+            if let Some(dest) = dests.of(e.key.as_ref()) {
+                DropOnto::send(files, e.modifiers, dest.clone(), window, cx);
+            }
+        })
+        .on_spring_load(on_spring)
+}
+
+/// An element that stands for `dir`: files dropped on it go there.
+pub(crate) fn takes_files(element: Div, dir: PathBuf) -> Div {
+    let dest = dir.clone();
+    element
+        .accepts_drops([DRAG_FILES, DragItem::FILES])
+        .outline_drops()
+        .refuses_drops(move |item| carries(item, &dir))
+        .on_drop_files(move |e, files, window, cx| DropOnto::send(files, e.modifiers, dest.clone(), window, cx))
+}
+
 /// Rows dragged out of the window carry their files to the app they land on, where the platform
 /// can start that drag.
-pub(crate) fn carry_files_out(list: List<EntryId>, ids: Rc<HashMap<EntryId, SharedString>>) -> List<EntryId> {
+fn carry_files_out(list: List<EntryId>, ids: Rc<HashMap<EntryId, SharedString>>) -> List<EntryId> {
     if !nd::platform::has(nd::platform::Feature::DragFilesOut) {
         return list;
     }

@@ -375,9 +375,10 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
   apps. No other menu has icons, as in GNOME Files. Sort, order and view are radio items.
 - Confirmations (delete, empty the Trash, replace, and the optional one before moving to the
   Trash) start on Cancel, so Return changes nothing.
-- Drag and drop: rows and tiles onto folders, breadcrumb segments and the folder shown; one
-  file system moves, another copies; Ctrl held copies and Shift held moves. Files dropped from
-  other apps land in the folder shown.
+- Drag and drop: rows and tiles onto folders, breadcrumb segments, places, tabs and the folder
+  shown; one file system moves, another copies; Ctrl held copies and Shift held moves. A drop goes
+  to what is outlined and nowhere else. The space in a column is that column's folder; the preview,
+  the space beside the last column and search results' empty space take nothing.
 
 ### Keys
 

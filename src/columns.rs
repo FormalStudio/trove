@@ -5,7 +5,9 @@
 //! columns changes the tab's folder without adding to its history. The columns scroll sideways
 //! from the start folder on, the keyboard's column and what follows it kept in view.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -192,6 +194,11 @@ impl Columns {
                 let mut batch = vec![first];
                 batch.extend(rx.try_iter());
                 level.apply(batch, show_hidden, sort, cx);
+            }
+            // Live changes after the listing finished, as `Tab::drain` takes them.
+            let changes: Vec<ListEvent> = rx.try_iter().collect();
+            if !changes.is_empty() {
+                level.apply(changes, show_hidden, sort, cx);
             }
         }
     }
@@ -557,27 +564,39 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     }
     let resized_row = me.clone();
     let separator = crate::theme::on_view(cx).separator;
-    let column = |index: usize, content: AnyElement| {
-        div()
+    let trash = tab.is_trash();
+    let column = |index: usize, dir: Option<&Path>, content: AnyElement| {
+        let dir = dir.filter(|_| !trash).map(Path::to_path_buf);
+        let column = div()
             .id(format!("column-box-{index}"))
             .flex_shrink_0()
             .w(px(COLUMN_W))
             .h_full()
             .border_r_1()
             .border_color(separator)
-            .child(content)
+            .child(content);
+        match dir {
+            Some(dir) => crate::tab::takes_files(column, dir),
+            None => column,
+        }
     };
     let beside = |index: usize, level: &Level, content: AnyElement| {
         let menu = crate::tab::folder_menu(me.clone(), Some(level.dir.clone()));
-        column(index, content).context_menu(menu).into_any_element()
+        column(index, Some(&level.dir), content).context_menu(menu).into_any_element()
     };
     let level_list = |level: &Level, id: &str, me: WeakEntity<Tab>, cx: &Context<Tab>| {
         let dir = level.dir.clone();
         let render = cx.processor(Tab::column_row);
-        let (sel, act) = (me.clone(), me);
-        let at = dir.clone();
+        let (sel, act, spring) = (me.clone(), me.clone(), me);
+        let (at, sprung) = (dir.clone(), dir.clone());
         let dir_of_act = dir.clone();
-        list(id.to_owned(), &level.list, move |key, w, cx| render((dir.clone(), key), w, cx))
+        let rows = level.list.rendered().into_iter().chain(level.on_path);
+        let paths: HashMap<EntryId, (PathBuf, bool)> =
+            rows.filter_map(|id| Some((id, tab.extras.columns.path_in(&dir, id)?))).collect();
+        let ids = paths.iter().filter_map(|(id, (path, _))| Some((*id, path.to_str()?.to_owned().into()))).collect();
+        let folders = paths.iter().filter(|(_, (_, is_dir))| *is_dir).map(|(id, (path, _))| (*id, path.clone()));
+        let dests = crate::tab::Destinations { here: (!trash).then(|| dir.to_path_buf()), folders: folders.collect() };
+        let list = list(id.to_owned(), &level.list, move |key, w, cx| render((dir.clone(), key), w, cx))
             .inset()
             .estimated_row_height(px(tab.row_size().height))
             .selected_opt(level.on_path)
@@ -600,8 +619,11 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
                         crate::keys::open_file(&path, window, cx);
                     }
                 });
-            })
-            .into_any_element()
+            });
+        crate::tab::drags_files(list, Rc::new(ids), dests, move |id, _, cx| {
+            let _ = spring.update(cx, |t, cx| t.retarget(Location::Dir(sprung.to_path_buf()), Some(*id), cx));
+        })
+        .into_any_element()
     };
 
     let mut row_items: Vec<AnyElement> = Vec::new();
@@ -613,7 +635,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         .inset()
         .estimated_row_height(px(tab.row_size().height));
     let current = tab.file_list(current, &tab.extras.columns.current, cx).into_any_element();
-    row_items.push(column(depth, current).into_any_element());
+    row_items.push(column(depth, tab.location().dir(), current).into_any_element());
     if let Some(child) = &tab.extras.columns.child {
         row_items.push(beside(depth + 1, child, level_list(child, NEXT, me.clone(), cx)));
     }

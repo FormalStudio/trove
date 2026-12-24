@@ -77,6 +77,44 @@ pub fn submit(cx: &mut App, origin: Origin, op: Op) -> JobId {
     job
 }
 
+/// Keeps the answer to a drop until its action is handled.
+pub fn offer(cx: &mut App, answer: DropAnswer) -> u64 {
+    hub(cx).jobs.clone().update(cx, |j, _| {
+        j.next_offer += 1;
+        j.offers.insert(j.next_offer, answer);
+        j.next_offer
+    })
+}
+
+pub fn take_offer(cx: &mut App, offer: u64) -> Option<DropAnswer> {
+    hub(cx).jobs.clone().update(cx, |j, _| j.offers.remove(&offer))
+}
+
+/// Tells the app that dropped `job`'s files that they were taken, once `job` took every one.
+pub fn answer_when_done(cx: &mut App, job: JobId, answer: Option<DropAnswer>) {
+    hub(cx).jobs.clone().update(cx, |j, _| {
+        if let Some(tracked) = j.tracked.get_mut(&job) {
+            tracked.answer = answer;
+        }
+    });
+}
+
+/// Shows a message in `window`.
+pub fn notify(cx: &mut App, window: WindowId, title: String) {
+    hub(cx).jobs.clone().update(cx, |j, cx| {
+        j.notify_window(window, title);
+        cx.notify();
+    });
+}
+
+/// Says in `window` how many things a drop left where they were.
+pub fn notify_left_out(cx: &mut App, window: WindowId, count: usize) {
+    if count > 0 {
+        let items = if count == 1 { "1 item was".to_owned() } else { format!("{count} items were") };
+        notify(cx, window, format!("{items} left out of the drop"));
+    }
+}
+
 pub fn undo(cx: &mut App, origin: Origin) -> Option<JobId> {
     let job = hub(cx).ops.clone().undo()?;
     hub(cx).jobs.clone().update(cx, |j, _| j.track(job, origin, None));
@@ -128,6 +166,7 @@ pub struct Notice {
 struct Tracked {
     origin: Origin,
     op: Option<Op>,
+    answer: Option<DropAnswer>,
 }
 
 pub struct Jobs {
@@ -139,6 +178,8 @@ pub struct Jobs {
     sheet: Option<(JobId, WindowId)>,
     notices: Vec<Notice>,
     next_notice: u64,
+    offers: HashMap<u64, DropAnswer>,
+    next_offer: u64,
     tabs: Vec<WeakEntity<Tab>>,
     /// Every event seen, for tests.
     seen: Vec<OpEvent>,
@@ -155,6 +196,8 @@ impl Jobs {
             sheet: None,
             notices: Vec::new(),
             next_notice: 0,
+            offers: HashMap::new(),
+            next_offer: 0,
             tabs: Vec::new(),
             seen: Vec::new(),
         }
@@ -188,7 +231,7 @@ impl Jobs {
 
     fn track(&mut self, job: JobId, origin: Origin, op: Option<Op>) {
         self.open.insert(job);
-        self.tracked.insert(job, Tracked { origin, op });
+        self.tracked.insert(job, Tracked { origin, op, answer: None });
     }
 
     pub fn dismiss_notice(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -269,7 +312,19 @@ impl Jobs {
                         });
                     }
                     self.deliver(job, &created, cx);
-                    self.tracked.remove(&job);
+                    if let Some(Tracked { op: Some(op), answer: Some(answer), .. }) = self.tracked.remove(&job) {
+                        // One left out over a conflict is not among those created, and one that was
+                        // there already is as it was.
+                        let whole = match &op {
+                            Op::Move { sources, .. } => {
+                                created.len() == sources.len() && !created.iter().any(|c| sources.contains(c))
+                            }
+                            _ => true,
+                        };
+                        if whole {
+                            answer.taken();
+                        }
+                    }
                 }
                 OpEvent::Failed { job, error } => {
                     self.end(job, cx);
@@ -422,8 +477,8 @@ fn verb(op: &Op) -> &'static str {
     }
 }
 
-/// Asks before something is deleted or replaced and runs `then` once `action` is chosen. Cancel is
-/// first, which makes it the button Return presses.
+/// Asks before something is deleted or replaced and runs `then` once `action` is chosen. Return
+/// presses Cancel.
 pub fn confirm(
     cx: &mut App,
     window: WindowId,
@@ -432,10 +487,10 @@ pub fn confirm(
     action: &'static str,
     then: impl FnOnce(&mut App) + 'static,
 ) {
-    let mut alert = Alert::new(title).style(AlertStyle::Warning).cancel("Cancel").destructive(action);
+    let mut alert = Alert::confirm(title, action);
     alert.message = message.map(Into::into);
     nd::chrome::alert(cx, window, alert, move |answer, cx| {
-        if answer.0 == 1 {
+        if answer.button() == Some(0) {
             then(cx);
         }
     });
@@ -541,8 +596,8 @@ type Job = Box<dyn FnOnce() + Send>;
 
 /// [`background`] on one worker thread shared by every call, so the work runs in the order it
 /// was asked for: a paste right after a copy reads what the copy put on the clipboard, though
-/// `wl-copy` takes a moment to start.
-fn in_order<V: 'static, T: Send + 'static>(
+/// `wl-copy` takes a moment to start. Each change to the bookmarks file starts from the last one.
+pub(crate) fn in_order<V: 'static, T: Send + 'static>(
     entity: WeakEntity<V>,
     work: impl FnOnce() -> T + Send + 'static,
     done: impl FnOnce(&mut V, T, &mut Context<V>) + 'static,
@@ -550,7 +605,7 @@ fn in_order<V: 'static, T: Send + 'static>(
     static QUEUE: std::sync::OnceLock<flume::Sender<Job>> = std::sync::OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
         let (tx, rx) = flume::unbounded::<Job>();
-        let _ = std::thread::Builder::new().name("trove-clipboard".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("trove-in-order".into()).spawn(move || {
             for job in rx.iter() {
                 job();
             }

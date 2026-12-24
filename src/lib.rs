@@ -104,7 +104,8 @@ pub(crate) fn open_with_preview(cx: &mut App, start: Start, preview: Option<bool
     let options = WindowOptions::main("main")
         .title("Trove")
         .size(size(px(w), px(h)))
-        .min_size(size(px(minimum_width()), px(400.)));
+        .min_size(size(px(minimum_width()), px(400.)))
+        .takes_file_moves();
     let window = cx.open_window(options, move |window, cx| {
         cx.new(|cx| {
             let mut root = Root::new(start, window, cx);
@@ -127,7 +128,8 @@ pub fn open_picker(
     let mut options = WindowOptions::main("picker")
         .title(request.window_title())
         .size(size(px(960.), px(620.)))
-        .min_size(size(px(minimum_width()), px(400.)));
+        .min_size(size(px(minimum_width()), px(400.)))
+        .takes_file_moves();
     if let Some(parent) = request.parent() {
         options = options.child_of(parent);
         if request.modal {

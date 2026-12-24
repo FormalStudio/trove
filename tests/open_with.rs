@@ -29,7 +29,7 @@ impl ChromeServices for Platform {
         self.menus.borrow_mut().push(menu);
     }
     fn alert(&self, cx: &mut App, _: WindowId, _: Alert, done: AlertCallback) {
-        done(AlertResponse(0), cx);
+        done(AlertResponse::Button(0), cx);
     }
     fn open_dialog(&self, cx: &mut App, _: WindowId, _: OpenDialog, done: OpenCallback) {
         done(None, cx);

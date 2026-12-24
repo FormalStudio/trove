@@ -55,7 +55,15 @@ minute, focused or behind another window.
   off the window thread. A folder that is slow to answer says "Waiting for server" after one
   second and the window stays responsive.
 - Copy, move, rename, trash, restore, compress and extract run as queued jobs with progress,
-  conflict handling and undo. Hold Ctrl while dragging to copy, Shift to move.
+  conflict handling and undo. A drag moves within a file system and copies to another; hold
+  Ctrl to copy, or Shift to move. Dropping files from another app goes by what that app and the
+  desktop agreed on. On GNOME, Ctrl copies, and Shift is the same as no key, so a drop on another
+  file system copies. On wlroots compositors (Sway, labwc) a key pressed after the drag began is
+  not seen, and the drop does what the other app prefers.
+  What is outlined under the drag gets the files, and where nothing is outlined nothing takes them.
+  Items that could not come along are counted in a notice.
+  A drag held on a folder, a place or a part of the path opens it, on every platform, and one held
+  near an edge scrolls.
   Make link in a file's menu puts a symbolic link beside it.
 - The status bar adds up the selected files and, once walked, the selected folders, and its
   slider sets the size of the rows or tiles.
