@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "ab_glyph_rasterizer"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
+
+[[package]]
 name = "accesskit"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -158,6 +164,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc890384c8602f339876ded803c97ad529f3842aba97f6392b3dba0dd171769b"
 dependencies = [
  "equator",
+]
+
+[[package]]
+name = "alloc-no-stdlib"
+version = "2.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc7bb162ec39d46ab1ca8c77bf72e890535becd1751bb45f64c597edb4c8c6b3"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
+dependencies = [
+ "alloc-no-stdlib",
 ]
 
 [[package]]
@@ -584,6 +605,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "bincode"
+version = "1.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f45e9417d87227c7a56d22e471c6206462cba514c7590c09aff4cf6d1ddcad"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "bit-set"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3"
+dependencies = [
+ "bit-vec 0.8.0",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -600,6 +639,12 @@ checksum = "56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c"
 dependencies = [
  "bit-vec 0.10.2",
 ]
+
+[[package]]
+name = "bit-vec"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
 
 [[package]]
 name = "bit-vec"
@@ -742,6 +787,27 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "brotli"
+version = "8.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5cc91aac060a7a1e25823bdccbfb6af1875b88f17c6daac97894eed8207166b3"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
+ "brotli-decompressor",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "5.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
+dependencies = [
+ "alloc-no-stdlib",
+ "alloc-stdlib",
 ]
 
 [[package]]
@@ -1069,6 +1135,15 @@ dependencies = [
  "serde",
  "termcolor",
  "unicode-width",
+]
+
+[[package]]
+name = "color"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ec7c5eb7a16992b1904d76c517d170ab353b0e0b3d5a0c81a8a0cd1037893cf"
+dependencies = [
+ "bytemuck",
 ]
 
 [[package]]
@@ -1427,6 +1502,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "hybrid-array",
+]
+
+[[package]]
+name = "csv"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "52cd9d68cf7efc6ddfaaee42e7288d3a99d613d4b50f76ce9827ae0c6e14f938"
+dependencies = [
+ "csv-core",
+ "itoa",
+ "ryu",
+ "serde_core",
+]
+
+[[package]]
+name = "csv-core"
+version = "0.1.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "704a3c26996a80471189265814dbc2c257598b96b8a7feae2d31ace646bb9782"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -1952,6 +2048,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c942e64b20ecd39933d5ff938ca4fdb6ef0d298cc3855b231179a5ef0b24948d"
 
 [[package]]
+name = "fancy-regex"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "998b056554fbe42e03ae0e152895cd1a7e1002aec800fdc6635d20270260c46f"
+dependencies = [
+ "bit-set 0.8.0",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1970,6 +2077,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
+]
+
+[[package]]
+name = "fearless_simd"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f01f72121f35ff82c86494a151be666e9f76c6614e4b30a98db901247630d908"
+
+[[package]]
+name = "fearless_simd_macros"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e91d94c6885390b81782d7ee60fd6583b33907333a8b340de25ccf468353315"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -2092,9 +2216,9 @@ dependencies = [
 
 [[package]]
 name = "font-types"
-version = "0.12.6"
+version = "0.12.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c92d9081c7ab3bd83ef1eecdfad090f3d966e3ce74106779664114cfe1a6274"
+checksum = "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d"
 dependencies = [
  "bytemuck",
 ]
@@ -2381,6 +2505,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "glifo"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ae2e3b09ea1cc45c994a405e4d4154901d4caa867d3e1be3a02be641f62fefa"
+dependencies = [
+ "bytemuck",
+ "foldhash 0.2.0",
+ "hashbrown 0.17.1",
+ "log",
+ "peniko",
+ "png 0.18.1",
+ "skrifa 0.49.0",
+ "smallvec",
+ "vello_common",
+]
+
+[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2448,7 +2589,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast"
 version = "0.1.13"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2558,7 +2699,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-linux"
 version = "0.1.13"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2701,7 +2842,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-wgpu"
 version = "0.1.13"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2760,7 +2901,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre"
 version = "0.3.11"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2830,7 +2971,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-apple"
 version = "0.3.11"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "anyhow",
  "async-task",
@@ -2944,7 +3085,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-linux"
 version = "0.3.11"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3147,7 +3288,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-wgpu"
 version = "0.3.11"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3176,7 +3317,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-windows"
 version = "0.3.11"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3217,6 +3358,15 @@ name = "gpui-pre-ztracing-macro"
 version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "99b18b06f5026b3d312488eacfdddbe78f82b4bf32bb2d2bc3186e31e552b797"
+
+[[package]]
+name = "guillotiere"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b17e70c989c36bad147b27a58d148c0741c51448aa5653436547323e524d0ab"
+dependencies = [
+ "euclid",
+]
 
 [[package]]
 name = "half"
@@ -3288,6 +3438,114 @@ dependencies = [
 ]
 
 [[package]]
+name = "hayro"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6bedb47ffdb2c83fcd15defb207cec51560fdc3bb00a69b971d367bb0756a4c5"
+dependencies = [
+ "ab_glyph_rasterizer",
+ "bytemuck",
+ "fearless_simd",
+ "hayro-interpret",
+ "kurbo",
+ "pic-scale",
+ "rustc-hash 2.1.3",
+ "vello_cpu",
+]
+
+[[package]]
+name = "hayro-ccitt"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7386a71562102ab9cdf8c0d48b30112f0fcd44660539c6b671a1d48a91c58833"
+
+[[package]]
+name = "hayro-cmap"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06be914cba56425c59b792fcfbb8af6ffa1e9c75c8bdb0fbca56037459c182e3"
+dependencies = [
+ "brotli",
+ "hayro-postscript",
+]
+
+[[package]]
+name = "hayro-font"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7280853684e279fa21a972f6d7da39df7a4833a055c27fa5af95412b721a6c08"
+dependencies = [
+ "bitflags 2.13.2",
+ "hayro-cmap",
+ "hayro-syntax",
+ "kurbo",
+ "phf",
+ "rustc-hash 2.1.3",
+ "siphasher",
+ "skrifa 0.50.0",
+]
+
+[[package]]
+name = "hayro-interpret"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dfbe7770c59913e595be4ac3b3b05b1330d3dd9a36506f79aa38f6d42bf87d5b"
+dependencies = [
+ "bitflags 2.13.2",
+ "hayro-cmap",
+ "hayro-font",
+ "hayro-postscript",
+ "hayro-syntax",
+ "kurbo",
+ "moxcms",
+ "rustc-hash 2.1.3",
+ "siphasher",
+ "smallvec",
+]
+
+[[package]]
+name = "hayro-jbig2"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6401fb0161ebf988b07b23e5b65589f130b3aa4cc812d474af5792729f468af6"
+dependencies = [
+ "fearless_simd",
+ "hayro-ccitt",
+]
+
+[[package]]
+name = "hayro-jpeg2000"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a290bb5f51468fc428edf8099674e85ce10fdf5257d9b3cc144a3b7eb94f1776"
+dependencies = [
+ "fearless_simd",
+]
+
+[[package]]
+name = "hayro-postscript"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc2d80da85f31c3fdc0366431f44cfd645a9da1e242ed1f4a61f213d9765660f"
+
+[[package]]
+name = "hayro-syntax"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c55fe29b7de834c2dd0f248c06ac6f2d67e6943ddfecfc409bdba7d58fdc4f9e"
+dependencies = [
+ "hayro-ccitt",
+ "hayro-jbig2",
+ "hayro-jpeg2000",
+ "memchr",
+ "miniz_oxide 0.8.9",
+ "rustc-hash 2.1.3",
+ "smallvec",
+ "zlib-rs",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "heapless"
 version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3311,9 +3569,9 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "heic-rs"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8883c3bfa6b4ff19a40e52a6dc051c5612cbe21bf408fc6d4875e8dfd777cb66"
+checksum = "d49b15a89afa2dcb507a217880eb20df21aeadf04af40366a969f9b505a0c648"
 dependencies = [
  "rayon",
 ]
@@ -4063,6 +4321,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39c29a617ce3df32c08497bdc1ab6e2376e0b17948ac166a2fbe5977c5954cd9"
 
 [[package]]
+name = "linked-hash-map"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0717cef1bc8b636c6e1c1bbdefc09e6322da8a9321966e8928ef80d20f7f770f"
+
+[[package]]
 name = "linktime-proc-macro"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4421,7 +4685,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
 dependencies = [
  "num-traits",
- "pxfm",
+ "pxfm 0.1.30",
 ]
 
 [[package]]
@@ -4493,7 +4757,7 @@ dependencies = [
 [[package]]
 name = "nd"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "embed-resource",
  "futures-channel",
@@ -4510,6 +4774,7 @@ dependencies = [
  "nd-os-linux",
  "nd-os-web",
  "nd-os-windows",
+ "nd-preview",
  "nd-settings",
  "nd-system",
  "nd-terminal",
@@ -4528,7 +4793,7 @@ dependencies = [
 [[package]]
 name = "nd-automation"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "interprocess",
  "nd-core",
@@ -4540,7 +4805,7 @@ dependencies = [
 [[package]]
 name = "nd-backend-appkit"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -4568,7 +4833,7 @@ dependencies = [
 [[package]]
 name = "nd-backend-gpui"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "emojis",
  "futures",
@@ -4591,13 +4856,14 @@ dependencies = [
 [[package]]
 name = "nd-components"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "base64 0.22.1",
  "emojis",
  "heic-rs",
  "image",
  "js-sys",
+ "moxcms",
  "nd-core",
  "nd-gpui",
  "nd-icons",
@@ -4618,7 +4884,7 @@ dependencies = [
 [[package]]
 name = "nd-core"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "serde",
  "web-time",
@@ -4627,7 +4893,7 @@ dependencies = [
 [[package]]
 name = "nd-diag"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "chrono",
  "console_error_panic_hook",
@@ -4645,7 +4911,7 @@ dependencies = [
 [[package]]
 name = "nd-gesture"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "nd-core",
 ]
@@ -4653,7 +4919,7 @@ dependencies = [
 [[package]]
 name = "nd-gpui"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "gpui-fast",
  "gpui-fast-linux",
@@ -4667,7 +4933,7 @@ dependencies = [
 [[package]]
 name = "nd-icons"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "libloading",
  "xdg-mime",
@@ -4676,12 +4942,12 @@ dependencies = [
 [[package]]
 name = "nd-macros"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 
 [[package]]
 name = "nd-os-linux"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "futures",
  "nd-backend-gpui",
@@ -4698,7 +4964,7 @@ dependencies = [
 [[package]]
 name = "nd-os-web"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "js-sys",
  "nd-backend-gpui",
@@ -4714,7 +4980,7 @@ dependencies = [
 [[package]]
 name = "nd-os-windows"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "nd-backend-gpui",
  "nd-core",
@@ -4726,9 +4992,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "nd-preview"
+version = "0.6.1"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
+dependencies = [
+ "csv",
+ "flate2",
+ "hayro",
+ "infer",
+ "lofty",
+ "mime_guess",
+ "nd-components",
+ "nd-core",
+ "pulldown-cmark",
+ "resvg",
+ "syntect",
+ "tar",
+ "tempfile",
+ "ttf-parser",
+ "two-face",
+ "zip 8.6.0",
+]
+
+[[package]]
 name = "nd-settings"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "js-sys",
  "nd-settings-derive",
@@ -4745,7 +5034,7 @@ dependencies = [
 [[package]]
 name = "nd-settings-derive"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -4756,7 +5045,7 @@ dependencies = [
 [[package]]
 name = "nd-system"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "arboard",
  "block2 0.6.2",
@@ -4777,8 +5066,10 @@ dependencies = [
  "objc2-av-foundation",
  "objc2-core-audio-types",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-core-media",
  "objc2-foundation 0.3.2",
+ "objc2-image-io",
  "objc2-media-player",
  "objc2-media-toolbox",
  "objc2-user-notifications",
@@ -4798,7 +5089,7 @@ dependencies = [
 [[package]]
 name = "nd-terminal"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "dispatch2",
  "futures",
@@ -4825,7 +5116,7 @@ dependencies = [
 [[package]]
 name = "nd-test"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "nd-automation",
  "nd-core",
@@ -4840,7 +5131,7 @@ dependencies = [
 [[package]]
 name = "nd-theme"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "nd-core",
  "nd-gpui",
@@ -4860,7 +5151,7 @@ dependencies = [
 [[package]]
 name = "nd-ui"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "nd-core",
  "nd-gesture",
@@ -4870,7 +5161,7 @@ dependencies = [
 [[package]]
 name = "nd-update"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -4886,7 +5177,7 @@ dependencies = [
 [[package]]
 name = "nd-virtual"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "nd-core",
  "nd-gesture",
@@ -4897,7 +5188,7 @@ dependencies = [
 [[package]]
 name = "nd-webview"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
@@ -4929,7 +5220,7 @@ dependencies = [
 [[package]]
 name = "ndshell"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=33e945464500a59316a6bcfdd6d730bc8c26deb7#33e945464500a59316a6bcfdd6d730bc8c26deb7"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=c9567f6e3eed840e680de1c7c6424e135a31c300#c9567f6e3eed840e680de1c7c6424e135a31c300"
 dependencies = [
  "getrandom 0.3.4",
  "nd-os-windows",
@@ -5489,6 +5780,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-image-io"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32b0446e98cf4a784cc7a0177715ff317eeaa8463841c616cfc78aa4f953c4ea"
+dependencies = [
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+]
+
+[[package]]
 name = "objc2-io-surface"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5871,6 +6174,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "peniko"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "839c8299360d2e998bdb106dc0a6cd71dcc5f4df51df1b620361bf50e283cca6"
+dependencies = [
+ "bytemuck",
+ "color",
+ "kurbo",
+ "linebender_resource_handle",
+ "smallvec",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5966,6 +6282,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pic-scale"
+version = "0.7.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08309d4344bcf569476558c93dd1f8dce76f40e597f0d0e38b436f5c698b7d70"
+dependencies = [
+ "num-traits",
+ "pxfm 0.2.3",
+]
+
+[[package]]
 name = "pico-args"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6019,6 +6345,19 @@ name = "plain"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
+
+[[package]]
+name = "plist"
+version = "1.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "24b7d8d5181a0c291c2d97c98490da4bc3bd8968c4826523d80f6f5b04e60a0e"
+dependencies = [
+ "base64 0.23.1",
+ "indexmap",
+ "quick-xml 0.42.0",
+ "serde",
+ "time",
+]
 
 [[package]]
 name = "plotters"
@@ -6309,6 +6648,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags 2.13.2",
+ "memchr",
+ "unicase",
+]
+
+[[package]]
 name = "pulp"
 version = "0.22.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6338,6 +6688,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
+name = "pxfm"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
+
+[[package]]
 name = "qoi"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6363,6 +6719,15 @@ name = "quick-xml"
 version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
 dependencies = [
  "memchr",
 ]
@@ -6609,8 +6974,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "046a7d674daf459825b32f5062056d6882db0d2f5a479fbd76ccfc870ac18709"
 dependencies = [
  "bytemuck",
- "font-types 0.12.6",
+ "font-types 0.12.7",
  "once_cell",
+]
+
+[[package]]
+name = "read-fonts"
+version = "0.46.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bdaa4fffe9ff3ca2c353fa9729792805b9b3e324695ff5a081f860612e81b330"
+dependencies = [
+ "bytemuck",
+ "foldhash 0.2.0",
+ "font-types 0.12.7",
+ "once_cell",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
+name = "read-fonts"
+version = "0.47.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897"
+dependencies = [
+ "bytemuck",
+ "foldhash 0.2.0",
+ "font-types 0.12.7",
+ "once_cell",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -7321,6 +7714,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "skrifa"
+version = "0.49.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7459fb60888ad9a5f367dd293fa2fb9df142cb451aa6bfd6cd66a7d6a9b739d"
+dependencies = [
+ "bytemuck",
+ "once_cell",
+ "read-fonts 0.46.0",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.50.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e85ba678a6023a063d0a78c8770f1c166674ef46af13523d05eff67430f79dfe"
+dependencies = [
+ "bytemuck",
+ "once_cell",
+ "read-fonts 0.47.0",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7525,6 +7944,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "syntect"
+version = "5.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "656b45c05d95a5704399aeef6bd0ddec7b2b3531b7c9e900abbf7c4d2190c925"
+dependencies = [
+ "bincode",
+ "fancy-regex",
+ "flate2",
+ "fnv",
+ "once_cell",
+ "plist",
+ "regex-syntax",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "thiserror 2.0.21",
+ "walkdir",
+ "yaml-rust",
+]
+
+[[package]]
 name = "sys-locale"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7578,7 +8018,6 @@ checksum = "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840"
 dependencies = [
  "filetime",
  "libc",
- "xattr",
 ]
 
 [[package]]
@@ -7697,6 +8136,7 @@ dependencies = [
  "powerfmt",
  "serde_core",
  "time-core",
+ "time-macros",
 ]
 
 [[package]]
@@ -7704,6 +8144,16 @@ name = "time-core"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
+
+[[package]]
+name = "time-macros"
+version = "0.2.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
+dependencies = [
+ "num-conv",
+ "time-core",
+]
 
 [[package]]
 name = "tiny-keccak"
@@ -8065,7 +8515,6 @@ version = "0.2.0"
 dependencies = [
  "crc32fast",
  "dirs 6.0.0",
- "flate2",
  "flume 0.11.1",
  "heic-rs",
  "image",
@@ -8073,14 +8522,11 @@ dependencies = [
  "infer",
  "jpeg-decoder",
  "libc",
- "lofty",
  "md5",
  "mime_guess",
  "png 0.18.1",
- "tar",
  "tempfile",
  "trove-fs",
- "zip 9.2.1",
 ]
 
 [[package]]
@@ -8105,6 +8551,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 dependencies = [
  "core_maths",
+]
+
+[[package]]
+name = "two-face"
+version = "0.5.3+bat-0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8476eba391d01c32d3ef40325aa305a890d797aa57d906d14ac632479ceb22b5"
+dependencies = [
+ "serde",
+ "serde_derive",
+ "syntect",
 ]
 
 [[package]]
@@ -8333,6 +8790,38 @@ name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
+
+[[package]]
+name = "vello_common"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d9447018538224861c1bd825471dcc67ffa973c97de666bf6296b72dbb2f166"
+dependencies = [
+ "bytemuck",
+ "fearless_simd",
+ "fearless_simd_macros",
+ "guillotiere",
+ "log",
+ "peniko",
+ "png 0.18.1",
+ "smallvec",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "vello_cpu"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d6b3db720c5d3aa8783cb1c042d8a77142df70bd0f742dc9005f6d6efe33ebf"
+dependencies = [
+ "bytemuck",
+ "fearless_simd",
+ "fearless_simd_macros",
+ "glifo",
+ "hashbrown 0.17.1",
+ "png 0.18.1",
+ "vello_common",
+]
 
 [[package]]
 name = "velopack"
@@ -8633,7 +9122,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "338e30461b3a2b67d70eb30a6d89f8e0c93a833e07d2ae89085cd070c4a00ac0"
 dependencies = [
  "proc-macro2",
- "quick-xml",
+ "quick-xml 0.41.0",
  "quote",
 ]
 
@@ -9549,16 +10038,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
-name = "xattr"
-version = "1.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32e45ad4206f6d2479085147f02bc2ef834ac85886624a23575ae137c8aa8156"
-dependencies = [
- "libc",
- "rustix",
-]
-
-[[package]]
 name = "xcb"
 version = "1.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9566,7 +10045,7 @@ checksum = "a6c2ad15e0e922856ee89afe862b8992334bbe7953adad56cd1199358cb30566"
 dependencies = [
  "bitflags 2.13.2",
  "libc",
- "quick-xml",
+ "quick-xml 0.41.0",
  "x11",
 ]
 
@@ -9648,6 +10127,15 @@ name = "y4m"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a5a4b21e1a62b67a2970e6831bc091d7b87e119e7f9791aef9702e3bef04448"
+
+[[package]]
+name = "yaml-rust"
+version = "0.4.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56c1936c4cc7a1c9ab21a1ebb602eb942ba868cbd44a99cb7cdc5892335e1c85"
+dependencies = [
+ "linked-hash-map",
+]
 
 [[package]]
 name = "yazi"

@@ -154,10 +154,10 @@ fn real_previews_quick_look_thumbnails_search_and_columns() {
         rig.grab(&app, &format!("pane-image-{scheme}"));
 
         app.keyboard().press("space").unwrap();
-        expect(&app.get_by_test_id("quicklook")).to_be_visible().unwrap();
+        expect(&app.get_by_test_id("nd-preview-pager")).to_be_visible().unwrap();
         settle(900);
         rig.grab_preview(&app, "Coral.png", &format!("quicklook-{scheme}"));
-        app.get_by_test_id("quicklook").press("escape").unwrap();
+        app.get_by_test_id("nd-preview-pager").press("escape").unwrap();
         settle(300);
         assert_eq!(rig.windows(&app).len(), 1, "Escape closes the preview's window alone");
 

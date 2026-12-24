@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::mime;
-use crate::preview::image_size;
+use crate::size::image_size;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Info {
@@ -23,6 +23,8 @@ pub struct Info {
     pub mime: String,
     pub link_target: Option<PathBuf>,
     pub dimensions: Option<(u32, u32)>,
+    /// How many entries a folder has, hidden ones included.
+    pub items: Option<usize>,
 }
 
 /// On a worker thread: stats and reads headers, so never call it from the UI thread directly.
@@ -61,6 +63,7 @@ pub fn info_blocking(path: &Path) -> Option<Info> {
         mime,
         link_target,
         dimensions,
+        items: is_dir.then(|| fs::read_dir(path).ok().map(|d| d.flatten().count())).flatten(),
     })
 }
 
@@ -258,7 +261,8 @@ mod tests {
         let i = info_blocking(&png).unwrap();
         assert_eq!((i.size, i.mime.as_str(), i.dimensions), (bytes.len() as u64, "image/png", Some((7, 5))));
         assert!(i.modified.is_some() && !i.owner.is_empty() && !i.group.is_empty());
-        assert_eq!(info_blocking(dir.path()).unwrap().mime, "inode/directory");
+        let folder = info_blocking(dir.path()).unwrap();
+        assert_eq!((folder.mime.as_str(), folder.items), ("inode/directory", Some(1)));
         let link = dir.path().join("l");
         symlink(&png, &link).unwrap();
         let l = info_blocking(&link).unwrap();

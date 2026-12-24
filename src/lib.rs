@@ -36,7 +36,6 @@ mod search;
 mod session;
 pub mod settings;
 mod sidebar;
-mod sound;
 mod status;
 mod sysicons;
 mod tab;
@@ -187,11 +186,12 @@ pub fn open_quicklook_demo(cx: &mut App) -> nd::core::WindowId {
     tab.update(cx, |t, cx| t.select_names(&["Documents"], cx));
     let preview = parent.root().read(cx).quicklook().clone();
     preview.update(cx, |q, cx| {
-        q.show(&tab, nd::core::Size { width: 1100., height: 700. }, cx);
+        q.show(&tab, cx);
         q.drain(Duration::from_secs(5), cx);
     });
     ops::run_deferred(cx);
-    preview.read(cx).window_id().unwrap_or(parent.id())
+    cx.flush_effects();
+    preview.read(cx).window_id(cx).unwrap_or(parent.id())
 }
 
 /// Preferences over a demo window, for the appearance audit.

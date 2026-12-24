@@ -253,9 +253,8 @@ fn system_thumbnailer_output_gets_the_spec_keys() {
     // Cached now: the thumbnailer is not run again.
     assert!(r.engine.thumbnail(&src, mtime_of(&src), ThumbSize::Large).is_some());
     assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
-    let whole = r.engine.preview_sized(&src, 10, ThumbSize::XxLarge);
-    let path = cache_path(&r.engine, &src, ThumbSize::XxLarge);
-    assert_eq!(whole, crate::Preview::Thumbnail { path, width: 10, height: 10 });
+    let whole = r.engine.thumbnail(&src, mtime_of(&src), ThumbSize::XxLarge);
+    assert_eq!(whole, Some(cache_path(&r.engine, &src, ThumbSize::XxLarge)));
     assert_eq!(fs::read_to_string(&log).unwrap().lines().last().unwrap(), format!("{} 1024", src.display()));
 }
 

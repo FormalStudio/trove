@@ -15,10 +15,6 @@ png = "0.18"
 jpeg-decoder = { version = "0.3", default-features = false }
 crc32fast = "1"
 md5 = "0.8"
-zip = { version = "9", default-features = false }
-tar = "0.4"
-flate2 = "1"
-lofty = "0.25"
 mime_guess = "2"
 infer = "0.22"
 

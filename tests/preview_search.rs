@@ -16,7 +16,6 @@ use nd::test::{Size, TestApp, TextProps, by_test_id};
 use trove::actions::*;
 use trove::keys::{ColumnsView, FocusResults, QuickLook, ShowInFolder};
 use trove::{Location, Root, Scope, Tab, View};
-use trove_preview::Preview as Content;
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -38,6 +37,8 @@ fn home() -> &'static Path {
         }
         let text: String = (1..=300).map(|n| format!("line {n}\n")).collect();
         fs::write(look.join("long.txt"), text).unwrap();
+        // Enough of a film for a preview to know it for one.
+        fs::write(look.join("film.mp4"), b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom").unwrap();
         fs::write(look.join("report-final.txt"), "final\n").unwrap();
         fs::write(look.join("sub/report-draft.md"), "# draft\n").unwrap();
         fs::write(look.join("sub/notes.md"), "notes\n").unwrap();
@@ -59,6 +60,8 @@ impl Harness {
     fn at(dir: PathBuf) -> Self {
         let _ = home();
         let mut cx = TestApp::new();
+        // The test's clock stands still, and a page on its way to its place with it.
+        cx.set_reduce_motion(true);
         let window = cx.open_window(Size { width: 1400., height: 900. }, |window, cx| {
             trove::init(cx);
             cx.new(|cx| Root::new(trove::Start::Path(dir), window, cx))
@@ -140,6 +143,11 @@ impl Harness {
         by_test_id(&mut self.cx, window, test_id).is_some()
     }
 
+    /// Whether something with an id that starts with `id` is on screen, in any window.
+    fn shows(&mut self, id: &str) -> bool {
+        self.snapshot().contains(id)
+    }
+
     fn title(&self) -> Option<String> {
         self.preview().read(&self.cx).title()
     }
@@ -176,22 +184,17 @@ fn preview_pane_follows_the_selection() {
 
     h.select(&["photo.png"]);
     assert_eq!(h.title().as_deref(), Some("photo.png"));
-    let content = h.preview().read(&h.cx).loaded().content.clone();
-    assert!(matches!(content, Some(Content::Image { width: 64, height: 48, .. })), "{content:?}");
+    assert!(h.shows("nd-preview-picture-"), "the picture itself");
     let tree = h.snapshot();
     assert!(tree.contains("64 \u{d7} 48"), "dimensions row in\n{tree}");
     assert!(tree.contains("PNG image") || tree.contains("Image"), "kind row in\n{tree}");
 
     h.select(&["long.txt"]);
-    let content = h.preview().read(&h.cx).loaded().content.clone();
-    assert!(matches!(content, Some(Content::Text { .. })), "{content:?}");
     let tree = h.snapshot();
     assert!(tree.contains("line 1"), "the text's first line in\n{tree}");
-    assert!(tree.contains("Showing the first 200 lines"), "the truncation note in\n{tree}");
 
     h.select(&["sub"]);
-    let content = h.preview().read(&h.cx).loaded().content.clone();
-    assert!(matches!(content, Some(Content::Folder { items: 2, .. })), "{content:?}");
+    assert!(h.snapshot().contains("Folder \u{b7} 2 items"), "{}", h.snapshot());
 
     h.select(&["photo.png", "second.png"]);
     assert_eq!(h.title().as_deref(), Some("2 items"));
@@ -226,6 +229,25 @@ fn one_preview_shows_and_keeps_its_state_across_views() {
     assert_eq!(previews(&mut h), (false, false));
     h.act(GridView);
     assert_eq!(previews(&mut h), (false, false), "off in the columns is off in the grid");
+}
+
+#[test]
+fn a_film_plays_in_the_pane_and_the_column_and_only_when_asked() {
+    let mut h = Harness::at(look());
+    for in_columns in [false, true] {
+        if in_columns {
+            h.act(ColumnsView);
+        } else {
+            h.act(TogglePreview);
+        }
+        h.select(&["film.mp4"]);
+        assert_eq!(previews(&mut h), (!in_columns, in_columns));
+        let window = h.window.id();
+        let film = by_test_id(&mut h.cx, window, "nd-preview-video");
+        assert!(film.is_some(), "the player, in columns: {in_columns}\n{}", h.snapshot());
+        let play = by_test_id(&mut h.cx, window, "nd-preview-play").expect("its controls");
+        assert_eq!(play.name, "Play", "it waits to be asked");
+    }
 }
 
 /// New window, as the window the keys are in opens it.
@@ -298,9 +320,9 @@ fn results_too_narrow_for_the_preview_hand_its_button_to_quick_look() {
 fn a_hidden_pane_loads_nothing() {
     let mut h = Harness::at(look());
     h.select(&["photo.png"]);
-    assert!(h.preview().read(&h.cx).loaded().content.is_none());
+    assert!(h.preview().read(&h.cx).loaded().info.is_none());
     h.act(TogglePreview);
-    assert!(h.preview().read(&h.cx).loaded().content.is_some(), "showing the pane loads the selection");
+    assert!(h.preview().read(&h.cx).loaded().info.is_some(), "showing the pane loads the selection");
 }
 
 #[test]
@@ -311,8 +333,7 @@ fn a_quick_change_of_selection_keeps_only_the_last() {
     h.cx.run_until_idle();
     h.select(&["photo.png"]);
     assert_eq!(h.title().as_deref(), Some("photo.png"));
-    let content = h.preview().read(&h.cx).loaded().content.clone();
-    assert!(matches!(content, Some(Content::Image { .. })), "the text's answer was dropped: {content:?}");
+    assert!(h.shows("nd-preview-picture-") && !h.snapshot().contains("line 1"), "the text's answer was dropped");
 }
 
 #[test]
@@ -323,13 +344,12 @@ fn quick_look_opens_steps_through_the_folder_and_closes() {
     h.key(main, "space");
     assert!(h.quicklook().read(&h.cx).is_open());
     let panel = h.panel();
-    assert!(!h.has("quicklook"));
-    assert!(by_test_id(&mut h.cx, panel, "quicklook").is_some());
-    assert!(by_test_id(&mut h.cx, panel, "quicklook-open").is_some());
+    assert!(!h.has("nd-preview-pager"));
+    assert!(by_test_id(&mut h.cx, panel, "nd-preview-pager").is_some());
+    assert!(by_test_id(&mut h.cx, panel, "nd-preview-open").is_some());
     assert_eq!(h.cx.window(panel).unwrap().options().kind, WindowKind::Floating { parent: main });
     assert_eq!(h.quicklook().read(&h.cx).item().map(|i| i.name.clone()).as_deref(), Some("photo.png"));
-    let content = h.quicklook().read(&h.cx).loaded().content.clone();
-    assert!(matches!(content, Some(Content::Image { .. })), "{content:?}");
+    assert!(h.shows("nd-preview-picture-"));
 
     let names = h.tab().read(&h.cx).visible_names();
     let at = names.iter().position(|n| n == "photo.png").unwrap();
@@ -345,7 +365,7 @@ fn quick_look_opens_steps_through_the_folder_and_closes() {
     h.key(panel, "escape");
     assert!(h.cx.window(panel).is_none());
     assert!(!h.quicklook().read(&h.cx).is_open());
-    assert!(!h.has("quicklook"));
+    assert!(!h.has("nd-preview-pager"));
 }
 
 /// nd can only resize an open window from its top-left corner, so stepping never does.
@@ -388,7 +408,7 @@ fn quick_look_opens_with_room_for_more_than_a_small_first_item() {
         assert_eq!(opens_at(&mut h, small, (600., 500.)), (536., 436.), "{small}: inside a small main window");
     }
     h.act(GoTo(wide));
-    assert_eq!(opens_at(&mut h, "wide.png", (1500., 900.)), (1232., 600.), "a larger item takes its own size");
+    assert_eq!(opens_at(&mut h, "wide.png", (1500., 900.)), (1200., 600.), "a larger item takes its own size");
 }
 
 #[test]
@@ -413,15 +433,17 @@ fn quick_look_keeps_a_size_set_by_hand_until_it_closes() {
 #[test]
 fn quick_look_steps_through_a_selection_of_several() {
     let mut h = Harness::at(look());
-    h.select(&["long.txt", "second.png"]);
+    h.select(&["long.txt", "photo.png", "second.png"]);
     h.act(QuickLook);
     let name = |h: &Harness| h.quicklook().read(&h.cx).item().map(|i| i.name.clone()).unwrap();
     assert_eq!(name(&h), "long.txt");
-    h.key(h.panel(), "right");
-    assert_eq!(name(&h), "second.png");
+    for next in ["photo.png", "second.png"] {
+        h.key(h.panel(), "right");
+        assert_eq!(name(&h), next);
+    }
     h.key(h.panel(), "right");
     assert_eq!(name(&h), "long.txt", "it wraps round the selection");
-    assert_eq!(h.tab().read(&h.cx).selected_names(), ["long.txt", "second.png"], "the selection stays");
+    assert_eq!(h.tab().read(&h.cx).selected_names(), ["long.txt", "photo.png", "second.png"], "the selection stays");
 }
 
 #[test]
@@ -439,7 +461,7 @@ fn quick_look_closes_while_a_sound_plays() {
         for key in ["escape", "space"] {
             h.act(QuickLook);
             let panel = h.panel();
-            assert_eq!(by_test_id(&mut h.cx, panel, "preview-play").unwrap().name, "Pause", "it plays");
+            assert_eq!(by_test_id(&mut h.cx, panel, "nd-preview-play").unwrap().name, "Pause", "it plays");
             h.key(if from_panel { panel } else { h.window.id() }, key);
             assert!(h.cx.window(panel).is_none());
         }
@@ -460,11 +482,11 @@ fn quick_look_follows_main_window_selection_and_handles_both_close_buttons() {
     h.act(TogglePreview);
     h.act(QuickLook);
     let panel = h.panel();
-    assert!(by_test_id(&mut h.cx, panel, "quicklook-summary").is_some());
+    assert!(by_test_id(&mut h.cx, panel, "nd-preview-plain").is_some());
     assert!(nd::test::text(&mut h.cx, panel).contains("Modified"));
     h.select(&["long.txt"]);
     assert_eq!(h.panel(), panel);
-    assert!(by_test_id(&mut h.cx, panel, "preview-lines").is_some());
+    assert!(nd::test::text(&mut h.cx, panel).contains("line 1"));
     assert_eq!(h.cx.window(panel).unwrap().title().as_ref(), "long.txt");
     h.key(panel, "space");
     assert!(h.cx.window(panel).is_none());

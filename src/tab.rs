@@ -301,6 +301,11 @@ impl Tab {
         &self.visible
     }
 
+    /// The rows on screen, the search results' while they show.
+    pub fn rows(&self) -> &[EntryId] {
+        if self.extras.results.shown() { self.extras.results.rows() } else { &self.visible }
+    }
+
     pub fn entry(&self, id: &EntryId) -> Option<&Entry> {
         self.index.get(id).and_then(|i| self.entries.get(*i))
     }

@@ -36,6 +36,19 @@ impl Appearance {
     }
 }
 
+/// What an icon is drawn for: the theme and scale of a window.
+#[derive(Clone, Debug)]
+pub struct Look {
+    appearance: Appearance,
+    scale: f32,
+}
+
+impl Look {
+    pub fn of(window: &Window) -> Self {
+        Self { appearance: Appearance::current(window), scale: window.scale_factor() }
+    }
+}
+
 pub fn path_separator(window: &Window) -> Option<ImageSource> {
     platform::path_separator(window.scale_factor().ceil().max(1.) as u32)
 }
@@ -57,6 +70,11 @@ pub struct Picture {
 impl Picture {
     pub fn new(source: ImageSource) -> Self {
         Self { source, link: None, emblem: None }
+    }
+
+    /// The picture without the badges on it.
+    pub fn source(&self) -> ImageSource {
+        self.source.clone()
     }
 
     pub fn with_thumbnail(mut self, source: ImageSource) -> Self {
@@ -331,14 +349,19 @@ pub fn get(cx: &mut App) -> Option<Entity<SysIcons>> {
 }
 
 pub fn icon(path: &Path, is_dir: bool, kind: FileKind, points: f32, window: &Window, cx: &mut App) -> Option<Picture> {
+    icon_in(path, is_dir, kind, points, &Look::of(window), cx)
+}
+
+/// [`icon`] for a window that is elsewhere, by its look.
+pub fn icon_in(path: &Path, is_dir: bool, kind: FileKind, points: f32, look: &Look, cx: &mut App) -> Option<Picture> {
     let icons = get(cx)?;
     let kind = if is_dir { FileKind::Folder } else { kind };
-    let key = Key::new(path, kind, points, Appearance::current(window));
+    let key = Key::new(path, kind, points, look.appearance.clone());
     icons.update(cx, |icons, _| {
         icons.cache.lookup(
             key,
             |key, request| icons.ask.try_send((key, request, path.to_owned())).is_ok(),
-            |picture| icons.decodes.ready(picture, (points, points), window.scale_factor()),
+            |picture| icons.decodes.ready(picture, (points, points), look.scale),
         )
     })
 }

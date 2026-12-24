@@ -113,6 +113,10 @@ impl Results {
         self.cursor
     }
 
+    pub fn rows(&self) -> &[EntryId] {
+        &self.rows
+    }
+
     /// The rows' names, in order.
     pub fn names(&self) -> Vec<String> {
         self.rows.iter().filter_map(|id| self.by_id.get(id)).map(|r| r.name.clone()).collect()

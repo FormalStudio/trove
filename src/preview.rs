@@ -1,8 +1,7 @@
-//! The preview pane: the selection's contents (picture, text, folder summary, archive listing,
-//! tags, thumbnail) over Finder's information rows. Contents and info load on a worker after
-//! the selection rests for a moment, so arrowing through a folder starts no work at all; a
-//! newer selection makes every older answer stale. The same loader and drawing serve Quick
-//! Look and the columns view's last column.
+//! The preview pane: the selection's contents (nd's own preview) over Finder's information rows.
+//! The information loads on a worker after the selection rests for a moment, so arrowing through a
+//! folder starts no work at all; a newer selection makes every older answer stale. Quick Look has
+//! the same loader, and the columns view's last column is this pane.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,21 +9,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use nd::prelude::*;
+use nd::preview::{Form, ItemIcon, Kind, Preview as View, kind_of};
 use nd::theme::Ground;
 use trove_fs::FileKind;
-use trove_preview::{Info, Preview as Content, ThumbSize};
+use trove_preview::Info;
 
 use crate::format::{self, Today};
 use crate::icons;
 use crate::pump::pump;
-use crate::sound::{self, Sound};
 use crate::tab::Tab;
 
 /// How long the selection has to rest before its preview loads.
 pub const DEBOUNCE: Duration = Duration::from_millis(60);
-/// Text the pane reads from a file: a screenful of code, not the whole file.
-const PANE_TEXT: usize = 32 * 1024;
-const PANE_LINES: usize = 200;
 
 // The worker.
 
@@ -32,9 +28,8 @@ const PANE_LINES: usize = 200;
 pub enum Job {
     One {
         path: PathBuf,
-        max_text: usize,
-        /// For Quick Look: thumbnails at window size, and the default app's name.
-        quick_look: bool,
+        /// Whether to find the default app's name too.
+        app: bool,
     },
     /// The total apparent size of files picked together (folders count nothing).
     Total(Vec<PathBuf>),
@@ -42,8 +37,7 @@ pub enum Job {
 
 #[derive(Debug)]
 pub enum Part {
-    Info(u64, Info),
-    Content(u64, Content),
+    Info(u64, Box<Info>),
     /// The default app's name, for Quick Look's "Open with".
     App(u64, Option<String>),
     Total(u64, u64),
@@ -54,7 +48,7 @@ pub enum Part {
 impl Part {
     fn generation(&self) -> u64 {
         match self {
-            Part::Info(g, _) | Part::Content(g, _) | Part::App(g, _) | Part::Total(g, _) | Part::Gone(g) => *g,
+            Part::Info(g, _) | Part::App(g, _) | Part::Total(g, _) | Part::Gone(g) => *g,
         }
     }
 }
@@ -120,20 +114,14 @@ impl Default for Loader {
 fn run(g: u64, job: Job, out: &flume::Sender<Part>, current: &AtomicU64) {
     let stale = || current.load(Ordering::Relaxed) != g;
     match job {
-        Job::One { path, max_text, quick_look } => {
+        Job::One { path, app } => {
             let Some(info) = trove_preview::info_blocking(&path) else {
                 let _ = out.send(Part::Gone(g));
                 return;
             };
             let mime = info.mime.clone();
-            let _ = out.send(Part::Info(g, info));
-            if stale() {
-                return;
-            }
-            let thumb = if quick_look { ThumbSize::XxLarge } else { ThumbSize::Large };
-            let content = crate::thumbs::engine().preview_sized(&path, max_text, thumb);
-            let _ = out.send(Part::Content(g, content));
-            if quick_look && !stale() {
+            let _ = out.send(Part::Info(g, Box::new(info)));
+            if app && !stale() {
                 let name = trove_ops::apps_for(&mime).split().0.map(|a| a.name.clone());
                 let _ = out.send(Part::App(g, name));
             }
@@ -185,8 +173,8 @@ enum Subject {
 #[derive(Default)]
 pub struct Loaded {
     pub info: Option<Info>,
-    pub content: Option<Content>,
     pub app: Option<Option<String>>,
+    /// The bytes of files picked together, or in a folder.
     pub total: Option<u64>,
     pub gone: bool,
 }
@@ -198,8 +186,7 @@ impl Loaded {
             return false;
         }
         match part {
-            Part::Info(_, i) => self.info = Some(i),
-            Part::Content(_, c) => self.content = Some(c),
+            Part::Info(_, i) => self.info = Some(*i),
             Part::App(_, a) => self.app = Some(a),
             Part::Total(_, t) => self.total = Some(t),
             Part::Gone(_) => self.gone = true,
@@ -239,14 +226,14 @@ pub struct Preview {
     subject: Option<Subject>,
     loader: Loader,
     loaded: Loaded,
-    text: Entity<TextView>,
-    sound: Entity<Sound>,
+    view: Entity<View>,
+    /// The picture the view has for the file's type.
+    picture: Option<ImageSource>,
     ground: Ground,
     visible: bool,
     /// The pane's width, which the user drags.
     width: f32,
     _watch: Option<Subscription>,
-    _sound: Subscription,
     _icons: Option<Subscription>,
 }
 
@@ -258,8 +245,6 @@ impl Preview {
             this.receive(parts, cx);
             true
         });
-        let sound = sound::get(cx);
-        let watch = cx.observe(&sound, |_, _, cx| cx.notify());
         let icons = crate::sysicons::get(cx).map(|icons| cx.observe(&icons, |_, _, cx| cx.notify()));
         Self {
             _icons: icons,
@@ -267,13 +252,12 @@ impl Preview {
             subject: None,
             loader,
             loaded: Loaded::default(),
-            text: cx.new(TextView::new),
-            sound,
+            view: cx.new(|cx| View::new(Form::Pane, cx)),
+            picture: None,
             ground,
             visible: true,
             width: PANE_W,
             _watch: None,
-            _sound: watch,
         }
     }
 
@@ -301,7 +285,12 @@ impl Preview {
             return;
         }
         self.visible = visible;
-        if visible && let Some(tab) = self.tab.as_ref().and_then(|t| t.upgrade()) {
+        if !visible {
+            // Closing, the pane keeps what it shows, unless that would be heard after it is gone.
+            if self.view.read(cx).is_playing() {
+                self.set_subject(None, cx);
+            }
+        } else if let Some(tab) = self.tab.as_ref().and_then(|t| t.upgrade()) {
             self.subject = None;
             self.follow(&tab, cx);
         }
@@ -318,6 +307,11 @@ impl Preview {
 
     pub fn loaded(&self) -> &Loaded {
         &self.loaded
+    }
+
+    /// The file's contents, as they show over its information.
+    pub fn view(&self) -> &Entity<View> {
+        &self.view
     }
 
     fn follow(&mut self, tab: &Entity<Tab>, cx: &mut Context<Self>) {
@@ -352,10 +346,10 @@ impl Preview {
 
     fn set_subject(&mut self, subject: Option<Subject>, cx: &mut Context<Self>) {
         self.loaded = Loaded::default();
+        self.picture = None;
         match &subject {
             Some(Subject::One(item)) => {
-                self.loader.request(Job::One { path: item.path.clone(), max_text: PANE_TEXT, quick_look: false });
-                crate::sound::stop_unless(Some(&item.path), cx);
+                self.loader.request(Job::One { path: item.path.clone(), app: false });
             }
             Some(Subject::Many(paths)) => {
                 self.loader.request(Job::Total(paths.clone()));
@@ -364,30 +358,28 @@ impl Preview {
                 self.loader.forget();
             }
         }
-        self.text.update(cx, |t, cx| t.clear(cx));
         self.subject = subject;
+        self.refresh(cx);
         cx.notify();
+    }
+
+    /// Gives the view the file, or takes it away where a folder or several files show.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let item = match &self.subject {
+            Some(Subject::One(item)) if !item.is_dir => Some(view_item(item, &self.loaded, self.picture.clone())),
+            _ => None,
+        };
+        self.view.update(cx, |v, cx| v.set_items(item, cx));
     }
 
     fn receive(&mut self, parts: Vec<Part>, cx: &mut Context<Self>) {
         let current = self.loader.current();
         let mut changed = false;
         for part in parts {
-            if let Part::Content(g, Content::Text { text, truncated, .. }) = &part
-                && *g == current
-            {
-                let (text, truncated) = (text.clone(), *truncated);
-                self.text.update(cx, |t, cx| t.set_text(&text, truncated, PANE_LINES, cx));
-            }
-            if let Part::Content(g, Content::Archive { entries, total }) = &part
-                && *g == current
-            {
-                let (entries, total) = (entries.clone(), *total);
-                self.text.update(cx, |t, cx| t.set_names(&entries, total, cx));
-            }
             changed |= self.loaded.take(part, current);
         }
         if changed {
+            self.refresh(cx);
             cx.notify();
         }
     }
@@ -398,11 +390,12 @@ impl Preview {
         let deadline = std::time::Instant::now() + timeout;
         loop {
             let done = match &self.subject {
-                Some(Subject::One(_)) => self.loaded.gone || self.loaded.content.is_some(),
+                Some(Subject::One(_)) => self.loaded.gone || self.loaded.info.is_some(),
                 Some(Subject::Many(_)) => self.loaded.total.is_some(),
                 _ => true,
             };
             if done {
+                self.view.update(cx, |v, cx| v.read_now(cx));
                 return;
             }
             // nd-allow(clock-in-ui): as above
@@ -431,6 +424,13 @@ impl Render for Preview {
             Subject::One(item) => crate::sysicons::icon(&item.path, item.is_dir, item.kind, FOLDER_ART, window, cx),
             _ => None,
         };
+        if self.picture.is_none()
+            && let (Subject::One(item), Some(picture)) = (&subject, &picture)
+            && !item.is_dir
+        {
+            self.picture = Some(picture.source());
+            self.refresh(cx);
+        }
         let theme = &cx.theme().on(self.ground);
         let today = Today::now();
         let body = match &subject {
@@ -455,26 +455,63 @@ impl Render for Preview {
                     .child(title_text(lines.remove(0)))
                     .children(lines.into_iter().map(|l| quiet(l, theme).into_any_element()))
             }
-            Subject::One(item) => {
-                let sound = self.sound.read(cx).state_of(&item.path);
-                let art = art(item, picture, &self.loaded, &self.text, sound, Scale::Pane(self.width), theme);
-                v_flex()
-                    .items_center()
-                    .gap(theme.spacing.sm)
-                    .child(art)
-                    .child(title_text(item.name.clone()))
-                    .child(quiet(subtitle(item, &self.loaded), theme))
-                    .child(info_section(item, &self.loaded, &today, theme))
-            }
+            Subject::One(item) => v_flex()
+                .items_center()
+                .gap(theme.spacing.sm)
+                .child(if item.is_dir {
+                    art_box(px(PANE_ART))
+                        .child(match picture {
+                            Some(picture) => picture.draw(FOLDER_ART, FOLDER_ART, &item.name),
+                            None => icon(Icon::Folder, 96.).text_color(theme.accent).into_any_element(),
+                        })
+                        .into_any_element()
+                } else {
+                    self.contents(item, theme).into_any_element()
+                })
+                .child(title_text(item.name.clone()))
+                .child(quiet(subtitle(item, &self.loaded), theme))
+                .child(info_section(item, &self.loaded, &today, theme)),
         };
         v_flex().id("preview").size_full().overflow_y_scroll().p(theme.spacing.lg).child(body)
     }
 }
 
-// Drawing, shared with Quick Look and the columns view.
+impl Preview {
+    /// The box the file shows in: a picture's own shape, room to read for a document.
+    fn contents(&self, item: &Item, theme: &Theme) -> Div {
+        let width = (self.width - 2. * f32::from(theme.spacing.lg)).max(1.);
+        let info = self.loaded.info.as_ref();
+        let kind = kind_of(&item.name, info.map_or("", |i| i.mime.as_str()), &[]);
+        let shape = info.and_then(|i| i.dimensions).filter(|(w, h)| *w > 0 && *h > 0);
+        let height = match (kind, shape) {
+            (Kind::Image, Some((w, h))) => (h as f32 * (width / w as f32).min(1.)).clamp(96., PANE_ART_MOST),
+            (Kind::Video, _) => (width * 9. / 16.).max(PANE_ART),
+            (Kind::Audio, _) => SONG,
+            (Kind::Pdf | Kind::Markdown | Kind::Text | Kind::Table | Kind::Archive, _) => {
+                (width * 1.2).clamp(PANE_ART, PANE_ART_MOST)
+            }
+            _ => PANE_ART,
+        };
+        let paper = matches!(kind, Kind::Pdf | Kind::Markdown | Kind::Text | Kind::Table | Kind::Archive);
+        div()
+            .id("preview-contents")
+            .w_full()
+            .h(px(height))
+            .rounded(theme.radius.md)
+            .overflow_hidden()
+            .when(paper, |d| d.border_1().border_color(theme.border.subtle).bg(theme.surface.view))
+            .child(self.view.clone())
+    }
+}
 
-/// The pane's picture box height.
+// Drawing.
+
+/// The pane's picture box height, until a file asks for another.
 pub const PANE_ART: f32 = 190.;
+/// The most of the pane a file's contents take, so that its information stays in sight.
+const PANE_ART_MOST: f32 = 420.;
+/// A song's cover, title and controls.
+const SONG: f32 = 320.;
 
 /// How large the OS's icon for a file or folder is drawn in the pane.
 const FOLDER_ART: f32 = 128.;
@@ -484,20 +521,33 @@ pub const PANE_W: f32 = 260.;
 /// The least the pane narrows to, by a drag or for a narrow window.
 pub const PANE_MIN: f32 = 220.;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Scale {
-    /// The preview pane, this wide.
-    Pane(f32),
-    /// Quick Look, with the room its body has.
-    Large { width: f32, height: f32 },
+/// `item` as nd's preview takes it, `picture` being the system's for its type.
+pub fn view_item(item: &Item, loaded: &Loaded, picture: Option<ImageSource>) -> nd::preview::Item {
+    let icon = picture.map_or_else(|| ItemIcon::Icon(icons::for_kind(item.kind)), ItemIcon::Picture);
+    let mut out = nd::preview::Item::file(&item.path).icon(icon);
+    if let Some((w, h)) = loaded.info.as_ref().and_then(|i| i.dimensions).filter(|(w, h)| *w > 0 && *h > 0) {
+        out = out.pixels(w, h);
+    }
+    out
 }
 
-/// The size `natural` is drawn at inside `room`: whole, and never enlarged, as Finder leaves a
-/// small picture at its own size where `contain` would scale it up to the box.
-pub(crate) fn fitted(natural: (u32, u32), room: (f32, f32)) -> (f32, f32) {
-    let (w, h) = (natural.0 as f32, natural.1 as f32);
-    let s = (room.0 / w).min(room.1 / h).min(1.);
-    ((w * s).max(1.), (h * s).max(1.))
+/// What Quick Look says of `item` beside its name.
+pub fn facts(item: &Item, loaded: &Loaded, today: &Today) -> Vec<String> {
+    let mut out = vec![item.kind.label().to_owned()];
+    let Some(info) = &loaded.info else { return out };
+    if let Some(items) = info.items {
+        out.push(format::items(items));
+    }
+    if let Some(bytes) = if info.is_dir { loaded.total } else { Some(info.size) } {
+        out.push(format::size(bytes));
+    }
+    if let Some((w, h)) = info.dimensions {
+        out.push(format!("{w} \u{d7} {h}"));
+    }
+    if let Some(t) = info.modified {
+        out.push(format!("Modified {}", today.long(t)));
+    }
+    out
 }
 
 pub fn art_box(height: Pixels) -> Div {
@@ -515,110 +565,10 @@ fn quiet(s: String, theme: &Theme) -> Text {
 /// "Image · 1.2 MB" under the name.
 pub fn subtitle(item: &Item, loaded: &Loaded) -> String {
     let kind = item.kind.label().to_owned();
-    match (&loaded.content, &loaded.info) {
-        (Some(Content::Folder { items, .. }), _) => format!("{kind} \u{b7} {}", format::items(*items as usize)),
-        (_, Some(info)) if !info.is_dir => format!("{kind} \u{b7} {}", format::size(info.size)),
+    match &loaded.info {
+        Some(Info { items: Some(items), .. }) => format!("{kind} \u{b7} {}", format::items(*items)),
+        Some(info) if !info.is_dir => format!("{kind} \u{b7} {}", format::size(info.size)),
         _ => kind,
-    }
-}
-
-/// The picture area: the file's own picture, text, listing, cover or icon.
-pub fn art(
-    item: &Item,
-    system: Option<crate::sysicons::Picture>,
-    loaded: &Loaded,
-    text: &Entity<TextView>,
-    sound: Option<bool>,
-    scale: Scale,
-    theme: &Theme,
-) -> AnyElement {
-    let large = matches!(scale, Scale::Large { .. });
-    let height = px(if large { 0. } else { PANE_ART });
-    let room = match scale {
-        Scale::Pane(width) => (width - 2. * f32::from(theme.spacing.lg), PANE_ART),
-        Scale::Large { width, height } => (width, height),
-    };
-    let natural = loaded.info.as_ref().and_then(|i| i.dimensions);
-    let boxed = |child: AnyElement| -> AnyElement {
-        if large {
-            div().size_full().flex().items_center().justify_center().child(child).into_any_element()
-        } else {
-            art_box(height).child(child).into_any_element()
-        }
-    };
-    // The OS's own icon for the file where it draws one, else the glyph of its kind.
-    let own = |glyph: Icon, tint: Hsla| -> AnyElement {
-        let size = if large { 160. } else { 96. };
-        match &system {
-            Some(picture) => {
-                let side = if large { 256. } else { FOLDER_ART };
-                picture.draw(side, side, &item.name)
-            }
-            None => icon(glyph, size).text_color(tint).into_any_element(),
-        }
-    };
-    let picture = |path: &Path, hint: Option<(u32, u32)>| -> AnyElement {
-        let mut img = image(ImageSource::path(path)).contain().alt(item.name.clone());
-        let dims = hint.or(natural).filter(|(w, h)| *w > 0 && *h > 0);
-        if let Some((w, h)) = dims {
-            img = img.size_hint(w, h);
-        }
-        let img = match dims {
-            Some(dims) => {
-                let (w, h) = fitted(dims, room);
-                img.w(px(w)).h(px(h))
-            }
-            None if large => img.size_full(),
-            None => img.w_full().h(height),
-        };
-        img.rounded(theme.radius.sm).into_any_element()
-    };
-    match &loaded.content {
-        Some(Content::Image { path, width, height: h } | Content::Thumbnail { path, width, height: h }) => {
-            boxed(picture(path, Some((*width, *h))))
-        }
-        Some(Content::Text { .. } | Content::Archive { .. }) => {
-            let h = if large { None } else { Some(px(PANE_ART + 70.)) };
-            div()
-                .w_full()
-                .when_some(h, |d, h| d.h(h))
-                .when(large, |d| d.size_full())
-                .rounded(theme.radius.md)
-                .border_1()
-                .border_color(theme.border.subtle)
-                .bg(theme.surface.view)
-                .overflow_hidden()
-                .child(text.clone())
-                .into_any_element()
-        }
-        Some(Content::Audio { cover, .. }) => {
-            let size = if large { (room.0 * 0.45).min(room.1 - 56.).clamp(96., 320.) } else { PANE_ART };
-            let cover_art = match cover {
-                Some(c) => {
-                    image(ImageSource::path(c)).w(px(size)).h(px(size)).rounded(theme.radius.md).into_any_element()
-                }
-                None if system.is_some() => own(Icon::Music, theme.text.secondary),
-                None => div()
-                    .w(px(size))
-                    .h(px(size))
-                    .rounded(theme.radius.md)
-                    .bg(theme.surface.raised)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(Icon::Music, size * 0.4).text_color(theme.text.secondary))
-                    .into_any_element(),
-            };
-            let play = sound::play_button(&item.path, sound.unwrap_or(false));
-            let column = v_flex().items_center().gap(theme.spacing.md).child(cover_art).child(play);
-            if large {
-                column.into_any_element()
-            } else {
-                div().w_full().flex().justify_center().child(column).into_any_element()
-            }
-        }
-        Some(Content::Folder { .. }) => boxed(own(Icon::Folder, theme.accent)),
-        _ => boxed(own(icons::for_kind(item.kind), icons::tint(item.kind, theme))),
     }
 }
 
@@ -627,16 +577,6 @@ pub fn art(
 pub fn info_rows(item: &Item, loaded: &Loaded, today: &Today) -> Vec<(&'static str, String)> {
     let mut rows = Vec::new();
     if let Some(info) = &loaded.info {
-        if let Some(Content::Audio { title, artist, album, duration, .. }) = &loaded.content {
-            for (label, value) in [("Title", title), ("Artist", artist), ("Album", album)] {
-                if let Some(v) = value.as_ref().filter(|v| !v.is_empty()) {
-                    rows.push((label, v.clone()));
-                }
-            }
-            if let Some(d) = duration {
-                rows.push(("Duration", duration_text(*d)));
-            }
-        }
         if let Some((w, h)) = info.dimensions {
             rows.push(("Dimensions", format!("{w} \u{d7} {h}")));
         }
@@ -690,130 +630,4 @@ pub fn info_section(item: &Item, loaded: &Loaded, today: &Today, theme: &Theme) 
                 )
                 .into_any_element()
         }))
-}
-
-pub fn duration_text(seconds: f64) -> String {
-    let s = seconds.max(0.).round() as u64;
-    let (h, m, s) = (s / 3600, (s / 60) % 60, s % 60);
-    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
-}
-
-// Text and archive listings: a virtual list of lines.
-
-pub struct TextView {
-    appearance: crate::sysicons::Appearance,
-    lines: Vec<SharedString>,
-    numbered: bool,
-    note: Option<String>,
-    list: ListState<u32>,
-    generation: u64,
-}
-
-impl TextView {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        Self {
-            appearance: Default::default(),
-            lines: Vec::new(),
-            numbered: true,
-            note: None,
-            list: ListState::new(cx).estimated_row_height(px(LINE_HEIGHT)),
-            generation: 0,
-        }
-    }
-
-    pub fn clear(&mut self, cx: &mut Context<Self>) {
-        if self.lines.is_empty() && self.note.is_none() {
-            return;
-        }
-        self.lines.clear();
-        self.note = None;
-        self.sync(cx);
-    }
-
-    /// At most `max_lines` lines of `text`, numbered; the note says when there was more.
-    pub fn set_text(&mut self, text: &str, truncated: bool, max_lines: usize, cx: &mut Context<Self>) {
-        let mut lines: Vec<SharedString> =
-            text.lines().take(max_lines).map(|l| SharedString::from(l.replace('\t', "    "))).collect();
-        if lines.is_empty() {
-            lines.push(SharedString::default());
-        }
-        let cut = truncated || text.lines().nth(max_lines).is_some();
-        self.note = cut.then(|| format!("Showing the first {} lines", format::group(lines.len())));
-        self.lines = lines;
-        self.numbered = true;
-        self.sync(cx);
-    }
-
-    pub fn set_names(&mut self, names: &[String], total: usize, cx: &mut Context<Self>) {
-        self.lines = names.iter().map(|n| SharedString::from(n.clone())).collect();
-        self.numbered = false;
-        self.note = (total > names.len()).then(|| format!("{} of {} items", names.len(), format::group(total)));
-        self.sync(cx);
-    }
-
-    fn sync(&mut self, cx: &mut Context<Self>) {
-        self.generation += 1;
-        let g = self.generation;
-        self.list.set_items_versioned((0..self.lines.len() as u32).map(|i| (i, g)), cx);
-        self.list.scroll_to_top(cx);
-        cx.notify();
-    }
-
-    fn line(&mut self, i: u32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let theme = &crate::theme::on_view(cx);
-        let Some(line) = self.lines.get(i as usize).cloned() else { return div().into_any_element() };
-        let mono = theme.fonts.mono.family.clone();
-        let digits = self.lines.len().to_string().len().max(2) as f32;
-        h_flex()
-            .h(px(LINE_HEIGHT))
-            .px(theme.spacing.sm)
-            .gap(theme.spacing.sm)
-            .items_center()
-            .when(self.numbered, |row| {
-                row.child(
-                    text((i + 1).to_string())
-                        .text_size(theme.type_scale.caption)
-                        .text_color(theme.text.tertiary)
-                        .font_family(mono.clone())
-                        .text_right()
-                        .flex_none()
-                        .w(px(digits * 7.5)),
-                )
-            })
-            .when(!self.numbered, |row| {
-                let kind = if line.ends_with('/') { FileKind::Folder } else { FileKind::from_name(&line) };
-                row.child(match crate::sysicons::named(Path::new(line.as_ref()), kind, 12, window) {
-                    Some(source) => image(source).contain().size(px(12.)).into_any_element(),
-                    None => icon(icons::for_kind(kind), 12.).text_color(theme.text.secondary).into_any_element(),
-                })
-            })
-            .child(text(line).text_size(theme.type_scale.caption).font_family(mono).truncate().flex_1().min_w_0())
-            .into_any_element()
-    }
-}
-
-const LINE_HEIGHT: f32 = 18.;
-
-impl Render for TextView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.numbered && self.appearance.changed(window) {
-            self.list.invalidate_all(cx);
-        }
-        let theme = &crate::theme::on_view(cx);
-        let note = self.note.clone();
-        v_flex()
-            .id("preview-text")
-            .size_full()
-            .py(theme.spacing.xs)
-            .child(div().flex_1().min_h_0().child(list("preview-lines", &self.list, cx.processor(Self::line))))
-            .children(note.map(|n| {
-                text(n)
-                    .id("preview-note")
-                    .text_size(theme.type_scale.caption)
-                    .text_color(theme.text.secondary)
-                    .px(theme.spacing.sm)
-                    .pt(theme.spacing.xs)
-                    .into_any_element()
-            }))
-    }
 }

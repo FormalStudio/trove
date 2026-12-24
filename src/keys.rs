@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use nd::core::WindowId;
 use nd::prelude::*;
 
 use crate::actions::{FILES, SEARCH, WINDOW, ZoomTo};
@@ -11,25 +12,8 @@ use crate::root::Root;
 use crate::tab::View;
 use crate::zoom::Zoom;
 
-actions!(
-    trove,
-    [
-        QuickLook,
-        ColumnsView,
-        ShowInFolder,
-        FocusResults,
-        QuickLookNext,
-        QuickLookPrevious,
-        CloseQuickLook,
-        QuickLookOpen,
-        ZoomIn,
-        ZoomOut,
-        ZoomReset
-    ]
-);
+actions!(trove, [QuickLook, ColumnsView, ShowInFolder, FocusResults, ZoomIn, ZoomOut, ZoomReset]);
 
-/// Quick Look's own keys, while it is open.
-pub const QUICKLOOK: &str = "QuickLook";
 /// The listing while it shows search results.
 pub const RESULTS: &str = "Results";
 
@@ -47,15 +31,6 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("secondary-enter", ShowInFolder, Some(SEARCH)),
         KeyBinding::new("down", FocusResults, Some(SEARCH)),
         KeyBinding::new("enter", crate::actions::Open, Some(SEARCH)),
-        KeyBinding::new("space", CloseQuickLook, Some(QUICKLOOK)),
-        KeyBinding::new("escape", CloseQuickLook, Some(QUICKLOOK)),
-        KeyBinding::new("secondary-w", CloseQuickLook, Some(QUICKLOOK)),
-        KeyBinding::new("right", QuickLookNext, Some(QUICKLOOK)),
-        KeyBinding::new("down", QuickLookNext, Some(QUICKLOOK)),
-        KeyBinding::new("left", QuickLookPrevious, Some(QUICKLOOK)),
-        KeyBinding::new("up", QuickLookPrevious, Some(QUICKLOOK)),
-        KeyBinding::new("secondary-o", QuickLookOpen, Some(QUICKLOOK)),
-        KeyBinding::new("enter", QuickLookOpen, Some(QUICKLOOK)),
         KeyBinding::new("secondary-=", ZoomIn, Some(WINDOW)),
         KeyBinding::new("secondary-+", ZoomIn, Some(WINDOW)),
         KeyBinding::new("secondary--", ZoomOut, Some(WINDOW)),
@@ -129,10 +104,10 @@ fn show_in_folder(tab: &mut crate::tab::Tab, window: &mut Window, cx: &mut Conte
 }
 
 /// Opens a file in its default app, saying so when that fails.
-pub fn open_file(path: &Path, window: &mut Window, cx: &mut App) {
+pub fn open_file(path: &Path, window: WindowId, cx: &mut App) {
     if let Err(e) = trove_ops::open(&[path.to_path_buf()]) {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let alert = Alert::new(format!("Could not open \u{201c}{name}\u{201d}")).message(e);
-        window.alert(cx, alert, |_, _| {});
+        nd::chrome::alert(cx, window, alert, |_, _| {});
     }
 }
