@@ -60,6 +60,8 @@ minute, focused or behind another window.
   desktop agreed on. On GNOME, Ctrl copies, and Shift is the same as no key, so a drop on another
   file system copies. On wlroots compositors (Sway, labwc) a key pressed after the drag began is
   not seen, and the drop does what the other app prefers.
+  What is outlined under the drag gets the files, and where nothing is outlined nothing takes them.
+  Items that could not come along are counted in a notice.
   A drag held on a folder, a place or a part of the path opens it, on every platform, and one held
   near an edge scrolls.
   Make link in a file's menu puts a symbolic link beside it.

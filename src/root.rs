@@ -239,7 +239,6 @@ impl Root {
             let _ = preview.update(cx, |q, cx| q.close(cx));
             true
         });
-        this.register_drops();
         this.activate(active, window, cx);
         this
     }
@@ -612,36 +611,6 @@ impl Root {
         crate::session::save(cx, session);
     }
 
-    /// Files from another app dropped on a macOS window land in the folder the active tab shows.
-    fn register_drops(&self) {
-        // Elsewhere they are drops like any other, with the keys held and an app that waits to
-        // hear what became of its files.
-        if !cfg!(target_os = "macos") {
-            return;
-        }
-        let me = self.me();
-        let window = self.window;
-        // nd: on macOS files from other apps arrive only as FileDrop, with a position but no
-        // element, so there a drop on a folder row or a sidebar place lands here too.
-        nd::system::on_event(&nd::system::system(), move |event, cx| {
-            let nd::system::SystemEvent::FileDrop { window: on, paths, .. } = event else { return };
-            if *on != window || paths.is_empty() {
-                return;
-            }
-            let Some(root) = me.upgrade() else { return };
-            let at = me.clone();
-            let (origin, dest) = {
-                let r = root.read(cx);
-                let tab = r.active_tab().read(cx);
-                let dest = tab.location().dir().map(PathBuf::from).filter(|_| !tab.is_trash());
-                (crate::ops::Origin { window, tab: Some(r.active_tab().downgrade()) }, dest)
-            };
-            if let Some(dest) = dest {
-                crate::fileops::transfer(cx, at, origin, paths.clone(), dest, crate::fileops::Transfer::Auto, None);
-            }
-        });
-    }
-
     fn view_switch(&self) -> impl IntoElement + use<> {
         let view = self.chrome.as_ref().map_or(View::List, |c| c.view);
         let at = match view {
@@ -684,7 +653,7 @@ impl Root {
 
     fn tab_strip(&self, cx: &App) -> impl IntoElement + use<> {
         if crate::theme::adwaita() {
-            return div().id("tab-strip").w_full().child(self.tab_bar());
+            return div().id("tab-strip").w_full().child(self.tab_bar(cx));
         }
         let theme = cx.theme();
         let count = self.tabs.len();
@@ -693,11 +662,11 @@ impl Root {
             .w_full()
             .items_stretch()
             .bg(theme.surface.sidebar)
-            .child(div().min_w_0().w(px(TAB_W * count as f32 + ADD_W)).child(self.tab_bar()))
+            .child(div().min_w_0().w(px(TAB_W * count as f32 + ADD_W)).child(self.tab_bar(cx)))
             .child(div().flex_1().border_b_1().border_color(theme.border.subtle))
     }
 
-    fn tab_bar(&self) -> TabStrip {
+    fn tab_bar(&self, cx: &App) -> TabStrip {
         let active = format!("tab-{}", self.tabs[self.active].0);
         let specs = self.tabs.iter().zip(&self.titles).map(|((id, _), title)| nd::components::TabSpec {
             id: format!("tab-{id}").into(),
@@ -705,7 +674,10 @@ impl Root {
             icon: None,
             closable: true,
         });
-        let (select, close, add, drop) = (self.me(), self.me(), self.me(), self.me());
+        let (select, close, add) = (self.me(), self.me(), self.me());
+        let shown = |(_, tab): &(u64, Entity<Tab>)| tab.read(cx).location().dir().map(PathBuf::from);
+        let folders: Rc<Vec<Option<PathBuf>>> = Rc::new(self.tabs.iter().map(shown).collect());
+        let refused = folders.clone();
         let count = self.tabs.len();
         tab_strip("tabs")
             .presentation(TabStyle::Strip)
@@ -741,15 +713,15 @@ impl Root {
                 });
             })
             .accepts_drops([DRAG_FILES, DragItem::FILES])
+            .refuses_drops(move |item, slot| {
+                let tab = slot.filter(|s| s.on.is_some()).and_then(|s| refused.get(s.index)?.as_ref());
+                tab.is_none_or(|dir| crate::actions::carries(item, dir))
+            })
             .on_drop_files(move |e, files, window, cx| {
-                let Some(this) = drop.upgrade() else { return };
-                let dest = {
-                    let r = this.read(cx);
-                    let tab = e.slot.as_ref().and_then(|s| s.on.as_deref()).and_then(|id| r.index_of(id));
-                    tab.and_then(|i| r.tabs[i].1.read(cx).location().dir().map(PathBuf::from))
-                };
-                let Some(dest) = dest else { return };
-                DropOnto::send(files, e.modifiers, dest, window, cx);
+                let tab = e.slot.as_ref().filter(|s| s.on.is_some()).and_then(|s| folders.get(s.index)?.clone());
+                if let Some(dest) = tab {
+                    DropOnto::send(files, e.modifiers, dest, window, cx);
+                }
             })
     }
 

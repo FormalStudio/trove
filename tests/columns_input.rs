@@ -16,7 +16,7 @@ use nd::prelude::*;
 use nd::test::{Role, SemanticNode};
 use nd_backend_gpui::{GpuiBackend, GpuiChrome, GpuiHost};
 use nd_gpui::gpui::{self, HeadlessAppContext, KeyDownEvent, Keystroke, PlatformInput};
-use trove::actions::GoTo;
+use trove::actions::{GoTo, OpenPlaceInNewTab};
 use trove::{Location, Root, Start, Tab, View};
 
 const WIDTH: f32 = 1200.;
@@ -609,8 +609,8 @@ fn a_drag_at_rest_opens_one_folder() {
     rig.until("lands in the row under the pointer", |_| landed.exists());
 }
 
-/// The drop comes after the window went to a folder and before that folder's list has a place in
-/// it: it goes there, and the keys held still count.
+/// Let go in the very moment the window goes to another folder, before that shows, the files stay
+/// where they are. Once it shows as what takes them they go into it, and the keys held count.
 #[test]
 fn a_drop_as_a_folder_opens_copies_with_control() {
     let mut rig = Rig::library(folders);
@@ -624,14 +624,24 @@ fn a_drop_as_a_folder_opens_copies_with_control() {
     rig.file_drop(gpui::FileDropEvent::Modifiers(gpui::Modifiers::control()));
     rig.file_drop(gpui::FileDropEvent::Pending { position });
     let (host, window) = (&rig.host, rig.window);
-    rig.cx.update(|cx| {
+    let taken = rig.cx.update(|cx| {
         // In one go: the window lays the new list out as soon as this returns.
         host.update(cx, |app| {
             app.dispatch_action(window, &GoTo(library.join("Album")));
             app.frame();
-            app.drag_released(window, Point { x: at.0, y: at.1 });
-        });
+            app.drag_released(window, Point { x: at.0, y: at.1 })
+        })
     });
+    assert!(!taken, "nothing of the folder shows yet");
+    rig.file_drop(gpui::FileDropEvent::Submit { position });
+    rig.nothing_lands(&from);
+    assert!(!library.join("Zine/far.txt").exists() && !library.join("Album/far.txt").exists());
+
+    let at = rig.foot("files-table");
+    rig.files_over(vec![from.clone()], at);
+    rig.file_drop(gpui::FileDropEvent::Modifiers(gpui::Modifiers::control()));
+    assert_eq!(rig.mark(), Some(("files-table".to_owned(), None)));
+    rig.let_go(at);
     let landed = library.join("Album/far.txt");
     rig.until("lands in the folder opened", |_| landed.exists());
     assert!(from.exists(), "a copy leaves the other app's file");
@@ -694,4 +704,338 @@ fn a_drop_that_comes_to_nothing_says_so() {
     rig.file_drop(gpui::FileDropEvent::Arrived(Some(stray)));
     rig.until("the failure shows", |rig| notices(rig).len() == 2);
     assert!(from.exists());
+}
+
+impl Rig {
+    /// What is outlined under the drag: an element or a list as a whole, or an item in one.
+    fn mark(&self) -> Option<(String, Option<usize>)> {
+        let (node, item) = self.host.backend().drop_mark()?;
+        let tree = self.host.read(|app| app.semantic_window(self.window))?;
+        let id = tree.root.iter().find(|n| n.id == node).and_then(|n| n.test_id.clone());
+        Some((id.expect("what takes drops has an id"), item))
+    }
+
+    fn files_over(&mut self, paths: Vec<PathBuf>, to: (f32, f32)) {
+        let (position, paths) = (point_at(to), gpui::ExternalPaths(paths.into()));
+        self.file_drop(gpui::FileDropEvent::Exited);
+        self.file_drop(gpui::FileDropEvent::Entered { position, paths });
+        self.file_drop(gpui::FileDropEvent::Pending { position });
+        self.frames(3);
+    }
+
+    fn let_go(&mut self, at: (f32, f32)) {
+        self.file_drop(gpui::FileDropEvent::Submit { position: point_at(at) });
+    }
+
+    /// The drop just made did nothing: `from` is still where it was, and nothing is said.
+    fn nothing_lands(&mut self, from: &Path) {
+        self.frames(3);
+        self.with_app(trove::ops::run_deferred);
+        self.settle();
+        assert!(from.exists());
+        assert_eq!(self.notices(), [""; 0]);
+    }
+
+    fn notices(&self) -> Vec<String> {
+        self.host.read(|cx| trove::ops::jobs(cx).read(cx).notices().iter().map(|n| n.title.clone()).collect())
+    }
+
+    fn middle(&self, id: &str) -> (f32, f32) {
+        let at = self.bounds(id);
+        (at.origin.x + at.size.width / 2., at.origin.y + at.size.height / 2.)
+    }
+
+    /// Near the foot of what `id` names, below any rows.
+    fn foot(&self, id: &str) -> (f32, f32) {
+        let at = self.bounds(id);
+        (at.origin.x + at.size.width / 2., at.origin.y + at.size.height - 20.)
+    }
+}
+
+/// The space under a column's rows is that column's folder: it is outlined, and gets the files.
+#[test]
+fn the_space_in_a_column_takes_files_for_its_folder() {
+    let mut rig = Rig::library(folders);
+    let library = rig.home.join("Library");
+    rig.with_tab(|t, cx| t.select_names(&["Album"], cx));
+    rig.key("right");
+    let own = rig.foot("column-box-2");
+    rig.files_over(vec![library.join("Album")], own);
+    assert_eq!(rig.mark(), None, "a folder does not go into itself");
+    rig.let_go(own);
+    rig.nothing_lands(&library.join("Album"));
+    for (column, list, folder) in [
+        ("column-box-1", "column-1", library.clone()),
+        ("column-box-2", "files-columns", library.join("Album")),
+        ("column-box-3", "column-next", library.join("Album/Two")),
+    ] {
+        let name = format!("{list}.txt");
+        let stray = rig.stray(&name).paths().to_vec();
+        rig.with_tab(|t, cx| t.select_names(&["Two"], cx));
+        let at = rig.foot(column);
+        rig.files_over(stray, at);
+        assert_eq!(rig.mark(), Some((list.to_owned(), None)));
+        rig.let_go(at);
+        rig.until("lands in the column's folder", |_| folder.join(&name).exists());
+    }
+}
+
+/// Files let go on the preview or beside the last column stay where they are.
+#[test]
+fn the_preview_and_the_space_beside_the_columns_take_nothing() {
+    let mut rig = Rig::library(folders);
+    let from = rig.stray("far.txt").paths()[0].clone();
+    let (row, last) = (rig.bounds("columns"), rig.bounds("column-box-1"));
+    let end = (last.origin.x + last.size.width, row.origin.x + row.size.width);
+    assert!(end.1 - end.0 > 100., "there is space beside the last column");
+    let beside = ((end.0 + end.1) / 2., row.origin.y + 100.);
+    rig.files_over(vec![from.clone()], beside);
+    assert_eq!(rig.mark(), None);
+    rig.let_go(beside);
+    rig.nothing_lands(&from);
+
+    let mut rig = deep_file();
+    let from = rig.stray("far.txt").paths()[0].clone();
+    let preview = rig.middle("column-preview");
+    rig.files_over(vec![from.clone()], preview);
+    assert_eq!(rig.mark(), None);
+    rig.let_go(preview);
+    rig.nothing_lands(&from);
+    assert!(!rig.home.join("Library/Album/One/Deep/Deeper/far.txt").exists());
+}
+
+/// Nothing is dropped among what is in the Trash, whose folders are no place to put files.
+#[test]
+fn no_column_of_the_trash_takes_files() {
+    let mut rig = Rig::library(folders);
+    let trash = rig.home.join(".local/share/Trash/files");
+    fs::create_dir_all(trash.join("Old/Older")).unwrap();
+    let from = rig.stray("far.txt").paths()[0].clone();
+    let window = rig.window;
+    rig.with_app(|app| app.dispatch_action(window, &GoTo(trash.clone())));
+    rig.with_tab(|t, cx| t.select_names(&["Old"], cx));
+    let folder = rig.row("files-columns", "Old");
+    let boxes = (0..9).map(|i| format!("column-box-{i}")).filter(|id| rig.node(id).is_some());
+    let mut spots: Vec<_> = boxes.map(|id| rig.foot(&id)).collect();
+    assert!(spots.len() > 1, "the Trash and the folder in it");
+    spots.push(folder);
+    for at in spots {
+        rig.files_over(vec![from.clone()], at);
+        assert_eq!(rig.mark(), None);
+        rig.let_go(at);
+        rig.nothing_lands(&from);
+    }
+}
+
+/// The folders in the path take files, each outlined. One that is dragged, or in a dragged folder,
+/// neither takes them nor opens.
+#[test]
+fn a_folder_in_the_path_takes_files_but_not_itself() {
+    let mut rig = Rig::library(folders);
+    let library = rig.home.join("Library");
+    rig.with_tab(|t, cx| t.set_view(View::List, cx));
+    let window = rig.window;
+    rig.with_app(|app| app.dispatch_action(window, &GoTo(library.join("Album"))));
+    let crumb =
+        (0..9).rev().map(|i| format!("crumb-drop-{i}")).find(|id| rig.node(id).is_some()).expect("the folders above");
+    let at = rig.middle(&crumb);
+    rig.files_over(vec![library.clone()], at);
+    assert_eq!(rig.mark(), None);
+    rig.rest();
+    assert_eq!(rig.location(), Location::Dir(library.join("Album")), "the dragged folder does not open");
+    rig.let_go(at);
+    rig.nothing_lands(&library);
+
+    let stray = rig.stray("far.txt").paths().to_vec();
+    rig.files_over(stray, at);
+    assert_eq!(rig.mark(), Some((crumb, None)));
+    rig.let_go(at);
+    rig.until("lands in Library", |_| library.join("far.txt").exists());
+}
+
+/// A tab takes files for the folder it shows, the strip beside the tabs none.
+#[test]
+fn a_tab_takes_files_for_its_folder_but_not_that_folder() {
+    let mut rig = Rig::library(folders);
+    let library = rig.home.join("Library");
+    let window = rig.window;
+    rig.with_app(|app| app.dispatch_action(window, &OpenPlaceInNewTab(Location::Dir(library.join("Zine")))));
+    let strip = rig.bounds("tabs");
+    let from = rig.stray("far.txt").paths()[0].clone();
+    let y = strip.origin.y + strip.size.height / 2.;
+    let mut tabs = std::collections::BTreeMap::new();
+    let steps = (strip.size.width / 8.) as usize;
+    for x in (1..steps).map(|i| strip.origin.x + 8. * i as f32) {
+        rig.files_over(vec![from.clone()], (x, y));
+        if let Some((_, Some(tab))) = rig.mark() {
+            tabs.entry(tab).or_insert(x + 16.);
+        }
+    }
+    let zine = (*tabs.get(&1).expect("the second tab is outlined"), y);
+    assert_eq!(tabs.len(), 2);
+    rig.files_over(vec![library.join("Zine")], zine);
+    assert_eq!(rig.mark(), None);
+    rig.let_go(zine);
+    rig.nothing_lands(&library.join("Zine"));
+
+    rig.files_over(vec![from.clone()], zine);
+    assert_eq!(rig.mark(), Some(("tabs".to_owned(), Some(1))));
+    rig.let_go(zine);
+    rig.until("lands in Zine", |_| library.join("Zine/far.txt").exists());
+}
+
+/// Search results are in no one folder: only the folders among them take files.
+#[test]
+fn the_space_beside_search_results_takes_nothing() {
+    let mut rig = Rig::library(folders);
+    let library = rig.home.join("Library");
+    let from = rig.stray("far.txt").paths()[0].clone();
+    let window = rig.window;
+    rig.with_app(|app| app.dispatch_action(window, &trove::actions::FocusSearch));
+    let search = rig.node("search").expect("a search field").id;
+    let typed = nd::components::TextChanged { text: "Zine".into() };
+    rig.with_app(|app| app.events().emitter(search).emit(typed));
+    rig.until("the results show", |r| r.tab(|t| t.showing_results() && !t.results().names().is_empty()));
+    let table = rig.foot("results-table");
+    rig.files_over(vec![from.clone()], table);
+    assert_eq!(rig.mark(), None);
+    rig.let_go(table);
+    rig.nothing_lands(&from);
+
+    let zine = rig.row("results-table", "Zine");
+    rig.files_over(vec![from], zine);
+    assert_eq!(rig.mark(), Some(("results-table".to_owned(), Some(0))));
+    rig.let_go(zine);
+    rig.until("lands in Zine", |_| library.join("Zine/far.txt").exists());
+}
+
+impl Rig {
+    /// The middle of each row of the sidebar that is outlined for `carried`, by its place there.
+    fn places_for(&mut self, carried: &Path) -> std::collections::BTreeMap<usize, (f32, f32)> {
+        let at = self.bounds("places");
+        let x = at.origin.x + at.size.width / 2.;
+        let mut rows = std::collections::BTreeMap::<usize, Vec<f32>>::new();
+        // Not down to where a drag scrolls the rows.
+        for y in (1..(at.size.height / 4.) as usize - 20).map(|i| at.origin.y + 4. * i as f32) {
+            self.files_over(vec![carried.to_path_buf()], (x, y));
+            if let Some((_, Some(row))) = self.mark() {
+                rows.entry(row).or_default().push(y);
+            }
+        }
+        self.file_drop(gpui::FileDropEvent::Exited);
+        rows.into_iter().map(|(row, y)| (row, (x, (y[0] + y[y.len() - 1]) / 2.))).collect()
+    }
+
+    fn bookmarks(&self) -> Vec<String> {
+        self.host.read(|app| {
+            let sidebar = self.root.read(app).sidebar().read(app);
+            sidebar.bookmarks().iter().map(|b| b.label.clone()).collect()
+        })
+    }
+}
+
+/// Places take files, each outlined. Recent is no folder, and a dragged folder neither takes itself
+/// nor opens.
+#[test]
+fn a_place_takes_files_but_not_itself() {
+    let mut rig = Rig::library(folders);
+    let holiday = rig.home.join("Pictures/Holiday");
+    let from = rig.stray("far.txt").paths()[0].clone();
+    let all = rig.places_for(&from);
+    let without = rig.places_for(&holiday);
+    let (row, at) = all.iter().find(|(row, _)| !without.contains_key(row)).map(|(row, at)| (*row, *at)).unwrap();
+    assert_eq!(without.len() + 1, all.len(), "Holiday takes all of these but itself: {all:?} {without:?}");
+    let folders_above = all.range(..row).count();
+    assert_eq!(folders_above, 9, "Home, the Trash, six places and a bookmark, but not Recent");
+
+    let here = rig.location();
+    rig.files_over(vec![holiday.clone()], at);
+    rig.rest();
+    assert_eq!(rig.location(), here, "the dragged folder does not open");
+    rig.let_go(at);
+    rig.nothing_lands(&holiday);
+
+    rig.files_over(vec![from], at);
+    rig.let_go(at);
+    rig.until("lands in Holiday", |_| holiday.join("far.txt").exists());
+}
+
+/// A folder let go between bookmarks becomes one right there, and files beside it are left out.
+/// Between the other places nothing takes it.
+#[test]
+fn a_folder_between_bookmarks_becomes_one_there() {
+    let mut rig = Rig::library(folders);
+    let library = rig.home.join("Library");
+    let from = rig.stray("far.txt").paths()[0].clone();
+    let rows: Vec<(f32, f32)> = rig.places_for(&from).into_values().collect();
+    assert_eq!(rig.bookmarks(), ["trove", "Holiday"]);
+    let between = |a: (f32, f32), b: (f32, f32)| (a.0, (a.1 + b.1) / 2.);
+
+    let places = between(rows[5], rows[6]);
+    rig.files_over(vec![library.join("Zine")], places);
+    assert_eq!(rig.mark(), None);
+    rig.let_go(places);
+    rig.nothing_lands(&library.join("Zine"));
+    assert_eq!(rig.bookmarks(), ["trove", "Holiday"]);
+
+    let slot = between(rows[8], rows[9]);
+    rig.files_over(vec![library.join("Zine"), from.clone()], slot);
+    rig.let_go(slot);
+    rig.until("Zine is a bookmark", |r| r.bookmarks() == ["trove", "Zine", "Holiday"]);
+    assert_eq!(rig.notices(), ["1 item was left out of the drop"]);
+    assert!(from.exists() && library.join("Zine").exists());
+}
+
+/// Without bookmarks the first one goes where their section will be, below the places.
+#[test]
+fn the_first_bookmark_goes_below_the_places() {
+    let mut rig = Rig::library(folders);
+    let library = rig.home.join("Library");
+    let from = rig.stray("far.txt").paths()[0].clone();
+    let sidebar = rig.host.read(|app| rig.root.read(app).sidebar().clone());
+    let gone = [rig.home.join("Projects/trove"), rig.home.join("Pictures/Holiday")];
+    rig.with_app(|app| sidebar.update(app, |s, cx| gone.iter().for_each(|path| s.remove_bookmark(path, cx))));
+    assert!(rig.bookmarks().is_empty());
+    let rows: Vec<(f32, f32)> = rig.places_for(&from).into_values().collect();
+    let half = (rows[7].1 - rows[6].1) / 2.;
+    let edges = rows[..8].iter().map(|row| (row.0, row.1 + half - 2.));
+    for (i, at) in edges.enumerate() {
+        rig.files_over(vec![library.join("Zine")], at);
+        rig.let_go(at);
+        rig.frames(3);
+        rig.with_app(trove::ops::run_deferred);
+        if i < 7 {
+            assert!(rig.bookmarks().is_empty(), "under place {i}");
+        }
+    }
+    rig.until("Zine is a bookmark", |r| r.bookmarks() == ["Zine"]);
+}
+
+/// What a drop could not bring is said, with how many, whether the files were known before the
+/// release or came after it.
+#[test]
+fn a_drop_says_how_many_it_left_out() {
+    let mut rig = Rig::library(folders);
+    let library = rig.home.join("Library");
+    let at = rig.row("files-columns", "Zine");
+    let known = rig.stray("known.txt").paths().to_vec();
+    rig.file_drop(gpui::FileDropEvent::LeftOut(1));
+    rig.files_over(known, at);
+    rig.let_go(at);
+    rig.until("lands in Zine", |_| library.join("Zine/known.txt").exists());
+    assert_eq!(rig.notices(), ["1 item was left out of the drop"]);
+
+    let later = rig.stray("later.txt");
+    let (position, modifiers) = (point_at(at), gpui::Modifiers::none());
+    rig.file_drop(gpui::FileDropEvent::Held { position, modifiers });
+    rig.file_drop(gpui::FileDropEvent::LeftOut(3));
+    rig.file_drop(gpui::FileDropEvent::Arrived(Some(later)));
+    rig.until("lands in Zine", |_| library.join("Zine/later.txt").exists());
+    assert_eq!(rig.notices()[1..], ["3 items were left out of the drop"]);
+
+    rig.file_drop(gpui::FileDropEvent::LeftOut(2));
+    rig.files_over(Vec::new(), at);
+    rig.let_go(at);
+    rig.until("a drop of nothing else says so too", |r| r.notices().len() == 3);
+    assert_eq!(rig.notices()[2], "2 items were left out of the drop");
 }

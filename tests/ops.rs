@@ -567,7 +567,8 @@ fn a_drop_answers_the_app_it_came_from_once_the_files_have_moved() {
         let ids = paths.iter().map(|p| p.to_str().unwrap().to_owned());
         h.cx.begin_external_drag(window, DragItem::many(DragItem::FILES, ids));
         h.cx.set_drag_modifiers(modifiers);
-        assert!(h.cx.drag_released(window, at));
+        let itself = paths.contains(&h.work());
+        assert_eq!(h.cx.drag_released(window, at), !itself);
         h.cx.run_until_idle();
         trove::ops::run_deferred(&mut h.cx);
         h.settle();
@@ -603,4 +604,33 @@ fn a_drop_answers_the_app_it_came_from_once_the_files_have_moved() {
     h.settle();
     assert_eq!(h.cx.backend_mut().take_settled(), [false], "skipped");
     assert!(taken.exists());
+}
+
+/// A folder does not go into itself or a folder in it, nor does what was dragged beside it, however
+/// the drop came about: its files can be named after what they were let go on was picked.
+#[test]
+fn a_folder_dropped_into_itself_stays_with_all_beside_it() {
+    let mut h = Harness::new(&["Outer/", "Outer/Inner/", "loose.txt"]);
+    let work = h.work();
+    for (dest, mode) in [("Outer", Transfer::Auto), ("Outer/Inner", Transfer::Auto), ("Outer/Inner", Transfer::Copy)] {
+        let paths = vec![work.join("Outer"), work.join("loose.txt")];
+        h.act(DropOnto { paths, dest: work.join(dest), mode, offer: 0 });
+        trove::ops::run_deferred(&mut h.cx);
+        h.settle();
+        assert_eq!(h.on_disk(), ["Outer", "loose.txt"], "{dest}");
+        assert_eq!(fs::read_dir(work.join("Outer/Inner")).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(work.join("Outer")).unwrap().count(), 1);
+        assert!(trove::ops::jobs(&h.cx).read(&h.cx).notices().is_empty(), "no job was tried");
+    }
+}
+
+/// Another app deletes several files at once: those go from the list, and no others.
+#[test]
+fn files_deleted_together_leave_the_others_listed() {
+    let mut h = Harness::new(&["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]);
+    for name in ["a.txt", "b.txt", "d.txt"] {
+        fs::remove_file(h.work().join(name)).unwrap();
+    }
+    h.eventually("the deleted files go", |h| h.names().len() == 2);
+    assert_eq!(h.names(), ["c.txt", "e.txt"]);
 }

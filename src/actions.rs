@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use nd::prelude::*;
 
+pub use crate::fileops::Transfer;
+
 actions!(
     trove,
     [
@@ -160,7 +162,7 @@ pub struct DiskUsageOf(pub PathBuf);
 pub struct DropOnto {
     pub paths: Vec<PathBuf>,
     pub dest: PathBuf,
-    pub mode: crate::fileops::Transfer,
+    pub mode: Transfer,
     /// Where [`ops`](crate::ops) keeps the answer for the app the files come from: it cannot go
     /// between threads, as an action can.
     pub offer: u64,
@@ -179,8 +181,9 @@ impl DropOnto {
             crate::ops::notify(cx, window.id(), "The other app did not say which files were dropped".to_owned());
         });
         files.then(window, cx, move |item, answer, window, cx| {
+            crate::ops::notify_left_out(cx, window.id(), item.left_out);
             let paths = item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
-            let mode = crate::fileops::Transfer::from_modifiers(modifiers);
+            let mode = Transfer::from_modifiers(modifiers);
             let offer = crate::ops::offer(cx, answer);
             if !cx.dispatch_action(window.id(), &Self { paths, dest, mode, offer }) {
                 crate::ops::take_offer(cx, offer);

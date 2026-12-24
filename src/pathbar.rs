@@ -10,7 +10,7 @@ use std::rc::Rc;
 use nd::prelude::*;
 use trove_fs::Volume;
 
-use crate::actions::{DRAG_FILES, DropOnto, FocusFiles, GoTo, OpenPlaceInNewTab, PATH_EDIT, carries};
+use crate::actions::{FocusFiles, GoTo, OpenPlaceInNewTab, PATH_EDIT};
 use crate::icons;
 use crate::location::Location;
 use crate::pump::pump;
@@ -554,20 +554,12 @@ impl Render for PathBar {
                 row = row.child(match seg.location.dir().map(Path::to_path_buf) {
                     Some(dest) => {
                         let tab_dest = dest.clone();
-                        crumb
+                        crate::tab::takes_files(crumb, dest.clone())
                             .context_menu(crumb_menu(cx.weak_entity(), dest.clone()))
                             .on_middle_click(move |_: &MiddleClickEvent, window, cx| {
                                 cx.dispatch_action(window.id(), &OpenPlaceInNewTab(Location::Dir(tab_dest.clone())));
                             })
-                            .accepts_drops([DRAG_FILES, DragItem::FILES])
-                            .on_drop_files(move |e, files, window, cx| {
-                                DropOnto::send(files, e.modifiers, dest.clone(), window, cx);
-                            })
-                            .on_spring_load(move |e: &SpringLoaded, window, cx| {
-                                if !to.dir().is_some_and(|dir| carries(&e.item, dir)) {
-                                    on_spring(to.clone(), window, cx);
-                                }
-                            })
+                            .on_spring_load(move |_: &SpringLoaded, window, cx| on_spring(to.clone(), window, cx))
                     }
                     None => crumb,
                 });

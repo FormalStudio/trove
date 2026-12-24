@@ -91,7 +91,7 @@ pub fn register(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
     }))
     .on_action(cx.listener(|r, BookmarkPlace(path): &BookmarkPlace, _, cx| {
         let path = path.clone();
-        r.sidebar().clone().update(cx, |s, cx| s.add_bookmark(path, cx));
+        r.sidebar().clone().update(cx, |s, cx| s.add_bookmark(path, None, cx));
     }))
     .on_action(cx.listener(|r, RemoveBookmark(path): &RemoveBookmark, _, cx| {
         let path = path.clone();
@@ -164,7 +164,7 @@ fn run(r: &mut Root, action: &dyn Action, on: &Items, window: &mut Window, cx: &
         }
     } else if action.is::<AddBookmark>() {
         if let Some(path) = folder.clone() {
-            r.sidebar().clone().update(cx, |s, cx| s.add_bookmark(path, cx));
+            r.sidebar().clone().update(cx, |s, cx| s.add_bookmark(path, None, cx));
         }
     } else if action.is::<Rename>() {
         // The name is edited in the listing shown.

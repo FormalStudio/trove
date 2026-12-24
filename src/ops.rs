@@ -107,6 +107,14 @@ pub fn notify(cx: &mut App, window: WindowId, title: String) {
     });
 }
 
+/// Says in `window` how many things a drop left where they were.
+pub fn notify_left_out(cx: &mut App, window: WindowId, count: usize) {
+    if count > 0 {
+        let items = if count == 1 { "1 item was".to_owned() } else { format!("{count} items were") };
+        notify(cx, window, format!("{items} left out of the drop"));
+    }
+}
+
 pub fn undo(cx: &mut App, origin: Origin) -> Option<JobId> {
     let job = hub(cx).ops.clone().undo()?;
     hub(cx).jobs.clone().update(cx, |j, _| j.track(job, origin, None));
@@ -574,8 +582,8 @@ type Job = Box<dyn FnOnce() + Send>;
 
 /// [`background`] on one worker thread shared by every call, so the work runs in the order it
 /// was asked for: a paste right after a copy reads what the copy put on the clipboard, though
-/// `wl-copy` takes a moment to start.
-fn in_order<V: 'static, T: Send + 'static>(
+/// `wl-copy` takes a moment to start. Each change to the bookmarks file starts from the last one.
+pub(crate) fn in_order<V: 'static, T: Send + 'static>(
     entity: WeakEntity<V>,
     work: impl FnOnce() -> T + Send + 'static,
     done: impl FnOnce(&mut V, T, &mut Context<V>) + 'static,
@@ -583,7 +591,7 @@ fn in_order<V: 'static, T: Send + 'static>(
     static QUEUE: std::sync::OnceLock<flume::Sender<Job>> = std::sync::OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
         let (tx, rx) = flume::unbounded::<Job>();
-        let _ = std::thread::Builder::new().name("trove-clipboard".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("trove-in-order".into()).spawn(move || {
             for job in rx.iter() {
                 job();
             }

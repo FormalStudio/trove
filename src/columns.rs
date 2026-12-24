@@ -13,10 +13,9 @@ use std::time::Duration;
 
 use nd::core::NodeId;
 use nd::prelude::*;
-use nd::virtual_list::RowDropped;
 use trove_fs::{Change, Entry, EntryId, EntryKind, IdMap, ListEvent, ListOptions, Listing, SortOrder};
 
-use crate::actions::{COLUMNS, DropOnto};
+use crate::actions::COLUMNS;
 use crate::icons;
 use crate::location::Location;
 use crate::preview::{Item, Preview};
@@ -594,16 +593,21 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         })
         .into_any_element();
     let separator = cx.theme().separator;
-    let column = |index: usize, content: AnyElement| {
-        div()
+    let trash = tab.is_trash();
+    let column = |index: usize, dir: Option<&Path>, content: AnyElement| {
+        let dir = dir.filter(|_| !trash).map(Path::to_path_buf);
+        let column = div()
             .id(format!("column-box-{index}"))
             .flex_shrink_0()
             .w(px(COLUMN_W))
             .h_full()
             .border_r_1()
             .border_color(separator)
-            .child(content)
-            .into_any_element()
+            .child(content);
+        match dir {
+            Some(dir) => crate::tab::takes_files(column, dir).into_any_element(),
+            None => column.into_any_element(),
+        }
     };
     let level_list = |level: &Level, id: &str, me: WeakEntity<Tab>, cx: &Context<Tab>| {
         let dir = level.dir.clone();
@@ -615,8 +619,8 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         let paths: HashMap<EntryId, (PathBuf, bool)> =
             rows.filter_map(|id| Some((id, tab.extras.columns.path_in(&dir, id)?))).collect();
         let ids = paths.iter().filter_map(|(id, (path, _))| Some((*id, path.to_str()?.to_owned().into()))).collect();
-        let (paths, onto) = (Rc::new(paths), dir.clone());
-        let folders = paths.clone();
+        let folders = paths.iter().filter(|(_, (_, is_dir))| *is_dir).map(|(id, (path, _))| (*id, path.clone()));
+        let dests = crate::tab::Destinations { here: (!trash).then(|| dir.to_path_buf()), folders: folders.collect() };
         let list = list(id.to_owned(), &level.list, move |key, w, cx| render((dir.clone(), key), w, cx))
             .inset()
             .estimated_row_height(px(tab.row_size().height))
@@ -641,13 +645,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
                     }
                 });
             });
-        let is_folder = move |id: &EntryId| folders.get(id).is_some_and(|(_, is_dir)| *is_dir);
-        let on_drop = move |e: &RowDropped<EntryId>, files: &DropFiles, window: &mut Window, cx: &mut App| {
-            let folder = e.key.and_then(|id| paths.get(&id)).filter(|(_, is_dir)| *is_dir);
-            let dest = folder.map_or_else(|| onto.to_path_buf(), |(path, _)| path.clone());
-            DropOnto::send(files, e.modifiers, dest, window, cx);
-        };
-        crate::tab::drags_files(list, Rc::new(ids), is_folder, on_drop, move |id, _, cx| {
+        crate::tab::drags_files(list, Rc::new(ids), dests, move |id, _, cx| {
             let _ = spring.update(cx, |t, cx| t.retarget(Location::Dir(sprung.to_path_buf()), Some(*id), cx));
         })
         .into_any_element()
@@ -656,15 +654,15 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     let mut row_items: Vec<AnyElement> = Vec::new();
     for (i, level) in tab.extras.columns.levels.iter().enumerate() {
         let id = format!("column-{i}");
-        row_items.push(column(i, level_list(level, &id, me.clone(), cx)));
+        row_items.push(column(i, Some(&level.dir), level_list(level, &id, me.clone(), cx)));
     }
     let current = list(CURRENT, &tab.extras.columns.current, cx.processor(Tab::current_row))
         .inset()
         .estimated_row_height(px(tab.row_size().height));
     let current = tab.file_list(current, &tab.extras.columns.current, cx).into_any_element();
-    row_items.push(column(depth, current));
+    row_items.push(column(depth, tab.location().dir(), current));
     if let Some(child) = &tab.extras.columns.child {
-        row_items.push(column(depth + 1, level_list(child, NEXT, me.clone(), cx)));
+        row_items.push(column(depth + 1, Some(&child.dir), level_list(child, NEXT, me.clone(), cx)));
     }
     if let Some(preview) = preview {
         let least = PREVIEW_MIN.min(tab.extras.columns.room - COLUMN_W);

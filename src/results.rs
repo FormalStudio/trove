@@ -12,7 +12,6 @@ use nd::virtual_list::SelectionChanged;
 use trove_fs::{EntryId, FileKind};
 use trove_search::{Hit, IndexState, Query, SearchEvent, SearchRun};
 
-use crate::actions::DropOnto;
 use crate::format;
 use crate::icons;
 use crate::location::Location;
@@ -668,7 +667,7 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
         .child(div().flex_1().min_w_0().children(state))
         .child(info);
 
-    let (sel, act, drop, spring) = (me.clone(), me.clone(), me.clone(), me.clone());
+    let (sel, act, spring) = (me.clone(), me.clone(), me.clone());
     let cell = cx.processor(Tab::result_cell);
     let query = r.query.clone();
     let empty = if r.done.is_some() {
@@ -681,8 +680,6 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
         div().into_any_element()
     };
     let ids = tab.drag_ids(&r.list);
-    let folders: std::collections::HashSet<EntryId> =
-        r.by_id.iter().filter(|(_, row)| row.is_dir).map(|(id, _)| *id).collect();
     let table = table(TABLE, &r.list, columns(width), move |id, col, w, cx| cell((id, col), w, cx)).inset();
     let table = tab
         .selection_mode(table, &r.list)
@@ -697,20 +694,9 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
             let _ = act.update(cx, |t, cx| t.activate(e.key, window, cx));
         })
         .empty(empty);
-    let table = crate::tab::drags_files(
-        table,
-        ids,
-        move |id| folders.contains(id),
-        move |e, files, window, cx| {
-            let Some(tab) = drop.upgrade() else { return };
-            if let Some(dest) = tab.read(cx).drop_on_row(e) {
-                DropOnto::send(files, e.modifiers, dest, window, cx);
-            }
-        },
-        move |id, window, cx| {
-            let _ = spring.update(cx, |t, cx| t.spring_open(*id, window, cx));
-        },
-    );
+    let table = crate::tab::drags_files(table, ids, tab.drop_dests(&r.list), move |id, window, cx| {
+        let _ = spring.update(cx, |t, cx| t.spring_open(*id, window, cx));
+    });
     v_flex()
         .id("results")
         .key_context(crate::keys::RESULTS)
