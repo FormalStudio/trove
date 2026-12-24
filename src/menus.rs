@@ -95,30 +95,36 @@ fn bind(entries: &mut [MenuItem], items: &Items) {
                         Box::new(OnItems { items: Some(items.clone()), action: button.action.boxed_clone() });
                 }
             }
-            MenuItem::Separator | MenuItem::Role(_) => {}
+            MenuItem::Separator | MenuItem::Heading(_) | MenuItem::Role(_) => {}
         }
     }
 }
 
-/// "Open with": the apps for the first file's type, the default first, then a submenu that
-/// makes another one the default.
+/// "Open with": the apps for the first file's type with their icons, the default under a heading of
+/// its own as in GNOME's app chooser, then a submenu that makes another one the default.
 fn open_with(t: &Target) -> Menu {
     let mut menu = Menu::new("Open with");
     let Some(first) = t.paths.first() else { return menu };
     let Some(apps) = crate::ops::apps_for(first) else {
         return menu.item(MenuItem::action("Could not list the apps", OpenWith(String::new())).enabled(false));
     };
-    if apps.is_empty() {
+    if apps.list.is_empty() {
         return menu.item(MenuItem::action("No apps for this type", OpenWith(String::new())).enabled(false));
     }
-    for (i, app) in apps.iter().enumerate() {
-        let label = if i == 0 { format!("{} (default)", app.name) } else { app.name.clone() };
-        menu = menu.item(MenuItem::action(label, OpenWith(app.id.clone())));
+    let icon = |app: &trove_ops::AppInfo| app.icon.clone().unwrap_or_default();
+    let open =
+        |app: &trove_ops::AppInfo| MenuItem::action(app.name.clone(), OpenWith(app.id.clone())).app_icon(icon(app));
+    let (default, others) = apps.split();
+    if let Some(app) = default {
+        menu = menu.item(MenuItem::heading("Default app")).item(open(app)).item(MenuItem::separator());
     }
-    if apps.len() > 1 && !crate::env::get().demo {
+    if !others.is_empty() {
+        menu = menu.item(MenuItem::heading("Recommended apps")).items(others.iter().map(open));
+    }
+    if !others.is_empty() && !crate::env::get().demo {
         let mut set = Menu::new("Set as default");
-        for app in &apps[1..] {
-            set = set.item(MenuItem::action(app.name.clone(), SetDefaultApp(app.id.clone())));
+        for app in others {
+            set = set.item(MenuItem::action(app.name.clone(), SetDefaultApp(app.id.clone())).app_icon(icon(app)));
         }
         menu = menu.item(MenuItem::separator()).item(MenuItem::submenu(set));
     }
@@ -158,7 +164,7 @@ pub fn folder(menu: ContextMenu, h: &Here, templates: Option<&[Node]>) -> Contex
             .separator();
         menu.items.extend(own(folder).items);
     }
-    let key = |label: &'static str, k: SortKey| MenuItem::action(label, SortBy(k)).checked(h.sort.key == k);
+    let key = |label: &'static str, k: SortKey| MenuItem::action(label, SortBy(k)).radio(h.sort.key == k);
     let sort = Menu::new("Sort by").items([
         key("Name", SortKey::Name),
         key("Size", SortKey::Size),
@@ -166,15 +172,15 @@ pub fn folder(menu: ContextMenu, h: &Here, templates: Option<&[Node]>) -> Contex
         key("Modified", SortKey::Modified),
         key("Created", SortKey::Created),
         MenuItem::separator(),
-        MenuItem::action("Ascending", SortAscending).checked(h.sort.ascending),
-        MenuItem::action("Descending", SortDescending).checked(!h.sort.ascending),
+        MenuItem::action("Ascending", SortAscending).radio(h.sort.ascending),
+        MenuItem::action("Descending", SortDescending).radio(!h.sort.ascending),
         MenuItem::separator(),
         MenuItem::action("Folders first", ToggleFoldersFirst).checked(h.sort.folders_first),
     ]);
     let view = Menu::new("View").items([
-        MenuItem::action("List", ListView).checked(h.view == View::List),
-        MenuItem::action("Grid", GridView).checked(h.view == View::Grid),
-        MenuItem::action("Columns", ColumnsView).checked(h.view == View::Columns),
+        MenuItem::action("List", ListView).radio(h.view == View::List),
+        MenuItem::action("Grid", GridView).radio(h.view == View::Grid),
+        MenuItem::action("Columns", ColumnsView).radio(h.view == View::Columns),
     ]);
     let mut menu = menu
         .entry(MenuItem::action("Show hidden files", ToggleHidden).checked(h.show_hidden))
@@ -232,7 +238,7 @@ pub fn crumb(menu: ContextMenu, path: &Path, siblings: Option<&[String]>) -> Con
         }
         Some(names) => {
             for name in names {
-                beside = beside.item(MenuItem::action(name.clone(), GoTo(parent.join(name))).checked(*name == own));
+                beside = beside.item(MenuItem::action(name.clone(), GoTo(parent.join(name))).radio(*name == own));
             }
         }
     }

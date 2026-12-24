@@ -670,9 +670,9 @@ impl Root {
         menu_button("view", glyph, move |menu, _, _| {
             if crate::theme::adwaita() {
                 return menu
-                    .entry(MenuItem::action("List", ListView).checked(view == View::List))
-                    .entry(MenuItem::action("Grid", GridView).checked(view == View::Grid))
-                    .entry(MenuItem::action("Columns", crate::keys::ColumnsView).checked(view == View::Columns));
+                    .entry(MenuItem::action("List", ListView).radio(view == View::List))
+                    .entry(MenuItem::action("Grid", GridView).radio(view == View::Grid))
+                    .entry(MenuItem::action("Columns", crate::keys::ColumnsView).radio(view == View::Columns));
             }
             menu.item("List", ListView).item("Grid", GridView).item("Columns", crate::keys::ColumnsView)
         })

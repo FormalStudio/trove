@@ -18,7 +18,7 @@ pub mod trash;
 use std::path::PathBuf;
 
 pub use clipboard::{copy_files, paste_files};
-pub use open_with::{AppInfo, apps_for, mime_of, open, open_terminal, open_with, set_default};
+pub use open_with::{AppInfo, Apps, apps_for, mime_of, open, open_terminal, open_with, set_default};
 pub use queue::{Config, Ops};
 pub use trash::TrashConfig;
 

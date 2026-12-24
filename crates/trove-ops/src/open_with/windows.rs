@@ -13,11 +13,11 @@ use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_P
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-use super::AppInfo;
+use super::{AppInfo, Apps};
 use crate::job::{io_message, name_of};
 
-pub fn apps_for(_mime: &str) -> Vec<AppInfo> {
-    Vec::new()
+pub fn apps_for(_mime: &str) -> Apps {
+    Apps::default()
 }
 
 fn wide(s: &OsStr) -> Vec<u16> {

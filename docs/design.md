@@ -370,7 +370,9 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
   so one with Open with opens once its apps are looked up, or without them after 500 ms. Any
   press, newer menu or tab switch before then drops it. The files' menu acts on the items it
   opened on, and each column's empty space has the menu of its own folder. None opens while a name
-  is being edited. Empty Trash comes last, away from the item the Menu key starts on.
+  is being edited. Empty Trash comes last, away from the item the Menu key starts on. Open with
+  shows each app's own icon, the default app under its heading and the others under Recommended
+  apps. No other menu has icons, as in GNOME Files. Sort, order and view are radio items.
 - Confirmations (delete, empty the Trash, replace, and the optional one before moving to the
   Trash) start on Cancel, so Return changes nothing.
 - Drag and drop: rows and tiles onto folders, breadcrumb segments and the folder shown; one

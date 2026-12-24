@@ -55,8 +55,8 @@ impl Fixture {
     }
 }
 
-fn ids(apps: &[AppInfo]) -> Vec<&str> {
-    apps.iter().map(|a| a.id.as_str()).collect()
+fn ids(apps: &Apps) -> Vec<&str> {
+    apps.list.iter().map(|a| a.id.as_str()).collect()
 }
 
 fn app(exec: &str) -> AppInfo {
@@ -222,12 +222,18 @@ fn listing_honours_nodisplay_hidden_and_tryexec_but_opening_does_not() {
     f.write("home/config/mimeapps.list", "[Default Applications]\ntext/plain=nodisplay.desktop;\n");
     let env = f.env();
     let reg = Registry::load(env.clone());
-    assert_eq!(ids(&reg.apps_for("text/plain")), ["shown.desktop"]);
+    let apps = reg.apps_for("text/plain");
+    assert_eq!(ids(&apps), ["shown.desktop"]);
     assert_eq!(reg.default_app("text/plain").unwrap().id, "nodisplay.desktop");
+    assert!(apps.split().0.is_none(), "the app after an unlisted default is not the default");
 
     f.tool("needs-tool");
     let reg = Registry::load(env);
     assert_eq!(ids(&reg.apps_for("text/plain")), ["needs.desktop", "shown.desktop"]);
+
+    f.write("home/config/mimeapps.list", "[Default Applications]\ntext/plain=shown.desktop;\n");
+    let apps = Registry::load(f.env()).apps_for("text/plain");
+    assert_eq!(apps.split().0.unwrap().id, "shown.desktop");
 }
 
 #[test]
@@ -242,7 +248,7 @@ fn earlier_directories_shadow_later_ones_and_subdirs_join_with_dashes() {
     let reg = Registry::load(env);
     let apps = reg.apps_for("audio/flac");
     assert_eq!(ids(&apps), ["e.desktop", "kde-f.desktop", "g.desktop"]);
-    assert_eq!(apps[0].name, "User E");
+    assert_eq!(apps.list[0].name, "User E");
 }
 
 #[test]
@@ -263,7 +269,7 @@ fn text_subtypes_fall_back_to_text_plain() {
     assert_eq!(ids(&reg.apps_for("text/markdown")), ["md.desktop", "ed.desktop"]);
     assert_eq!(reg.default_app("text/x-rust").unwrap().id, "ed.desktop");
     assert_eq!(ids(&reg.apps_for("text/x-rust")), ["ed.desktop"]);
-    assert!(reg.apps_for("image/png").is_empty());
+    assert!(reg.apps_for("image/png").list.is_empty());
 }
 
 #[test]
@@ -275,7 +281,7 @@ fn registry_notices_changes_on_disk() {
     std::thread::sleep(std::time::Duration::from_millis(20));
     f.desktop("home/share", "b.desktop", "B", "b", "MimeType=text/plain;");
     assert!(reg.is_stale());
-    assert_eq!(Registry::load(f.env()).apps_for("text/plain").len(), 2);
+    assert_eq!(Registry::load(f.env()).apps_for("text/plain").list.len(), 2);
 }
 
 #[test]

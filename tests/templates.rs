@@ -55,6 +55,7 @@ fn labels(items: &[MenuItem]) -> Vec<String> {
                 }
             }
             MenuItem::Separator => out.push("-".into()),
+            MenuItem::Heading(label) => out.push(format!("# {label}")),
             MenuItem::Role(_) | MenuItem::Buttons { .. } => {}
         }
     }
