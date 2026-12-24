@@ -737,7 +737,7 @@ impl Root {
                 });
             })
             .accepts_drops([DRAG_FILES, DragItem::FILES])
-            .on_drop(move |e: &Dropped, window, cx| {
+            .on_drop_files(move |e, files, window, cx| {
                 let Some(this) = drop.upgrade() else { return };
                 let dest = {
                     let r = this.read(cx);
@@ -745,7 +745,7 @@ impl Root {
                     tab.and_then(|i| r.tabs[i].1.read(cx).location().dir().map(PathBuf::from))
                 };
                 let Some(dest) = dest else { return };
-                cx.dispatch_action(window.id(), &DropOnto::of(&e.item, e.modifiers, dest));
+                DropOnto::send(files, e.modifiers, dest, window, cx);
             })
     }
 

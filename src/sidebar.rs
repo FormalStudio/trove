@@ -204,32 +204,37 @@ impl Sidebar {
 
     /// Files dropped on a place go into it (into the Trash, trashed); folders dropped between
     /// the bookmarks become bookmarks.
-    fn dropped(&mut self, e: &Dropped, window: &mut Window, cx: &mut Context<Self>) {
+    fn dropped(&mut self, e: &Dropped, files: &DropFiles, window: &mut Window, cx: &mut Context<Self>) {
         let kind = e.item.kind.as_ref();
         if kind != DRAG_FILES && kind != DragItem::FILES {
             return;
         }
         if let Some(on) = e.slot.as_ref().and_then(|s| s.on.as_deref()) {
             if let Some(Location::Dir(dest)) = self.location_of(on) {
-                cx.dispatch_action(window.id(), &DropOnto::of(&e.item, e.modifiers, dest));
+                DropOnto::send(files, e.modifiers, dest, window, cx);
             }
             return;
         }
-        let paths: Vec<PathBuf> = e.item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
         let into_bookmarks = e.slot.as_ref().and_then(|s| s.parent.as_deref()) == Some("bookmarks")
             || self.bookmarks.is_empty() && e.slot.is_some();
         if !into_bookmarks {
             return;
         }
-        crate::ops::background(
-            cx.weak_entity(),
-            move || paths.into_iter().filter(|p| p.is_dir()).collect::<Vec<_>>(),
-            move |this, folders, cx| {
-                for path in folders {
-                    this.add_bookmark(path, cx);
-                }
-            },
-        );
+        let me = cx.weak_entity();
+        files.then(window, cx, move |item, _, cx| {
+            let paths: Vec<PathBuf> = item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
+            let _ = me.clone().update(cx, |_, cx| {
+                crate::ops::background(
+                    cx.weak_entity(),
+                    move || paths.into_iter().filter(|p| p.is_dir()).collect::<Vec<_>>(),
+                    move |this, folders, cx| {
+                        for path in folders {
+                            this.add_bookmark(path, cx);
+                        }
+                    },
+                );
+            });
+        });
     }
 
     fn eject(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -328,7 +333,7 @@ fn volume_label(v: &Volume) -> String {
 impl Render for Sidebar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (open, act, drop) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
-        let (menu, middle) = (cx.weak_entity(), cx.weak_entity());
+        let (menu, middle, spring) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let tree = source_tree("places")
             .size_full()
             .nodes(self.nodes())
@@ -360,8 +365,16 @@ impl Render for Sidebar {
             })
             .accepts_drops([DRAG_FILES, DragItem::FILES])
             .drops_onto_rows()
-            .on_drop(move |e: &Dropped, window, cx| {
-                let _ = drop.update(cx, |this, cx| this.dropped(e, window, cx));
+            .on_drop_files(move |e, files, window, cx| {
+                let _ = drop.update(cx, |this, cx| this.dropped(e, files, window, cx));
+            })
+            .on_spring_load(move |e: &SpringLoaded, window, cx| {
+                let on = e.slot.as_ref().and_then(|s| s.on.clone());
+                let found =
+                    on.and_then(|id| spring.update(cx, |this, _| (this.location_of(&id), this.on_open.clone())));
+                if let Some((Some(location), on_open)) = found {
+                    on_open(location, window, cx);
+                }
             });
         div().id("places-menu").size_full().on_navigate(crate::root::history).child(tree)
     }

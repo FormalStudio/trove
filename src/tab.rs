@@ -1174,17 +1174,16 @@ impl Tab {
 
     /// Where a drop on a row or on empty space goes: into the folder dropped on, else the folder
     /// shown. Nothing lands in a trash, in Recent or on the results' empty space.
-    pub(crate) fn drop_on_row(&self, e: &RowDropped<EntryId>) -> Option<DropOnto> {
+    pub(crate) fn drop_on_row(&self, e: &RowDropped<EntryId>) -> Option<PathBuf> {
         let kind = e.item.kind.as_ref();
         if self.in_trash || kind != DRAG_FILES && kind != DragItem::FILES {
             return None;
         }
-        let dest = match e.key {
+        match e.key {
             Some(id) if self.is_folder(&id) => self.path_of(&id),
             _ if self.extras.results.shown() => None,
             _ => self.location.dir().map(Path::to_path_buf),
-        }?;
-        Some(DropOnto::of(&e.item, e.modifiers, dest))
+        }
     }
 
     /// What a dragged row carries: its path.
@@ -1619,7 +1618,7 @@ impl Tab {
         cx: &mut Context<Self>,
     ) -> List<EntryId> {
         let me = cx.weak_entity();
-        let (sel, act, drop) = (me.clone(), me.clone(), me);
+        let (sel, act, drop, spring) = (me.clone(), me.clone(), me.clone(), me);
         let list = self
             .selection_mode(list, state)
             .on_selection_change(move |e: &SelectionChanged<EntryId>, _, cx| {
@@ -1636,13 +1635,25 @@ impl Tab {
             list,
             self.drag_ids(state),
             move |id| folders.contains(id),
-            move |e, window, cx| {
+            move |e, files, window, cx| {
                 let Some(tab) = drop.upgrade() else { return };
-                if let Some(action) = tab.read(cx).drop_on_row(e) {
-                    cx.dispatch_action(window.id(), &action);
+                if let Some(dest) = tab.read(cx).drop_on_row(e) {
+                    DropOnto::send(files, e.modifiers, dest, window, cx);
                 }
             },
+            move |id, window, cx| {
+                let _ = spring.update(cx, |t, cx| t.spring_open(*id, window, cx));
+            },
         )
+    }
+
+    /// Opens the folder a drag rests on: as the next column, or in place of this one.
+    pub(crate) fn spring_open(&mut self, id: EntryId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view == View::Columns && !self.extras.results.shown() {
+            self.select_only(id, cx);
+        } else if let Some(path) = self.path_of(&id) {
+            self.navigate(Location::Dir(path), window, cx);
+        }
     }
 
     fn pinch_zoom(&mut self, event: &PinchEvent) -> Option<usize> {
@@ -2177,18 +2188,20 @@ impl Tab {
 }
 
 /// Rows that drag their files, in the app and out of it, and take files dropped on a folder or
-/// beside the rows.
+/// beside the rows. A drag that rests on a folder opens it.
 pub(crate) fn drags_files(
     list: List<EntryId>,
     ids: Rc<HashMap<EntryId, SharedString>>,
     is_folder: impl Fn(&EntryId) -> bool + 'static,
-    on_drop: impl Fn(&RowDropped<EntryId>, &mut Window, &mut App) + 'static,
+    on_drop: impl Fn(&RowDropped<EntryId>, &DropFiles, &mut Window, &mut App) + 'static,
+    on_spring: impl Fn(&EntryId, &mut Window, &mut App) + 'static,
 ) -> List<EntryId> {
     carry_files_out(list, ids.clone())
         .drag_rows(DRAG_FILES, move |id| ids.get(id).cloned())
         .accepts_drops([DRAG_FILES, DragItem::FILES])
         .drop_on(is_folder)
-        .on_drop(on_drop)
+        .on_drop_files(on_drop)
+        .on_spring_load(on_spring)
 }
 
 /// Rows dragged out of the window carry their files to the app they land on, where the platform

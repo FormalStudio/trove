@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use nd::core::NodeId;
 use nd::prelude::*;
+use nd::virtual_list::RowDropped;
 use trove_fs::{Change, Entry, EntryId, EntryKind, IdMap, ListEvent, ListOptions, Listing, SortOrder};
 
 use crate::actions::{COLUMNS, DropOnto};
@@ -607,8 +608,8 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     let level_list = |level: &Level, id: &str, me: WeakEntity<Tab>, cx: &Context<Tab>| {
         let dir = level.dir.clone();
         let render = cx.processor(Tab::column_row);
-        let (sel, act) = (me.clone(), me);
-        let at = dir.clone();
+        let (sel, act, spring) = (me.clone(), me.clone(), me);
+        let (at, sprung) = (dir.clone(), dir.clone());
         let dir_of_act = dir.clone();
         let rows = level.list.rendered().into_iter().chain(level.on_path);
         let paths: HashMap<EntryId, (PathBuf, bool)> =
@@ -641,10 +642,13 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
                 });
             });
         let is_folder = move |id: &EntryId| folders.get(id).is_some_and(|(_, is_dir)| *is_dir);
-        crate::tab::drags_files(list, Rc::new(ids), is_folder, move |e, window, cx| {
+        let on_drop = move |e: &RowDropped<EntryId>, files: &DropFiles, window: &mut Window, cx: &mut App| {
             let folder = e.key.and_then(|id| paths.get(&id)).filter(|(_, is_dir)| *is_dir);
             let dest = folder.map_or_else(|| onto.to_path_buf(), |(path, _)| path.clone());
-            cx.dispatch_action(window.id(), &DropOnto::of(&e.item, e.modifiers, dest));
+            DropOnto::send(files, e.modifiers, dest, window, cx);
+        };
+        crate::tab::drags_files(list, Rc::new(ids), is_folder, on_drop, move |id, _, cx| {
+            let _ = spring.update(cx, |t, cx| t.retarget(Location::Dir(sprung.to_path_buf()), Some(*id), cx));
         })
         .into_any_element()
     };

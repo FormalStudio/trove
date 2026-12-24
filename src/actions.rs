@@ -169,6 +169,14 @@ impl DropOnto {
         let paths = item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
         Self { paths, dest, mode: crate::fileops::Transfer::from_modifiers(modifiers) }
     }
+
+    /// Puts `files` in `dest` once they are known. `dest` is what they were dropped on, whatever the
+    /// window shows by then.
+    pub fn send(files: &DropFiles, modifiers: KeyModifiers, dest: PathBuf, window: &mut Window, cx: &mut App) {
+        files.then(window, cx, move |item, window, cx| {
+            cx.dispatch_action(window.id(), &Self::of(item, modifiers, dest));
+        });
+    }
 }
 
 /// A tab's menu: the commands on the tab it opened on, by the tab's id.

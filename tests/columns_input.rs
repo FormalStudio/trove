@@ -200,7 +200,6 @@ impl Rig {
 
     /// Drags what is at `from` onto `to` and waits for `lands` to be there.
     fn drag(&mut self, from: (f32, f32), to: (f32, f32), lands: &str) {
-        let handle = self.host.window_handle(self.window).unwrap();
         let at = |t: f32| gpui::point(gpui::px(from.0 + (to.0 - from.0) * t), gpui::px(from.1 + (to.1 - from.1) * t));
         let button = gpui::MouseButton::Left;
         let down = gpui::MouseDownEvent { button, position: at(0.), click_count: 1, ..Default::default() };
@@ -214,12 +213,7 @@ impl Rig {
         });
         let up = gpui::MouseUpEvent { button, position: at(1.), click_count: 1, ..Default::default() };
         let events = [PlatformInput::MouseDown(down)].into_iter().chain(moves).chain([PlatformInput::MouseUp(up)]);
-        for event in events {
-            self.cx.update(|cx| {
-                let _ = handle.update(cx, |_, window, cx| window.dispatch_event(event, cx));
-            });
-            self.frames(1);
-        }
+        events.for_each(|event| self.input(event));
         let path = self.home.join("Library").join(lands);
         let deadline = std::time::Instant::now() + WAIT;
         while !path.exists() {
@@ -451,4 +445,125 @@ fn a_press_drops_a_menu_still_waiting() {
     rig.settle();
     assert_eq!(rig.selected(), ["notes.txt"]);
     assert!(!menu(&rig), "after a key");
+}
+
+impl Rig {
+    fn file_drop(&mut self, event: gpui::FileDropEvent) {
+        self.input(PlatformInput::FileDrop(event));
+    }
+
+    fn input(&mut self, event: PlatformInput) {
+        let handle = self.host.window_handle(self.window).unwrap();
+        self.cx.update(|cx| {
+            let _ = handle.update(cx, |_, window, cx| window.dispatch_event(event, cx));
+        });
+        self.frames(1);
+    }
+
+    fn drag_to(&mut self, to: (f32, f32)) {
+        let pressed_button = Some(gpui::MouseButton::Left);
+        let event = gpui::MouseMoveEvent { position: point_at(to), pressed_button, ..Default::default() };
+        self.input(PlatformInput::MouseMove(event));
+    }
+
+    /// A file of another app's, outside the library.
+    fn stray(&self, name: &str) -> gpui::ExternalPaths {
+        let path = self.home.join(name);
+        fs::write(&path, name).unwrap();
+        gpui::ExternalPaths(vec![path].into())
+    }
+
+    /// Runs until `done`, on the frame clock a resting drag waits on.
+    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let deadline = std::time::Instant::now() + WAIT;
+        while !done(self) {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            self.with_app(trove::ops::run_deferred);
+        }
+    }
+}
+
+fn point_at((x, y): (f32, f32)) -> gpui::Point<gpui::Pixels> {
+    gpui::point(gpui::px(x), gpui::px(y))
+}
+
+/// The other app names the files after they were let go on Zine and Album was opened: they go into
+/// Zine, moved, or copied where that was asked for.
+#[test]
+fn files_named_after_the_drop_land_on_the_folder_let_go_on() {
+    let mut rig = Rig::library(folders);
+    let library = rig.home.join("Library");
+    for (name, control) in [("moved.txt", false), ("copied.txt", true)] {
+        rig.with_tab(|t, cx| t.select_names(&["Album"], cx));
+        let position = point_at(rig.row("files-columns", "Zine"));
+        let modifiers = gpui::Modifiers { control, ..gpui::Modifiers::none() };
+        rig.file_drop(gpui::FileDropEvent::Held { position, modifiers });
+        rig.key("right");
+        assert_eq!(rig.location(), Location::Dir(library.join("Album")));
+        let stray = rig.stray(name);
+        let from = stray.paths()[0].clone();
+        rig.file_drop(gpui::FileDropEvent::Arrived(Some(stray)));
+        rig.until("lands in Zine", |_| library.join("Zine").join(name).exists());
+        assert_eq!(from.exists(), control, "{name}");
+        rig.key("left");
+    }
+}
+
+/// A folder a drag rests on opens as the next column, and so on down to one that was not there when
+/// the drag began. Held at the left edge, the row scrolls back to the first.
+#[test]
+fn a_resting_drag_opens_the_way_to_a_folder() {
+    let mut rig = Rig::library(|library| fs::create_dir_all(library.join("Album/One/Deep/Deeper/Deepest")).unwrap());
+    let paths = rig.stray("far.txt");
+    let entered = point_at(rig.row("files-columns", "Album"));
+    rig.file_drop(gpui::FileDropEvent::Entered { position: entered, paths });
+    for name in ["Album", "One", "Deep", "Deeper", "Deepest"] {
+        let list = if name == "Album" { "files-columns" } else { "column-next" };
+        let position = point_at(rig.row(list, name));
+        rig.file_drop(gpui::FileDropEvent::Pending { position });
+        let opened = rig.selected();
+        if name != "Deepest" {
+            rig.until("the folder opens", |r| r.selected() == [name] && r.selected() != opened);
+        }
+    }
+    let position = point_at(rig.row("column-next", "Deepest"));
+    rig.file_drop(gpui::FileDropEvent::Pending { position });
+    let edge = rig.bounds("columns");
+    let first = rig.left("column-box-0");
+    assert!(first < -100., "the row followed the columns that opened: {first}");
+    let at_edge = point_at((edge.origin.x + 4., edge.origin.y + edge.size.height - 60.));
+    rig.file_drop(gpui::FileDropEvent::Pending { position: at_edge });
+    rig.until("the row scrolls back", |r| r.left("column-box-0") >= -1.);
+    let position = point_at(rig.row("column-1", "Album"));
+    rig.file_drop(gpui::FileDropEvent::Pending { position });
+    rig.file_drop(gpui::FileDropEvent::Submit { position });
+    let landed = rig.home.join("Library/Album/far.txt");
+    rig.until("lands in Album", move |_| landed.exists());
+}
+
+/// A row dragged onto a folder of its own list goes on into it, though the rows it came from are
+/// gone, and lands there with nothing but the empty folder's page under it.
+#[test]
+fn a_row_dragged_into_an_empty_folder_that_opened_lands_there() {
+    let mut rig = Rig::library(|library| {
+        fs::create_dir_all(library.join("Hollow")).unwrap();
+        fs::write(library.join("loose.txt"), "loose").unwrap();
+    });
+    let library = rig.home.join("Library");
+    rig.with_tab(|t, cx| t.set_view(View::List, cx));
+    let (from, folder) = (rig.row("files-table", "loose.txt"), rig.row("files-table", "Hollow"));
+    let button = gpui::MouseButton::Left;
+    let position = point_at(from);
+    let down = gpui::MouseDownEvent { button, position, click_count: 1, ..Default::default() };
+    rig.input(PlatformInput::MouseDown(down));
+    rig.drag_to((from.0 + 12., from.1));
+    rig.drag_to(folder);
+    let hollow = Location::Dir(library.join("Hollow"));
+    rig.until("the folder opens", |r| r.location() == hollow && r.node("files-table-empty").is_some());
+    let page = rig.bounds("files-table-empty");
+    let to = (page.origin.x + 40., page.origin.y + page.size.height - 40.);
+    rig.drag_to(to);
+    let up = gpui::MouseUpEvent { button, position: point_at(to), click_count: 1, ..Default::default() };
+    rig.input(PlatformInput::MouseUp(up));
+    rig.until("lands in it", |_| library.join("Hollow/loose.txt").exists());
 }
