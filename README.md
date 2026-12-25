@@ -38,7 +38,8 @@ minute, focused or behind another window.
 - Search from the second character, across the folder or all of Home, with a query language:
   `ext:pdf`, `kind:image`, `size:>10mb`, `modified:week`, `in:projects`, `"exact phrase"`,
   `*.rs` globs. Ranked results update per keystroke from a background index of Home.
-- A preview pane (Ctrl+I) for pictures, text, folders, archives and audio, and Quick Look on Space.
+- A preview pane (Ctrl+I) for pictures, video, audio, PDF, Markdown, text, archives and fonts, and
+  Quick Look on Space.
 - A sidebar of places, bookmarks, devices and network mounts with their free space, each row
   with its own menu.
   The sidebar and the preview pane resize, and keep their widths.

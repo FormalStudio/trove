@@ -30,9 +30,9 @@ decode, no index load. Startup reads only small procfs and config files (`/proc/
   volumes (mounts) and places (XDG dirs, bookmarks, recent). No UI types.
 - `crates/trove-ops`: the operation queue (copy, move, trash, delete, rename, new folder, restore,
   empty trash), progress, conflicts, cancel, the undo journal, the file clipboard, Open With.
-- `crates/trove-preview`: preview content for a path (image, text, folder summary, archive
-  listing, audio tags, info) and thumbnails through the freedesktop thumbnail cache and the
-  system's `.thumbnailer` entries.
+- `crates/trove-preview`: a path's info (kind, size, dates, access, a picture's dimensions, a
+  folder's count) and thumbnails through the freedesktop thumbnail cache and the system's
+  `.thumbnailer` entries. File contents show in nd's own preview, `nd::preview`.
 - `crates/trove-search`: the home index (built in the background at idle priority, persisted,
   refreshed) and the query engine; a live parallel walk for scopes the index does not cover.
 - root crate `trove`: the nd app.
@@ -216,23 +216,13 @@ absolute path, and an in-process copy yields to anything newer on the system cli
 ### trove-preview
 
 ```rust
-pub fn preview(path: PathBuf, max_text: usize) -> flume::Receiver<Preview>; // worker thread
-pub enum Preview {
-    Image { path: PathBuf, width: u32, height: u32 },        // the UI draws it with nd's image()
-    Text { text: String, truncated: bool, language: Option<&'static str>, lines: usize },
-    Folder { items: u32, hidden: u32, size: Option<u64> /* only when cheap */ },
-    Archive { entries: Vec<String>, total: usize },    // first 200 names; total is a lower bound if counting hit 300 ms
-    Audio { title: Option<String>, artist: Option<String>, album: Option<String>, duration: Option<f64>, cover: Option<PathBuf> },
-    Thumbnail { path: PathBuf },                             // video, PDF, fonts... via thumbnailers
-    None,
-}
 pub fn info(path: PathBuf) -> flume::Receiver<Info>;  // worker thread; disconnects if the path cannot be stat'd
 pub struct Info { pub path: PathBuf, pub is_dir: bool, pub size: u64, pub modified: Option<SystemTime>,
                   pub created: Option<SystemTime>, pub accessed: Option<SystemTime>, pub mode: String /* drwxr-xr-x */,
                   pub owner: String, pub group: String, pub mime: String, pub link_target: Option<PathBuf>,
-                  pub dimensions: Option<(u32, u32)> }
-// Tests and embedders: Config::rooted(dir) / Config::from_env(), Engine::new(config) with blocking
-// preview/thumbnail methods, preview_with(engine, ..), Thumbnails::with_engine(engine, threads).
+                  pub dimensions: Option<(u32, u32)>, pub items: Option<usize> /* a folder's */ }
+// Tests and embedders: Config::rooted(dir) / Config::from_env(), Engine::new(config) with a blocking
+// thumbnail method, Thumbnails::with_engine(engine, threads).
 pub struct Thumbnails;                                  // bounded worker pool, newest request first
 impl Thumbnails {
     pub fn new(threads: usize) -> (Thumbnails, flume::Receiver<(PathBuf, Option<PathBuf>)>);
@@ -351,12 +341,13 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
   the list and the grid. Once pressed, its state is remembered, carries over between views and
   goes along to a new window. Search results keep that column
   while 360 remain for them beside its 280. Under that it goes the same way.
-- Preview pane: the selection's preview and its info, loaded 60 ms after the selection settles;
-  several selected show their count and total size. Space opens Quick Look (a window of its own
-  that floats over the main one, sized to its first item, at least two thirds of the main window,
-  or by hand, and kept so until it closes, with "Open with <app>" in its header bar; arrows step
-  through the selection, or through the folder with one selected, from either window, and the
-  preview follows; Space, Escape or Ctrl+W closes). macOS shows its own Quick Look panel.
+- Preview pane: the selection in nd's preview (a video or a song waits for its play button) and its
+  info, loaded 60 ms after the selection settles; several selected show their count and total
+  size. Space opens Quick Look: nd's preview window, which floats over the main one, sized to its
+  first item, at least two thirds of the main window, or as last set by hand, with "Open with
+  <app>" in its header bar. Arrows step through the selection, or through the folder with one
+  selected, from either window, and the preview follows; Space, Escape or Ctrl+W closes. macOS
+  shows its own Quick Look panel.
 - Search results: from the second character, a recursive search of the folder (or Home, by the
   "Search:" scope row) replaces the listing with Name (matches in the accent), Folder, Kind,
   Modified. The preview follows the result selection; Escape puts the folder back with its selection.

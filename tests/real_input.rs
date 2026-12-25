@@ -253,9 +253,9 @@ fn real_input_on_the_demo_fixture() {
     let plan = rig.row("Plan.md");
     rig.click(plan);
     rig.key(key::SPACE, &[]);
-    expect(&rig.app.get_by_test_id("quicklook")).to_be_visible().unwrap();
+    expect(&rig.app.get_by_test_id("nd-preview-pager")).to_be_visible().unwrap();
     rig.key(key::ESC, &[]);
-    expect(&rig.app.get_by_test_id("quicklook")).to_be_hidden().unwrap();
+    expect(&rig.app.get_by_test_id("nd-preview-pager")).to_be_hidden().unwrap();
 
     // Ctrl+F and typing search below the folder; Escape puts the folder back.
     rig.key(key::F, &[Modifier::Control]);

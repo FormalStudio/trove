@@ -10,8 +10,6 @@ pub struct Config {
     /// Linux: `$XDG_CACHE_HOME/thumbnails`, shared with every freedesktop app. macOS and Windows
     /// keep a private cache under the user cache directory.
     pub thumbnails_dir: PathBuf,
-    /// Extracted album art, `trove/covers` under the user cache directory.
-    pub covers_dir: PathBuf,
     /// Directories holding `*.thumbnailer` files, highest priority first.
     pub thumbnailer_dirs: Vec<PathBuf>,
     pub thumbnailer_timeout: Duration,
@@ -42,7 +40,6 @@ impl Config {
         }
         Self {
             thumbnails_dir: cache.join("thumbnails"),
-            covers_dir: cache.join("trove").join("covers"),
             thumbnailer_dirs,
             thumbnailer_timeout: Duration::from_secs(10),
             max_image_bytes: 100 * 1024 * 1024,
@@ -66,7 +63,6 @@ impl Config {
         let trove = cache.join("trove");
         Self {
             thumbnails_dir: trove.join("thumbnails"),
-            covers_dir: trove.join("covers"),
             thumbnailer_dirs: Vec::new(),
             thumbnailer_timeout: Duration::from_secs(10),
             max_image_bytes: 100 * 1024 * 1024,
@@ -77,7 +73,6 @@ impl Config {
     pub fn rooted(root: &std::path::Path) -> Self {
         Self {
             thumbnails_dir: root.join("thumbnails"),
-            covers_dir: root.join("trove").join("covers"),
             thumbnailer_dirs: vec![root.join("thumbnailers")],
             thumbnailer_timeout: Duration::from_secs(10),
             max_image_bytes: 100 * 1024 * 1024,

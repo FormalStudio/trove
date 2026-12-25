@@ -18,11 +18,7 @@ pub(crate) fn mime_of(path: &Path, is_dir: bool) -> String {
     if let Some(t) = infer::get(head) {
         return t.mime_type().to_owned();
     }
-    if n == 0 || text::decode(head, false).is_some() {
-        "text/plain".to_owned()
-    } else {
-        "application/octet-stream".to_owned()
-    }
+    if text::is_text(head) { "text/plain".to_owned() } else { "application/octet-stream".to_owned() }
 }
 
 fn by_name(path: &Path) -> Option<String> {

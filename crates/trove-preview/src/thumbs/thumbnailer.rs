@@ -4,8 +4,6 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::archive::{is_executable, which};
-
 /// One `*.thumbnailer` file: https://specifications.freedesktop.org/thumbnailer-spec/latest/
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Thumbnailer {
@@ -287,10 +285,6 @@ impl Registry {
         reg
     }
 
-    pub fn handles(&self, mime: &str) -> bool {
-        self.by_mime.contains_key(mime)
-    }
-
     pub fn for_mime(&self, mime: &str) -> &[Arc<Thumbnailer>] {
         self.by_mime.get(mime).map_or(&[], Vec::as_slice)
     }
@@ -331,6 +325,25 @@ fn wait_or_kill(child: &mut Child, timeout: Duration) -> bool {
             }
         }
     }
+}
+
+fn which(tool: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    #[cfg(windows)]
+    let tool = &format!("{tool}.exe");
+    std::env::split_paths(&path).map(|d| d.join(tool)).find(|p| is_executable(p))
+}
+
+#[cfg(unix)]
+fn is_executable(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Windows has no execute bit; a file on `PATH` with an `.exe` name is what `which` looks for.
+#[cfg(not(unix))]
+fn is_executable(p: &Path) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.is_file())
 }
 
 #[cfg(test)]
@@ -441,7 +454,6 @@ mod tests {
         let reg = Registry::load(&[hi.path().to_path_buf(), lo.path().to_path_buf()]);
         assert_eq!(reg.for_mime("a/b").len(), 1);
         assert_eq!(reg.for_mime("a/b")[0].exec, "high %i");
-        assert!(!reg.handles("c/d"));
     }
 
     #[test]

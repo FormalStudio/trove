@@ -43,7 +43,6 @@ pub fn engine() -> Arc<Engine> {
             let mut config = Config::from_env();
             if let Some(root) = cache_root() {
                 config.thumbnails_dir = root.join("thumbnails");
-                config.covers_dir = root.join("covers");
             }
             Engine::new(config)
         })

@@ -201,6 +201,9 @@ impl Columns {
                 level.apply(changes, show_hidden, sort, cx);
             }
         }
+        if let Some(preview) = self.preview.clone() {
+            preview.update(cx, |p, cx| p.drain(timeout, cx));
+        }
     }
 
     /// Orders every column as the tab's own: a folder keeps its place from one column to the
@@ -448,7 +451,7 @@ impl Tab {
         r.on_tap(move |tap: &TapEvent, window, cx| {
             let opens = me.update(cx, |t, cx| t.single_click(tap, window, cx)).unwrap_or(false);
             if opens {
-                crate::keys::open_file(&path, window, cx);
+                crate::keys::open_file(&path, window.id(), cx);
             }
         })
         .into_any_element()
@@ -614,7 +617,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
                     if is_dir {
                         t.navigate(Location::Dir(path), window, cx);
                     } else {
-                        crate::keys::open_file(&path, window, cx);
+                        crate::keys::open_file(&path, window.id(), cx);
                     }
                 });
             });
