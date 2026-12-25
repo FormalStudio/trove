@@ -246,20 +246,14 @@ impl Rig {
 
     /// Drags what is at `from` onto `to` and waits for `lands` to be there.
     fn drag(&mut self, from: (f32, f32), to: (f32, f32), lands: &str) {
-        let at = |t: f32| gpui::point(gpui::px(from.0 + (to.0 - from.0) * t), gpui::px(from.1 + (to.1 - from.1) * t));
         let button = gpui::MouseButton::Left;
-        let down = gpui::MouseDownEvent { button, position: at(0.), click_count: 1, ..Default::default() };
-        let moves = (1..=8).map(|i| {
-            let position = at(i as f32 / 8.);
-            PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                position,
-                pressed_button: Some(button),
-                ..Default::default()
-            })
-        });
-        let up = gpui::MouseUpEvent { button, position: at(1.), click_count: 1, ..Default::default() };
-        let events = [PlatformInput::MouseDown(down)].into_iter().chain(moves).chain([PlatformInput::MouseUp(up)]);
-        events.for_each(|event| self.input(event));
+        let down = gpui::MouseDownEvent { button, position: point_at(from), click_count: 1, ..Default::default() };
+        self.input(PlatformInput::MouseDown(down));
+        self.drag_to((from.0 + 12., from.1));
+        // No frame with the drag over a folder: on a slow machine one is a rest, which opens it.
+        let over = gpui::MouseMoveEvent { position: point_at(to), pressed_button: Some(button), ..Default::default() };
+        let up = gpui::MouseUpEvent { button, position: point_at(to), click_count: 1, ..Default::default() };
+        self.inputs([PlatformInput::MouseMove(over), PlatformInput::MouseUp(up)]);
         let path = self.home.join("Library").join(lands);
         let deadline = std::time::Instant::now() + WAIT;
         while !path.exists() {
@@ -641,9 +635,15 @@ impl Rig {
     }
 
     fn input(&mut self, event: PlatformInput) {
+        self.inputs([event]);
+    }
+
+    fn inputs<const N: usize>(&mut self, events: [PlatformInput; N]) {
         let handle = self.host.window_handle(self.window).unwrap();
         self.cx.update(|cx| {
-            let _ = handle.update(cx, |_, window, cx| window.dispatch_event(event, cx));
+            for event in events {
+                let _ = handle.update(cx, |_, window, cx| window.dispatch_event(event, cx));
+            }
         });
         self.frames(1);
     }
