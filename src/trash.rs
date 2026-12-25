@@ -4,6 +4,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use trove_fs::TrashPlace;
+
 /// One item's `.trashinfo`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TrashInfo {
@@ -15,14 +17,7 @@ pub struct TrashInfo {
 
 /// Whether `dir` is a trash's `files` folder: the home one, or one on a volume.
 pub fn is_trash_files(dir: &Path, home_trash: &Path) -> bool {
-    if dir == home_trash {
-        return true;
-    }
-    dir.file_name().is_some_and(|n| n == "files")
-        && dir.parent().and_then(Path::file_name).is_some_and(|n| {
-            let n = n.to_string_lossy();
-            n.starts_with(".Trash-") || n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty()
-        })
+    trove_fs::trash_place(dir, home_trash) == Some(TrashPlace::Files)
 }
 
 /// Reads the info of each name in `files`, a trash's `files` folder.

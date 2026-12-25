@@ -17,7 +17,7 @@ use trove_fs::{
     Change, Entry, EntryId, EntryKind, IdMap, IdSet, ListError, ListEvent, Listing, Meta, SortKey, SortOrder, Usage,
 };
 
-use crate::actions::{DRAG_FILES, DropOnto, FILES, Item, Items, OpenPlaceInNewTab, RENAMING, carries};
+use crate::actions::{DRAG_FILES, DropOnto, FILES, Item, Items, OpenPlaceInNewTab, RENAMING, refuses};
 use crate::format::{self, Today};
 use crate::icons;
 use crate::location::Location;
@@ -1176,9 +1176,6 @@ impl Tab {
     /// Where a drop on a row or on empty space goes: into the folder dropped on, else the folder
     /// shown. Nothing lands in a trash, in Recent or on the results' empty space.
     fn drop_dest(&self, on: Option<EntryId>) -> Option<PathBuf> {
-        if self.in_trash {
-            return None;
-        }
         match on {
             Some(id) if self.is_folder(&id) => self.path_of(&id),
             _ if self.extras.results.shown() => None,
@@ -1643,9 +1640,6 @@ impl Tab {
             .on_activate(move |e: &ActivateEvent<EntryId>, window, cx| {
                 let _ = act.update(cx, |t, cx| t.activate(e.key, window, cx));
             });
-        if self.in_trash {
-            return list;
-        }
         drags_files(list, self.drag_ids(state), self.drop_dests(state), move |id, window, cx| {
             let _ = spring.update(cx, |t, cx| t.spring_open(*id, window, cx));
         })
@@ -2248,7 +2242,7 @@ pub(crate) fn drags_files(
         .accepts_drops([DRAG_FILES, DragItem::FILES])
         .drop_on(move |id| rows.folders.contains_key(id))
         .drops_into_list()
-        .refuses_drops(move |item, on| refused.of(on).is_none_or(|dest| carries(item, dest)))
+        .refuses_drops(move |item, on| refused.of(on).is_none_or(|dest| refuses(item, dest)))
         .on_drop_files(move |e, files, window, cx| {
             if let Some(dest) = dests.of(e.key.as_ref()) {
                 DropOnto::send(files, e.modifiers, dest.clone(), window, cx);
@@ -2263,15 +2257,19 @@ pub(crate) fn takes_files(element: Div, dir: PathBuf) -> Div {
     element
         .accepts_drops([DRAG_FILES, DragItem::FILES])
         .outline_drops()
-        .refuses_drops(move |item| carries(item, &dir))
+        .refuses_drops(move |item| refuses(item, &dir))
         .on_drop_files(move |e, files, window, cx| DropOnto::send(files, e.modifiers, dest.clone(), window, cx))
 }
 
 /// Rows dragged out of the window carry their files to the app they land on, where the platform
-/// can start that drag.
+/// can start that drag. Items in the Trash stay in the app: another one would move the file and
+/// leave its `.trashinfo` behind.
 fn carry_files_out(list: List<EntryId>, ids: Rc<HashMap<EntryId, SharedString>>) -> List<EntryId> {
     if !nd::platform::has(nd::platform::Feature::DragFilesOut) {
         return list;
     }
-    list.drag_out_files(move |id| ids.get(id).filter(|p| !p.is_empty()).map(|p| PathBuf::from(p.to_string())))
+    list.drag_out_files(move |id| {
+        let path = ids.get(id).filter(|p| !p.is_empty()).map(|p| PathBuf::from(p.to_string()))?;
+        (!trove_fs::is_trashed(&path, &crate::env::get().trash)).then_some(path)
+    })
 }

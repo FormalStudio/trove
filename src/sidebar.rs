@@ -11,7 +11,7 @@ use std::time::Duration;
 use nd::prelude::*;
 use trove_fs::{Place, PlaceIcon, Usage, Volume, VolumeKind};
 
-use crate::actions::{DRAG_FILES, DropOnto, OpenPlaceInNewTab, carries};
+use crate::actions::{DRAG_FILES, DropOnto, OpenPlaceInNewTab, refuses};
 use crate::env::is_device;
 use crate::format;
 use crate::icons;
@@ -389,7 +389,7 @@ impl Render for Sidebar {
                 let Some(slot) = slot else { return true };
                 match &slot.on {
                     Some(on) => {
-                        Self::location_of(on).as_ref().and_then(Location::dir).is_none_or(|dir| carries(item, dir))
+                        Self::location_of(on).as_ref().and_then(Location::dir).is_none_or(|dir| refuses(item, dir))
                     }
                     None => slot.parent.as_deref() != parent || index.is_some_and(|i| i != slot.index),
                 }

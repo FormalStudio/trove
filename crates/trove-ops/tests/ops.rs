@@ -541,6 +541,70 @@ fn trash_writes_trashinfo_and_restore_puts_it_back() {
 }
 
 #[test]
+fn a_move_out_of_the_trash_takes_its_trashinfo_along() {
+    let r = rig();
+    let (a, dir) = (r.write("a.txt", "a"), r.dir("Folder"));
+    r.write("Folder/in.txt", "in");
+    let out = r.dir("out");
+    r.run(Op::Trash { paths: vec![a.clone(), dir.clone()] }).created();
+    let trash = r.data_home.join("Trash");
+    let infos = || names(&trash.join("info"));
+    let record = read(&trash.join("info/a.txt.trashinfo"));
+
+    let nested = trash.join("files/Folder/in.txt");
+    r.run(Op::Move { sources: vec![nested], dest_dir: out.clone() }).created();
+    assert_eq!(infos(), ["Folder.trashinfo", "a.txt.trashinfo"], "the folder is still in the Trash");
+
+    let trashed = trash.join("files/a.txt");
+    r.run(Op::Move { sources: vec![trashed.clone()], dest_dir: out.clone() }).created();
+    assert_eq!((read(&out.join("a.txt")).as_str(), infos()), ("a", vec!["Folder.trashinfo".to_owned()]));
+
+    r.undo().created();
+    assert_eq!(read(&trash.join("info/a.txt.trashinfo")), record);
+    r.redo().created();
+    assert_eq!(infos(), ["Folder.trashinfo"]);
+    r.undo().created();
+    assert_eq!(r.run(Op::Restore { trashed: vec![trashed] }).created(), [a]);
+    assert_eq!(infos(), ["Folder.trashinfo"]);
+}
+
+#[test]
+fn a_copy_or_a_failed_move_leaves_the_trashinfo() {
+    let r = rig();
+    let a = r.write("a.txt", "a");
+    r.run(Op::Trash { paths: vec![a] }).created();
+    let trash = r.data_home.join("Trash");
+    let trashed = trash.join("files/a.txt");
+    r.run(Op::Copy { sources: vec![trashed.clone()], dest_dir: r.dir("out") }).created();
+    r.run(Op::Move { sources: vec![trashed.clone()], dest_dir: r.p("missing") }).error();
+    assert_eq!(names(&trash.join("info")), ["a.txt.trashinfo"]);
+
+    r.run(Op::Delete { paths: vec![trashed] }).created();
+    assert!(names(&trash.join("info")).is_empty(), "deleted for good");
+}
+
+/// Anyone who can write to a drive can put a link where its trash keeps the records.
+#[cfg(unix)]
+#[test]
+fn a_move_out_of_a_volume_trash_follows_no_planted_link() {
+    let r = rig();
+    let out = r.dir("out");
+    let kept = r.write("kept.txt", "kept");
+    let elsewhere = r.write("elsewhere/b.txt.trashinfo", "kept too");
+    let (file_link, dir_link) = (r.p("usb/.Trash-1000"), r.p("disk/.Trash-1000"));
+    let a = r.write("usb/.Trash-1000/files/a.txt", "a");
+    fs::create_dir(file_link.join("info")).unwrap();
+    symlink(&kept, file_link.join("info/a.txt.trashinfo")).unwrap();
+    let b = r.write("disk/.Trash-1000/files/b.txt", "b");
+    symlink(elsewhere.parent().unwrap(), dir_link.join("info")).unwrap();
+
+    r.run(Op::Move { sources: vec![a.clone(), b.clone()], dest_dir: out }).created();
+    r.undo().created();
+    assert!(a.exists() && b.exists());
+    assert_eq!((read(&kept).as_str(), read(&elsewhere).as_str()), ("kept", "kept too"));
+}
+
+#[test]
 fn restore_over_a_taken_name_keeps_both() {
     let r = rig();
     let a = r.write("a.txt", "old");

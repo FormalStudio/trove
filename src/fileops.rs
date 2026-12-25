@@ -395,18 +395,19 @@ impl Transfer {
     }
 }
 
-/// Files dropped on a folder. Dropping into the Trash trashes them; dropping where they already
+/// Files dropped on a folder. Dropping into a trash trashes them; dropping where they already
 /// are does nothing unless the drop asks for a copy, nor does dropping a folder in itself, along
 /// with whatever was dragged beside it, as in Files.
 fn drop_onto(r: &mut Root, e: &DropOnto, cx: &mut Context<Root>) {
     let dest = e.dest.clone();
     let answer = ops::take_offer(cx, e.offer);
     let sources = e.paths.clone();
-    if sources.iter().any(|s| dest.starts_with(s)) {
+    let mut files = sources.iter().map(PathBuf::as_path);
+    if sources.iter().any(|s| dest.starts_with(s)) || crate::actions::trash_refuses(&mut files, &dest) {
         return;
     }
     let o = origin(r, cx);
-    if dest == crate::env::get().trash {
+    if crate::trash::is_trash_files(&dest, &crate::env::get().trash) {
         if !sources.is_empty() {
             let job = ops::submit(cx, o, Op::Trash { paths: sources });
             ops::answer_when_done(cx, job, answer);
@@ -437,6 +438,12 @@ pub fn transfer(
         let op = if copy { Op::Copy { sources, dest_dir: dest } } else { Op::Move { sources, dest_dir: dest } };
         let job = ops::submit(cx, origin, op);
         ops::answer_when_done(cx, job, answer);
+    };
+    // An item leaves the Trash wherever it goes, as in Files.
+    let trash = &crate::env::get().trash;
+    let mode = match mode {
+        Transfer::Auto if sources.iter().all(|s| trove_fs::is_trashed(s, trash)) => Transfer::Move,
+        mode => mode,
     };
     if mode != Transfer::Auto {
         submit(cx, sources, dest, mode == Transfer::Copy);

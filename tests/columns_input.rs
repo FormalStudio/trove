@@ -246,20 +246,14 @@ impl Rig {
 
     /// Drags what is at `from` onto `to` and waits for `lands` to be there.
     fn drag(&mut self, from: (f32, f32), to: (f32, f32), lands: &str) {
-        let at = |t: f32| gpui::point(gpui::px(from.0 + (to.0 - from.0) * t), gpui::px(from.1 + (to.1 - from.1) * t));
         let button = gpui::MouseButton::Left;
-        let down = gpui::MouseDownEvent { button, position: at(0.), click_count: 1, ..Default::default() };
-        let moves = (1..=8).map(|i| {
-            let position = at(i as f32 / 8.);
-            PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                position,
-                pressed_button: Some(button),
-                ..Default::default()
-            })
-        });
-        let up = gpui::MouseUpEvent { button, position: at(1.), click_count: 1, ..Default::default() };
-        let events = [PlatformInput::MouseDown(down)].into_iter().chain(moves).chain([PlatformInput::MouseUp(up)]);
-        events.for_each(|event| self.input(event));
+        let down = gpui::MouseDownEvent { button, position: point_at(from), click_count: 1, ..Default::default() };
+        self.input(PlatformInput::MouseDown(down));
+        self.drag_to((from.0 + 12., from.1));
+        // No frame with the drag over a folder: on a slow machine one is a rest, which opens it.
+        let over = gpui::MouseMoveEvent { position: point_at(to), pressed_button: Some(button), ..Default::default() };
+        let up = gpui::MouseUpEvent { button, position: point_at(to), click_count: 1, ..Default::default() };
+        self.inputs([PlatformInput::MouseMove(over), PlatformInput::MouseUp(up)]);
         let path = self.home.join("Library").join(lands);
         let deadline = std::time::Instant::now() + WAIT;
         while !path.exists() {
@@ -641,9 +635,15 @@ impl Rig {
     }
 
     fn input(&mut self, event: PlatformInput) {
+        self.inputs([event]);
+    }
+
+    fn inputs<const N: usize>(&mut self, events: [PlatformInput; N]) {
         let handle = self.host.window_handle(self.window).unwrap();
         self.cx.update(|cx| {
-            let _ = handle.update(cx, |_, window, cx| window.dispatch_event(event, cx));
+            for event in events {
+                let _ = handle.update(cx, |_, window, cx| window.dispatch_event(event, cx));
+            }
         });
         self.frames(1);
     }
@@ -991,26 +991,58 @@ fn the_preview_and_the_space_beside_the_columns_take_nothing() {
     assert!(!rig.home.join("Library/Album/One/Deep/Deeper/far.txt").exists());
 }
 
-/// Nothing is dropped among what is in the Trash, whose folders are no place to put files.
+impl Rig {
+    fn go_to(&mut self, dir: &Path) {
+        let window = self.window;
+        self.with_app(|app| app.dispatch_action(window, &GoTo(dir.to_path_buf())));
+    }
+
+    /// Files over `at` are outlined nowhere, and let go there stay where they are.
+    fn refused(&mut self, from: &Path, at: (f32, f32), what: &str) {
+        self.files_over(vec![from.to_path_buf()], at);
+        assert_eq!(self.mark(), None, "{what}");
+        self.let_go(at);
+        self.nothing_lands(from);
+    }
+}
+
+/// Files dropped on a trash are trashed, in whichever column it shows and whichever is the active
+/// one. The folders in it are no place to put files, nor are the trash's own.
 #[test]
-fn no_column_of_the_trash_takes_files() {
+fn a_trash_takes_files_on_its_list_and_not_in_its_folders() {
     let mut rig = Rig::library(folders);
-    let trash = rig.home.join(".local/share/Trash/files");
-    fs::create_dir_all(trash.join("Old/Older")).unwrap();
-    let from = rig.stray("far.txt").paths()[0].clone();
-    let window = rig.window;
-    rig.with_app(|app| app.dispatch_action(window, &GoTo(trash.clone())));
-    rig.with_tab(|t, cx| t.select_names(&["Old"], cx));
-    let folder = rig.row("files-columns", "Old");
-    let boxes = (0..9).map(|i| format!("column-box-{i}")).filter(|id| rig.node(id).is_some());
-    let mut spots: Vec<_> = boxes.map(|id| rig.foot(&id)).collect();
-    assert!(spots.len() > 1, "the Trash and the folder in it");
-    spots.push(folder);
-    for at in spots {
+    let home_trash = rig.home.join(".local/share/Trash");
+    let usb = rig.home.join("Library/.Trash-1000");
+    for (n, trash) in [home_trash.clone(), usb].into_iter().enumerate() {
+        let files = trash.join("files");
+        fs::create_dir_all(files.join("Old/Older")).unwrap();
+        fs::create_dir_all(trash.join("info")).unwrap();
+
+        // The folder inside is the active column, the list of the trash the one before it.
+        rig.go_to(&files);
+        rig.with_tab(|t, cx| t.select_names(&["Old"], cx));
+        let inside = rig.foot("column-next");
+        let folder = rig.row("files-columns", "Old");
+        let from = rig.stray(&format!("far-{n}.txt")).paths()[0].clone();
+        rig.refused(&from, inside, "a trashed folder's column");
+        rig.refused(&from, folder, "a trashed folder's row");
+        let list = rig.foot("files-columns");
+        let own = rig.home.join(".local/share/Trash/files/Old");
+        rig.refused(&own, list, "what is in a trash already");
+        rig.key("right");
+        assert_eq!(rig.location(), Location::Dir(files.join("Old")));
+        rig.refused(&from, rig.foot("files-columns"), "the active column");
+
+        let at = (0..9)
+            .map(|i| format!("column-{i}"))
+            .rfind(|id| rig.node(id).is_some())
+            .map(|id| rig.foot(&id))
+            .expect("the trash's column");
         rig.files_over(vec![from.clone()], at);
-        assert_eq!(rig.mark(), None);
+        assert!(rig.mark().is_some(), "the trash's own column");
         rig.let_go(at);
-        rig.nothing_lands(&from);
+        let info = home_trash.join(format!("info/far-{n}.txt.trashinfo"));
+        rig.until("it is trashed, with a record", |_| !from.exists() && info.exists());
     }
 }
 

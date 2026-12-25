@@ -214,7 +214,7 @@ fn title_of(job: &Job, origin: Origin) -> String {
         Origin::Redo => "Redo: ",
     };
     let body = match job {
-        Job::Pairs(p) => {
+        Job::Pairs { pairs: p, .. } => {
             format!("Moving {}", count_label(p.len(), &p.first().map(|(f, _)| name_of(f)).unwrap_or_default()))
         }
         Job::Op(op) => match op {
@@ -250,7 +250,7 @@ fn execute(ctx: &mut Ctx, job: &Job) -> R<()> {
         sources.iter().map(|s| (s.clone(), dest_dir.clone())).collect()
     };
     match job {
-        Job::Pairs(pairs) => fsops::move_exact(ctx, pairs),
+        Job::Pairs { pairs, infos } => fsops::move_exact(ctx, pairs, infos),
         Job::Op(op) => match op {
             Op::Copy { sources, dest_dir } => fsops::transfer(ctx, Mode::Copy, &pair_up(sources, dest_dir)),
             Op::Move { sources, dest_dir } => fsops::transfer(ctx, Mode::Move, &pair_up(sources, dest_dir)),
@@ -285,11 +285,14 @@ fn inverse_of(job: &Job, ctx: &Ctx) -> Option<Job> {
         return None;
     }
     let reverse = |pairs: &[(PathBuf, PathBuf)]| {
-        (!pairs.is_empty()).then(|| Job::Pairs(pairs.iter().rev().map(|(a, b)| (b.clone(), a.clone())).collect()))
+        (!pairs.is_empty()).then(|| Job::Pairs {
+            pairs: pairs.iter().rev().map(|(a, b)| (b.clone(), a.clone())).collect(),
+            infos: ctx.infos.clone(),
+        })
     };
     let trash_of = |paths: &[PathBuf]| (!paths.is_empty()).then(|| Job::Op(Op::Trash { paths: paths.to_vec() }));
     match job {
-        Job::Pairs(_) => reverse(&ctx.pairs),
+        Job::Pairs { .. } => reverse(&ctx.pairs),
         Job::Op(op) => match op {
             Op::Move { .. } | Op::Rename { .. } | Op::RenameMany { .. } => reverse(&ctx.pairs),
             Op::SetPermissions { .. } => (!ctx.modes.is_empty())

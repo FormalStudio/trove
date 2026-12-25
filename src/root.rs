@@ -717,7 +717,7 @@ impl Root {
             .accepts_drops([DRAG_FILES, DragItem::FILES])
             .refuses_drops(move |item, slot| {
                 let tab = slot.and_then(|s| refused.get(&tab_id(s.on.as_ref()?)?));
-                tab.is_none_or(|dir| crate::actions::carries(item, dir))
+                tab.is_none_or(|dir| crate::actions::refuses(item, dir))
             })
             .on_drop_files(move |e, files, window, cx| {
                 let tab = e.slot.as_ref().and_then(|s| folders.get(&tab_id(s.on.as_ref()?)?).cloned());
