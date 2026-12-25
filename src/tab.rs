@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use nd::components::services::show_context_menu;
 use nd::components::{ContextMenuRequested, ScopedContainer};
-use nd::core::WindowId;
+use nd::core::{Point as At, WindowId};
 use nd::prelude::*;
 use nd::virtual_list::{List, SelectionChanged};
 use trove_fs::{
@@ -146,6 +146,8 @@ pub struct Tab {
     names_traced: u64,
     /// The rows the view's list was last given.
     synced: (View, Vec<(EntryId, u64)>),
+    /// A drag resting on a folder opened it here, and what it holds has yet to be seen.
+    sprung: Option<Sprung>,
     /// Picking for another app: which files list, and activating a file accepts the pick.
     pick: Option<Rc<crate::picker::Shown>>,
     zoom: Zoom,
@@ -228,6 +230,7 @@ impl Tab {
             focus_shown: ("", 0),
             names_traced: 0,
             synced: (view, Vec::new()),
+            sprung: None,
             pick: None,
             zoom,
             tapped_at: f64::NEG_INFINITY,
@@ -415,6 +418,7 @@ impl Tab {
     }
 
     fn load(&mut self, location: Location, cx: &mut Context<Self>) {
+        self.sprung = None;
         self.clear_listing(cx);
         self.start_listing(location, None, cx);
     }
@@ -520,6 +524,9 @@ impl Tab {
             let mut batch = vec![first];
             batch.extend(rx.try_iter());
             self.apply(batch, cx);
+        }
+        if self.sprung.as_ref().and_then(|s| s.seen.as_ref()).is_some_and(|seen| seen.try_recv().is_ok()) {
+            self.settle_spring(cx);
         }
         // Live changes after the listing finished: what a job made lands this way.
         if let Some(rx) = self.events.clone() {
@@ -1510,6 +1517,16 @@ impl Render for Tab {
         if self.view == View::Grid && !crate::theme::adwaita() {
             self.light_tiles(cx);
         }
+        if let Some(sprung) = self.sprung.as_mut().filter(|s| s.seen.is_none() && !self.visible.is_empty()) {
+            let seen = ops::after(SEEN);
+            sprung.seen = Some(seen.clone());
+            pump(seen.clone(), cx.weak_entity(), move |t: &mut Tab, _, cx| {
+                if t.sprung.as_ref().and_then(|s| s.seen.as_ref()).is_some_and(|s| s.same_channel(&seen)) {
+                    t.settle_spring(cx);
+                }
+                false
+            });
+        }
         let width = self.table_width;
         let theme = &crate::theme::on_view(cx);
         let me = cx.weak_entity();
@@ -1566,6 +1583,12 @@ impl Render for Tab {
         // to drop on until it is read.
         let whole = (self.view != View::Columns).then(|| self.drop_dest(None)).flatten();
         let body = match whole {
+            Some(dir) if self.sprung.is_some() => {
+                let moved = cx.weak_entity();
+                takes_files(body, dir).on_drag_over(move |e: &DragOver, _, cx| {
+                    let _ = moved.update(cx, |t, cx| t.drag_moved(e, cx));
+                })
+            }
             Some(dir) => takes_files(body, dir),
             None => body,
         };
@@ -1640,9 +1663,28 @@ impl Tab {
             .on_activate(move |e: &ActivateEvent<EntryId>, window, cx| {
                 let _ = act.update(cx, |t, cx| t.activate(e.key, window, cx));
             });
-        drags_files(list, self.drag_ids(state), self.drop_dests(state), move |id, window, cx| {
+        let list = drags_files(list, self.drag_ids(state), self.drop_dests(state), move |id, window, cx| {
             let _ = spring.update(cx, |t, cx| t.spring_open(*id, window, cx));
-        })
+        });
+        // What the drag that opened this folder carries goes into the folder, not into whichever of
+        // its rows came under the pointer, until the user has seen that row there.
+        if self.sprung.is_some() { list.accepts_drops([""; 0]) } else { list }
+    }
+
+    fn drag_moved(&mut self, e: &DragOver, cx: &mut Context<Self>) {
+        let Some(sprung) = &mut self.sprung else { return };
+        let from = *sprung.at.get_or_insert(e.position);
+        let far = (from.x - e.position.x).abs().max((from.y - e.position.y).abs()) > STILL;
+        if far || e.phase == DragOverPhase::Exited {
+            self.settle_spring(cx);
+        }
+    }
+
+    /// The rows of a folder a drag opened take drops from here on.
+    fn settle_spring(&mut self, cx: &mut Context<Self>) {
+        if self.sprung.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Where the rows `state` shows and the space beside them take a drop.
@@ -1660,6 +1702,8 @@ impl Tab {
             self.select_only(id, cx);
         } else if let Some(path) = self.path_of(&id) {
             self.navigate(Location::Dir(path), window, cx);
+            // Each column takes drops for itself.
+            self.sprung = (self.view != View::Columns).then(Sprung::default);
         }
     }
 
@@ -2211,6 +2255,19 @@ impl Tab {
         self.sync_view(cx);
         cx.notify();
     }
+}
+
+/// How long what a drag opened shows before a drop can be meant for it.
+const SEEN: Duration = Duration::from_millis(500);
+/// How far a hand at rest moves the pointer.
+const STILL: f32 = 8.;
+
+#[derive(Default)]
+struct Sprung {
+    /// Its rows show, and have been seen once this answers.
+    seen: Option<flume::Receiver<()>>,
+    /// Where the pointer was as the drag first showed over the folder.
+    at: Option<At>,
 }
 
 /// Where a list takes drops: the folder each of its rows is, and the one beside the rows, which is

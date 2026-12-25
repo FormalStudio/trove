@@ -52,6 +52,10 @@ pub struct Columns {
     /// The tab's folder, the folder under the cursor and the file previewed, as last drawn. A
     /// change scrolls the end of the row into view, except a preview that only went away.
     shown: Option<(PathBuf, Option<PathBuf>, Option<PathBuf>)>,
+    /// The least width the row's columns take together. It does not shrink under a drag: a folder
+    /// that opens in an earlier column takes the later ones away, and the row, scrolled to its end,
+    /// would move another column under the pointer.
+    span: f32,
     /// The row as last laid out: its node, another one each time the view mounts, and its width.
     row: Option<(NodeId, f32)>,
 }
@@ -77,6 +81,7 @@ impl Columns {
             room: 0.,
             preview: None,
             shown: None,
+            span: 0.,
             row: None,
         }
     }
@@ -640,9 +645,16 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     if let Some(child) = &tab.extras.columns.child {
         row_items.push(beside(depth + 1, child, level_list(child, NEXT, me.clone(), cx)));
     }
+    let mut span = row_items.len() as f32 * COLUMN_W;
     if let Some(preview) = preview {
         let least = PREVIEW_MIN.min(tab.extras.columns.room - COLUMN_W);
+        span += least;
         row_items.push(preview_column(&preview).flex_1().min_w(px(least)).into_any_element());
+    }
+    let held = if cx.is_dragging() { tab.extras.columns.span.max(span) } else { span };
+    tab.extras.columns.span = held;
+    if held > span {
+        row_items.push(div().w(px(held - span)).flex_shrink_0().into_any_element());
     }
     h_flex()
         .id("columns")

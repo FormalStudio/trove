@@ -717,9 +717,8 @@ fn a_resting_drag_opens_the_way_to_a_folder() {
         let list = if name == "Album" { "files-columns" } else { "column-next" };
         let position = point_at(rig.row(list, name));
         rig.file_drop(gpui::FileDropEvent::Pending { position });
-        let opened = rig.selected();
         if name != "Deepest" {
-            rig.until("the folder opens", |r| r.selected() == [name] && r.selected() != opened);
+            rig.until("the folder opens", |r| r.selected() == [name]);
         }
     }
     let position = point_at(rig.row("column-next", "Deepest"));
@@ -791,6 +790,7 @@ fn a_drag_at_rest_opens_one_folder() {
         rig.rest();
         assert_eq!(rig.location(), alpha, "moved by {shift}");
     }
+    rig.settle();
     rig.file_drop(gpui::FileDropEvent::Submit { position });
     let landed = library.join("Alpha/A1/far.txt");
     rig.until("lands in the row under the pointer", |_| landed.exists());
@@ -832,6 +832,157 @@ fn a_drop_as_a_folder_opens_copies_with_control() {
     let landed = library.join("Album/far.txt");
     rig.until("lands in the folder opened", |_| landed.exists());
     assert!(from.exists(), "a copy leaves the other app's file");
+}
+
+/// What a drag carries, and when it is let go after the folder under it sprang open.
+#[derive(Clone, Copy, Debug)]
+struct Release {
+    /// A folder of the library's own, else another app's file.
+    own: bool,
+    /// What the folder holds has been read.
+    listed: bool,
+    /// Draws in between.
+    draws: usize,
+}
+
+const RELEASES: [Release; 3] = [
+    Release { own: false, listed: false, draws: 0 },
+    Release { own: false, listed: true, draws: 0 },
+    Release { own: true, listed: true, draws: 2 },
+];
+
+impl Rig {
+    fn dispatch(&mut self, events: impl IntoIterator<Item = PlatformInput>) {
+        let handle = self.host.window_handle(self.window).unwrap();
+        self.cx.update(|cx| {
+            for event in events {
+                let _ = handle.update(cx, |_, window, cx| window.dispatch_event(event, cx));
+            }
+        });
+    }
+
+    /// Drags the folder `Aster` of `list`, or a file of another app's, onto its folder `Aria`, rests
+    /// there until that opens, moves on to `then`, and lets go. The name of what was dragged.
+    fn drop_as_it_opens(&mut self, list: &str, release: Release, then: Option<(f32, f32)>) -> &'static str {
+        let button = gpui::MouseButton::Left;
+        let over = |own: bool, at| match own {
+            true => PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: point_at(at),
+                pressed_button: Some(button),
+                ..Default::default()
+            }),
+            false => PlatformInput::FileDrop(gpui::FileDropEvent::Pending { position: point_at(at) }),
+        };
+        let at = self.row(list, "Aria");
+        if release.own {
+            let from = self.row(list, "Aster");
+            let position = point_at(from);
+            let down = gpui::MouseDownEvent { button, position, click_count: 1, ..Default::default() };
+            self.input(PlatformInput::MouseDown(down));
+            self.drag_to((from.0 + 12., from.1));
+            self.dispatch([over(true, at)]);
+        } else {
+            let entered = gpui::FileDropEvent::Entered { position: point_at(at), paths: self.stray("far.txt") };
+            self.dispatch([PlatformInput::FileDrop(entered), over(false, at)]);
+        }
+        let shown = |host: &GpuiHost, root: &Entity<Root>| {
+            host.read(|app| {
+                let tab = root.read(app).active_tab().read(app);
+                (tab.location().clone(), tab.selected_names())
+            })
+        };
+        let before = shown(&self.host, &self.root);
+        let deadline = std::time::Instant::now() + WAIT;
+        while shown(&self.host, &self.root) == before {
+            assert!(std::time::Instant::now() < deadline, "Aria opens");
+            // The pump that opens it is not followed by a draw.
+            let (host, root) = (&self.host, &self.root);
+            self.cx.update(|cx| {
+                host.pump(cx);
+                if shown(host, root) == before {
+                    host.draw(cx);
+                }
+            });
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        let (host, root) = (&self.host, &self.root);
+        self.cx.update(|cx| {
+            if release.listed {
+                host.update(cx, |app| {
+                    let tab = root.read(app).active_tab().clone();
+                    tab.update(app, |t, cx| t.drain(WAIT, cx));
+                });
+            }
+            for _ in 0..release.draws {
+                host.draw(cx);
+                host.pump(cx);
+            }
+        });
+        if let Some(to) = then {
+            self.dispatch([over(release.own, to)]);
+            self.frames(4);
+        }
+        let position = point_at(then.unwrap_or(at));
+        self.dispatch([match release.own {
+            true => {
+                PlatformInput::MouseUp(gpui::MouseUpEvent { button, position, click_count: 1, ..Default::default() })
+            }
+            false => PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position }),
+        }]);
+        self.frames(3);
+        if release.own { "Aster" } else { "far.txt" }
+    }
+}
+
+fn spring_folders(dir: &Path) {
+    for n in 0..12 {
+        fs::create_dir_all(dir.join(format!("Aria/Sub {n:02}"))).unwrap();
+    }
+    fs::create_dir_all(dir.join("Album/Inner")).unwrap();
+    fs::create_dir_all(dir.join("Aster")).unwrap();
+}
+
+/// A folder that springs open puts one of its own under the pointer. Until that has been seen there,
+/// the folder opened is what takes the drop.
+#[test]
+fn a_drop_as_a_folder_opens_lands_in_it_and_not_in_one_of_its_own() {
+    for release in RELEASES {
+        let mut rig = Rig::library(spring_folders);
+        let aria = rig.home.join("Library/Aria");
+        rig.with_tab(|t, cx| t.set_view(View::List, cx));
+        let name = rig.drop_as_it_opens("files-table", release, None);
+        rig.until(&format!("{release:?}"), |_| aria.join(name).exists());
+    }
+}
+
+#[test]
+fn a_drag_that_moves_on_after_a_folder_opened_drops_in_one_of_its_own() {
+    let mut rig = Rig::library(spring_folders);
+    let aria = rig.home.join("Library/Aria");
+    rig.with_tab(|t, cx| t.set_view(View::List, cx));
+    rig.go_to(&aria);
+    let sub = rig.row("files-table", "Sub 07");
+    rig.go_to(aria.parent().unwrap());
+    let release = Release { own: true, listed: true, draws: 2 };
+    let name = rig.drop_as_it_opens("files-table", release, Some(sub));
+    rig.until("lands in the folder it moved to", |_| aria.join("Sub 07").join(name).exists());
+}
+
+/// Opening a folder of an earlier column takes the later ones away. The rest stay where they are
+/// under the drag.
+#[test]
+fn a_drop_as_an_earlier_columns_folder_opens_lands_in_it() {
+    for release in &RELEASES[1..] {
+        let mut rig = Rig::library(|library| spring_folders(&library.join("A/B/C/D/E")));
+        let deep = rig.home.join("Library/A/B/C/D/E");
+        rig.go_to(&deep);
+        rig.with_tab(|t, cx| t.select_names(&["Album"], cx));
+        rig.key("right");
+        rig.with_tab(|t, cx| t.select_names(&["Inner"], cx));
+        let parent = format!("column-{}", rig.tab(|t| t.column_view().ancestors().len()) - 1);
+        let name = rig.drop_as_it_opens(&parent, *release, None);
+        rig.until(&format!("{release:?}"), |_| deep.join("Aria").join(name).exists());
+    }
 }
 
 /// A folder dragged a little and let go where it was, or on another of the folders dragged with it,
