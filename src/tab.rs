@@ -146,7 +146,8 @@ pub struct Tab {
     names_traced: u64,
     /// The rows the view's list was last given.
     synced: (View, Vec<(EntryId, u64)>),
-    /// A drag resting on a folder opened it here, and what it holds has yet to be seen.
+    /// The folder a drag at rest opened here. While there is one nothing in the view takes a drop,
+    /// and the view as a whole does, for that folder.
     sprung: Option<Sprung>,
     /// Picking for another app: which files list, and activating a file accepts the pick.
     pick: Option<Rc<crate::picker::Shown>>,
@@ -524,9 +525,6 @@ impl Tab {
             let mut batch = vec![first];
             batch.extend(rx.try_iter());
             self.apply(batch, cx);
-        }
-        if self.sprung.as_ref().and_then(|s| s.seen.as_ref()).is_some_and(|seen| seen.try_recv().is_ok()) {
-            self.settle_spring(cx);
         }
         // Live changes after the listing finished: what a job made lands this way.
         if let Some(rx) = self.events.clone() {
@@ -1517,15 +1515,8 @@ impl Render for Tab {
         if self.view == View::Grid && !crate::theme::adwaita() {
             self.light_tiles(cx);
         }
-        if let Some(sprung) = self.sprung.as_mut().filter(|s| s.seen.is_none() && !self.visible.is_empty()) {
-            let seen = ops::after(SEEN);
-            sprung.seen = Some(seen.clone());
-            pump(seen.clone(), cx.weak_entity(), move |t: &mut Tab, _, cx| {
-                if t.sprung.as_ref().and_then(|s| s.seen.as_ref()).is_some_and(|s| s.same_channel(&seen)) {
-                    t.settle_spring(cx);
-                }
-                false
-            });
+        if !cx.is_dragging() {
+            self.sprung = None;
         }
         let width = self.table_width;
         let theme = &crate::theme::on_view(cx);
@@ -1582,15 +1573,20 @@ impl Render for Tab {
         // The columns take drops each for its own folder. A folder a drag just opened has no list
         // to drop on until it is read.
         let whole = (self.view != View::Columns).then(|| self.drop_dest(None)).flatten();
-        let body = match whole {
-            Some(dir) if self.sprung.is_some() => {
+        let body = match (&self.sprung, whole) {
+            (Some(sprung), _) => {
                 let moved = cx.weak_entity();
-                takes_files(body, dir).on_drag_over(move |e: &DragOver, _, cx| {
-                    let _ = moved.update(cx, |t, cx| t.drag_moved(e, cx));
+                takes_files(body, sprung.dir.clone()).on_drag_over(move |e: &DragOver, _, cx| {
+                    let _ = moved.update(cx, |t, cx| {
+                        if t.sprung.as_mut().is_some_and(|s| s.left(e)) {
+                            t.sprung = None;
+                            cx.notify();
+                        }
+                    });
                 })
             }
-            Some(dir) => takes_files(body, dir),
-            None => body,
+            (None, Some(dir)) => takes_files(body, dir),
+            (None, None) => body,
         };
         div()
             .id(VIEW_ID)
@@ -1666,25 +1662,12 @@ impl Tab {
         let list = drags_files(list, self.drag_ids(state), self.drop_dests(state), move |id, window, cx| {
             let _ = spring.update(cx, |t, cx| t.spring_open(*id, window, cx));
         });
-        // What the drag that opened this folder carries goes into the folder, not into whichever of
-        // its rows came under the pointer, until the user has seen that row there.
-        if self.sprung.is_some() { list.accepts_drops([""; 0]) } else { list }
+        if self.has_sprung() { list.accepts_drops([""; 0]) } else { list }
     }
 
-    fn drag_moved(&mut self, e: &DragOver, cx: &mut Context<Self>) {
-        let Some(sprung) = &mut self.sprung else { return };
-        let from = *sprung.at.get_or_insert(e.position);
-        let far = (from.x - e.position.x).abs().max((from.y - e.position.y).abs()) > STILL;
-        if far || e.phase == DragOverPhase::Exited {
-            self.settle_spring(cx);
-        }
-    }
-
-    /// The rows of a folder a drag opened take drops from here on.
-    fn settle_spring(&mut self, cx: &mut Context<Self>) {
-        if self.sprung.take().is_some() {
-            cx.notify();
-        }
+    /// Whether the view takes drops only as a whole, for the folder a drag opened.
+    pub(crate) fn has_sprung(&self) -> bool {
+        self.sprung.is_some()
     }
 
     /// Where the rows `state` shows and the space beside them take a drop.
@@ -1698,13 +1681,20 @@ impl Tab {
 
     /// Opens the folder a drag rests on: as the next column, or in place of this one.
     pub(crate) fn spring_open(&mut self, id: EntryId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.path_of(&id) else { return };
         if self.view == View::Columns && !self.extras.results.shown() {
             self.select_only(id, cx);
-        } else if let Some(path) = self.path_of(&id) {
-            self.navigate(Location::Dir(path), window, cx);
-            // Each column takes drops for itself.
-            self.sprung = (self.view != View::Columns).then(Sprung::default);
+        } else {
+            self.navigate(Location::Dir(path.clone()), window, cx);
         }
+        self.sprung = Some(Sprung::new(path));
+    }
+
+    /// The same for the folder `id` of another column, that of `dir`.
+    pub(crate) fn spring_open_in(&mut self, dir: &Path, id: EntryId, cx: &mut Context<Self>) {
+        let Some((path, _)) = self.extras.columns.path_in(dir, id) else { return };
+        self.retarget(Location::Dir(dir.to_path_buf()), Some(id), cx);
+        self.sprung = Some(Sprung::new(path));
     }
 
     fn pinch_zoom(&mut self, event: &PinchEvent) -> Option<usize> {
@@ -2226,6 +2216,7 @@ impl Tab {
             }
             _ => None,
         };
+        self.sprung = None;
         self.location = to.clone();
         self.reveal = select;
         self.clear_listing(cx);
@@ -2257,17 +2248,28 @@ impl Tab {
     }
 }
 
-/// How long what a drag opened shows before a drop can be meant for it.
-const SEEN: Duration = Duration::from_millis(500);
 /// How far a hand at rest moves the pointer.
 const STILL: f32 = 8.;
 
-#[derive(Default)]
-struct Sprung {
-    /// Its rows show, and have been seen once this answers.
-    seen: Option<flume::Receiver<()>>,
-    /// Where the pointer was as the drag first showed over the folder.
+/// A folder that sprang open under a drag. What comes under the pointer by that was not picked by
+/// anyone, so a pointer that stays where it is drops into this folder and nowhere else.
+pub(crate) struct Sprung {
+    pub dir: PathBuf,
+    /// Where the pointer was as the drag first showed over what opened.
     at: Option<At>,
+}
+
+impl Sprung {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir, at: None }
+    }
+
+    /// Whether the drag has moved on by `e`, from where it rested.
+    pub fn left(&mut self, e: &DragOver) -> bool {
+        let from = *self.at.get_or_insert(e.position);
+        let far = (from.x - e.position.x).abs().max((from.y - e.position.y).abs()) > STILL;
+        far || e.phase == DragOverPhase::Exited
+    }
 }
 
 /// Where a list takes drops: the folder each of its rows is, and the one beside the rows, which is

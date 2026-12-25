@@ -14,6 +14,7 @@ use crate::actions::{FocusFiles, GoTo, OpenPlaceInNewTab, PATH_EDIT};
 use crate::icons;
 use crate::location::Location;
 use crate::pump::pump;
+use crate::tab::{Sprung, takes_files};
 
 type OnGo = Rc<dyn Fn(Location, &mut Window, &mut App)>;
 
@@ -60,6 +61,9 @@ pub struct PathBar {
     crumbs: Vec<Option<f32>>,
     more: Option<f32>,
     metrics: Option<(u64, f32)>,
+    /// The folder a drag at rest on its crumb opened: the crumbs are other ones now, and the bar
+    /// takes the drop as a whole.
+    sprung: Option<Sprung>,
 }
 
 impl PathBar {
@@ -77,6 +81,7 @@ impl PathBar {
             crumbs: Vec::new(),
             more: None,
             metrics: None,
+            sprung: None,
         }
     }
 
@@ -128,6 +133,7 @@ impl PathBar {
         if self.location != *location {
             self.location = location.clone();
             self.crumbs.clear();
+            self.sprung = self.sprung.take().filter(|s| location.dir() == Some(&s.dir));
             self.editing = false;
             cx.notify();
         }
@@ -458,6 +464,9 @@ impl PathBar {
 impl Render for PathBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.read_siblings(cx);
+        if !cx.is_dragging() {
+            self.sprung = None;
+        }
         if self.editing {
             let (change, submit) = (cx.weak_entity(), cx.weak_entity());
             return h_flex()
@@ -513,6 +522,17 @@ impl Render for PathBar {
             .on_resize(move |e, _, cx| {
                 let _ = resized.update(cx, |this, cx| this.set_width(e.width, cx));
             });
+        if let Some(sprung) = &self.sprung {
+            let moved = cx.weak_entity();
+            row = takes_files(row, sprung.dir.clone()).on_drag_over(move |e: &DragOver, _, cx| {
+                let _ = moved.update(cx, |this, cx| {
+                    if this.sprung.as_mut().is_some_and(|s| s.left(e)) {
+                        this.sprung = None;
+                        cx.notify();
+                    }
+                });
+            });
+        }
         row = row.children(measuring);
         let mut previous: Option<usize> = None;
         for (n, (i, seg)) in shown.iter().enumerate() {
@@ -546,7 +566,7 @@ impl Render for PathBar {
             } else {
                 let on_go = self.on_go.clone();
                 let (to, target) = (seg.location.clone(), seg.location.clone());
-                let on_spring = on_go.clone();
+                let (on_spring, bar) = (on_go.clone(), cx.weak_entity());
                 let b = seg
                     .button(format!("crumb-{i}"))
                     .on_click(move |_: &ClickEvent, window, cx| on_go(target.clone(), window, cx));
@@ -554,12 +574,20 @@ impl Render for PathBar {
                 row = row.child(match seg.location.dir().map(Path::to_path_buf) {
                     Some(dest) => {
                         let tab_dest = dest.clone();
-                        crate::tab::takes_files(crumb, dest.clone())
+                        let opened = dest.clone();
+                        let crumb = if self.sprung.is_none() { takes_files(crumb, dest.clone()) } else { crumb };
+                        crumb
                             .context_menu(crumb_menu(cx.weak_entity(), dest.clone()))
                             .on_middle_click(move |_: &MiddleClickEvent, window, cx| {
                                 cx.dispatch_action(window.id(), &OpenPlaceInNewTab(Location::Dir(tab_dest.clone())));
                             })
-                            .on_spring_load(move |_: &SpringLoaded, window, cx| on_spring(to.clone(), window, cx))
+                            .on_spring_load(move |_: &SpringLoaded, window, cx| {
+                                on_spring(to.clone(), window, cx);
+                                let _ = bar.update(cx, |this, cx| {
+                                    this.sprung = Some(Sprung::new(opened.clone()));
+                                    cx.notify();
+                                });
+                            })
                     }
                     None => crumb,
                 });

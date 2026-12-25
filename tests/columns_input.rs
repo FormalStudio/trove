@@ -716,6 +716,9 @@ fn a_resting_drag_opens_the_way_to_a_folder() {
     for name in ["Album", "One", "Deep", "Deeper", "Deepest"] {
         let list = if name == "Album" { "files-columns" } else { "column-next" };
         let position = point_at(rig.row(list, name));
+        // A hand moves in more than one step.
+        let near = point_at((f32::from(position.x) - 40., position.y.into()));
+        rig.file_drop(gpui::FileDropEvent::Pending { position: near });
         rig.file_drop(gpui::FileDropEvent::Pending { position });
         if name != "Deepest" {
             rig.until("the folder opens", |r| r.selected() == [name]);
@@ -770,7 +773,7 @@ fn nested(library: &Path) {
 }
 
 /// The first folder a drag rests on opens, and none under it until the pointer has moved on. Let go
-/// there, the files land in the folder now under the pointer, as in Files.
+/// there, however long after, the files land in the folder that opened.
 #[test]
 fn a_drag_at_rest_opens_one_folder() {
     let mut rig = Rig::library(nested);
@@ -790,10 +793,12 @@ fn a_drag_at_rest_opens_one_folder() {
         rig.rest();
         assert_eq!(rig.location(), alpha, "moved by {shift}");
     }
+    rig.with_tab(|t, cx| t.reload(cx));
     rig.settle();
+    assert_eq!(rig.mark(), Some(("files-body".to_owned(), None)));
     rig.file_drop(gpui::FileDropEvent::Submit { position });
-    let landed = library.join("Alpha/A1/far.txt");
-    rig.until("lands in the row under the pointer", |_| landed.exists());
+    let landed = library.join("Alpha/far.txt");
+    rig.until("lands in the folder that opened", |_| landed.exists());
 }
 
 /// Let go in the very moment the window goes to another folder, before that shows, the files stay
@@ -845,10 +850,11 @@ struct Release {
     draws: usize,
 }
 
-const RELEASES: [Release; 3] = [
+const RELEASES: [Release; 4] = [
     Release { own: false, listed: false, draws: 0 },
     Release { own: false, listed: true, draws: 0 },
     Release { own: true, listed: true, draws: 2 },
+    Release { own: false, listed: true, draws: 8 },
 ];
 
 impl Rig {
@@ -910,7 +916,10 @@ impl Rig {
             if release.listed {
                 host.update(cx, |app| {
                     let tab = root.read(app).active_tab().clone();
-                    tab.update(app, |t, cx| t.drain(WAIT, cx));
+                    tab.update(app, |t, cx| {
+                        t.drain(WAIT, cx);
+                        t.drain_extras(WAIT, cx);
+                    });
                 });
             }
             for _ in 0..release.draws {
@@ -942,17 +951,101 @@ fn spring_folders(dir: &Path) {
     fs::create_dir_all(dir.join("Aster")).unwrap();
 }
 
-/// A folder that springs open puts one of its own under the pointer. Until that has been seen there,
-/// the folder opened is what takes the drop.
-#[test]
-fn a_drop_as_a_folder_opens_lands_in_it_and_not_in_one_of_its_own() {
-    for release in RELEASES {
-        let mut rig = Rig::library(spring_folders);
-        let aria = rig.home.join("Library/Aria");
-        rig.with_tab(|t, cx| t.set_view(View::List, cx));
-        let name = rig.drop_as_it_opens("files-table", release, None);
-        rig.until(&format!("{release:?}"), |_| aria.join(name).exists());
+/// A folder that springs open puts another one under a pointer that has not moved. The one opened
+/// is what takes the drop.
+fn lands_in_what_opened(releases: &[Release], under: &str, open: impl Fn(&mut Rig, &Path) -> String) {
+    for release in releases {
+        let mut rig = Rig::library(|library| spring_folders(&library.join(under)));
+        let dir = rig.home.join("Library").join(under);
+        let list = open(&mut rig, &dir);
+        let name = rig.drop_as_it_opens(&list, *release, None);
+        rig.until(&format!("{release:?}"), |_| dir.join("Aria").join(name).exists());
     }
+}
+
+#[test]
+fn a_drop_as_a_folder_opens_in_the_list_lands_in_it() {
+    lands_in_what_opened(&RELEASES, "", |rig, _| {
+        rig.with_tab(|t, cx| t.set_view(View::List, cx));
+        "files-table".into()
+    });
+}
+
+#[test]
+fn a_drop_as_a_folder_opens_in_the_grid_lands_in_it() {
+    lands_in_what_opened(&RELEASES, "", |rig, _| {
+        rig.with_tab(|t, cx| t.set_view(View::Grid, cx));
+        "files-grid".into()
+    });
+}
+
+/// The row scrolls to the column that opens.
+#[test]
+fn a_drop_as_the_last_columns_folder_opens_lands_in_it() {
+    lands_in_what_opened(&RELEASES[2..], "A/B/C/D/E", |rig, dir| {
+        rig.go_to(dir);
+        "files-columns".into()
+    });
+}
+
+#[test]
+fn a_drop_as_the_next_columns_folder_opens_lands_in_it() {
+    lands_in_what_opened(&RELEASES[2..], "A/B/C/D/E", |rig, dir| {
+        rig.go_to(dir.parent().unwrap());
+        rig.with_tab(|t, cx| t.select_names(&["E"], cx));
+        "column-next".into()
+    });
+}
+
+/// Opening a folder of an earlier column takes the later ones away.
+#[test]
+fn a_drop_as_an_earlier_columns_folder_opens_lands_in_it() {
+    lands_in_what_opened(&RELEASES[2..], "A/B/C/D/E", |rig, dir| {
+        rig.go_to(dir);
+        rig.with_tab(|t, cx| t.select_names(&["Album"], cx));
+        rig.key("right");
+        rig.with_tab(|t, cx| t.select_names(&["Inner"], cx));
+        format!("column-{}", rig.tab(|t| t.column_view().ancestors().len()) - 1)
+    });
+}
+
+fn a_result_opens(view: View) {
+    let releases = [RELEASES[1], RELEASES[3]];
+    lands_in_what_opened(&releases, "", |rig, _| {
+        rig.with_tab(|t, cx| t.set_view(view, cx));
+        rig.search("Aria");
+        "results-table".into()
+    });
+}
+
+#[test]
+fn a_drop_as_a_search_result_opens_in_the_columns_lands_in_it() {
+    a_result_opens(View::Columns);
+}
+
+#[test]
+fn a_drop_as_a_search_result_opens_in_the_list_lands_in_it() {
+    a_result_opens(View::List);
+}
+
+/// A folder of the path opens, and the bar shows other folders of the path in its place.
+#[test]
+fn a_drop_as_a_folder_in_the_path_opens_lands_in_it() {
+    let mut rig = Rig::library(|library| fs::create_dir_all(library.join("A/B/C/D/E/F")).unwrap());
+    let library = rig.home.join("Library");
+    rig.with_tab(|t, cx| t.set_view(View::List, cx));
+    rig.go_to(&library.join("A/B/C/D/E/F"));
+    let crumb = (0..12).rev().map(|i| format!("crumb-drop-{i}")).find(|id| rig.node(id).is_some()).unwrap();
+    let at = rig.middle(&crumb);
+    let stray = rig.stray("far.txt").paths().to_vec();
+    rig.files_over(stray, at);
+    let opened = library.join("A/B/C/D/E");
+    rig.until("E opens", |r| r.location() == Location::Dir(opened.clone()));
+    rig.settle();
+    rig.rest();
+    assert_eq!(rig.mark(), Some(("pathbar".to_owned(), None)));
+    rig.let_go(at);
+    rig.until("lands in E", |_| opened.join("far.txt").exists());
 }
 
 #[test]
@@ -966,23 +1059,6 @@ fn a_drag_that_moves_on_after_a_folder_opened_drops_in_one_of_its_own() {
     let release = Release { own: true, listed: true, draws: 2 };
     let name = rig.drop_as_it_opens("files-table", release, Some(sub));
     rig.until("lands in the folder it moved to", |_| aria.join("Sub 07").join(name).exists());
-}
-
-/// Opening a folder of an earlier column takes the later ones away. The rest stay where they are
-/// under the drag.
-#[test]
-fn a_drop_as_an_earlier_columns_folder_opens_lands_in_it() {
-    for release in &RELEASES[1..] {
-        let mut rig = Rig::library(|library| spring_folders(&library.join("A/B/C/D/E")));
-        let deep = rig.home.join("Library/A/B/C/D/E");
-        rig.go_to(&deep);
-        rig.with_tab(|t, cx| t.select_names(&["Album"], cx));
-        rig.key("right");
-        rig.with_tab(|t, cx| t.select_names(&["Inner"], cx));
-        let parent = format!("column-{}", rig.tab(|t| t.column_view().ancestors().len()) - 1);
-        let name = rig.drop_as_it_opens(&parent, *release, None);
-        rig.until(&format!("{release:?}"), |_| deep.join("Aria").join(name).exists());
-    }
 }
 
 /// A folder dragged a little and let go where it was, or on another of the folders dragged with it,
@@ -1045,6 +1121,15 @@ fn a_drop_that_comes_to_nothing_says_so() {
 }
 
 impl Rig {
+    fn search(&mut self, name: &str) {
+        let window = self.window;
+        self.with_app(|app| app.dispatch_action(window, &trove::actions::FocusSearch));
+        let search = self.node("search").expect("a search field").id;
+        let typed = nd::components::TextChanged { text: name.into() };
+        self.with_app(|app| app.events().emitter(search).emit(typed));
+        self.until("the results show", |r| r.tab(|t| t.showing_results() && !t.results().names().is_empty()));
+    }
+
     /// What is outlined under the drag: an element or a list as a whole, or an item in one.
     fn mark(&self) -> Option<(String, Option<usize>)> {
         let (node, item) = self.host.backend().drop_mark()?;
@@ -1055,10 +1140,13 @@ impl Rig {
 
     fn files_over(&mut self, paths: Vec<PathBuf>, to: (f32, f32)) {
         let (position, paths) = (point_at(to), gpui::ExternalPaths(paths.into()));
-        self.file_drop(gpui::FileDropEvent::Exited);
-        self.file_drop(gpui::FileDropEvent::Entered { position, paths });
-        self.file_drop(gpui::FileDropEvent::Pending { position });
-        self.frames(3);
+        let [exited, entered, pending] = [
+            gpui::FileDropEvent::Exited,
+            gpui::FileDropEvent::Entered { position, paths },
+            gpui::FileDropEvent::Pending { position },
+        ];
+        // One frame only: on a slow machine the second can come after the rest that opens a folder.
+        self.inputs([exited, entered, pending].map(PlatformInput::FileDrop));
     }
 
     fn let_go(&mut self, at: (f32, f32)) {
@@ -1260,12 +1348,7 @@ fn the_space_beside_search_results_takes_nothing() {
     let mut rig = Rig::library(folders);
     let library = rig.home.join("Library");
     let from = rig.stray("far.txt").paths()[0].clone();
-    let window = rig.window;
-    rig.with_app(|app| app.dispatch_action(window, &trove::actions::FocusSearch));
-    let search = rig.node("search").expect("a search field").id;
-    let typed = nd::components::TextChanged { text: "Zine".into() };
-    rig.with_app(|app| app.events().emitter(search).emit(typed));
-    rig.until("the results show", |r| r.tab(|t| t.showing_results() && !t.results().names().is_empty()));
+    rig.search("Zine");
     let table = rig.foot("results-table");
     rig.files_over(vec![from.clone()], table);
     assert_eq!(rig.mark(), None);
