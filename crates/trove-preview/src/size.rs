@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// Pixel size from the header alone.
@@ -10,12 +10,54 @@ pub(crate) fn image_size(path: &Path) -> Option<(u32, u32)> {
     }
     let is_heif = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("heic") || e.eq_ignore_ascii_case("heif"));
     if is_heif {
-        // imagesize reads the stored size, which irot has not been applied to.
-        let info = heic_rs::probe(&fs::read(path).ok()?).ok()?;
-        return Some((info.width, info.height));
+        return heif_size(path);
     }
     let s = imagesize::size(path).ok()?;
     Some((u32::try_from(s.width).ok()?, u32::try_from(s.height).ok()?))
+}
+
+/// The most of a HEIF file that is read for its size.
+const HEIF_HEAD: u64 = 4 << 20;
+
+// imagesize reads the stored size, which irot has not been applied to.
+fn heif_size(path: &Path) -> Option<(u32, u32)> {
+    let mut file = fs::File::open(path).ok()?;
+    let meta = meta_end(&mut file).filter(|end| *end <= HEIF_HEAD)?;
+    // A grid keeps its size in an item, which some writers store after `meta`.
+    [meta, HEIF_HEAD].into_iter().find_map(|len| {
+        let mut head = Vec::new();
+        file.rewind().ok()?;
+        file.by_ref().take(len).read_to_end(&mut head).ok()?;
+        let info = heic_rs::probe(&head).ok()?;
+        Some((info.width, info.height))
+    })
+}
+
+/// Where the top-level `meta` box ends, found by stepping over box headers.
+fn meta_end(file: &mut fs::File) -> Option<u64> {
+    let len = file.metadata().ok()?.len();
+    let mut at = 0u64;
+    while at < HEIF_HEAD {
+        let mut head = [0; 8];
+        file.seek(SeekFrom::Start(at)).ok()?;
+        file.read_exact(&mut head).ok()?;
+        let [a, b, c, d, kind @ ..] = head;
+        let size = match u32::from_be_bytes([a, b, c, d]) {
+            0 => len - at,
+            1 => {
+                let mut wide = [0; 8];
+                file.read_exact(&mut wide).ok()?;
+                u64::from_be_bytes(wide)
+            }
+            n => u64::from(n),
+        };
+        let end = at.checked_add(size.max(8))?;
+        if &kind == b"meta" {
+            return Some(end);
+        }
+        at = end;
+    }
+    None
 }
 
 fn svg_size(path: &Path) -> Option<(u32, u32)> {
@@ -67,6 +109,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = write(dir.path(), "IMG_0001.HEIC", include_bytes!("../tests/fixtures/tiny.heic"));
         assert_eq!(image_size(&p), Some((64, 48)));
+    }
+
+    #[test]
+    fn heic_size_needs_only_the_boxes_up_to_meta() {
+        let dir = tempfile::tempdir().unwrap();
+        let whole = include_bytes!("../tests/fixtures/tiny.heic");
+        let cut = write(dir.path(), "cut.heic", &whole[..426]);
+        assert_eq!(image_size(&cut), Some((64, 48)));
+
+        // A meta box that claims gigabytes is refused before anything is read.
+        let mut huge = whole.to_vec();
+        huge[36..40].copy_from_slice(&0xF000_0000u32.to_be_bytes());
+        let huge = write(dir.path(), "huge.heic", &huge);
+        fs::File::options().write(true).open(&huge).unwrap().set_len(8 << 30).unwrap();
+        assert_eq!(image_size(&huge), None);
+
+        let endless = write(dir.path(), "endless.heic", &[0; 64]);
+        assert_eq!(image_size(&endless), None);
     }
 
     #[test]
