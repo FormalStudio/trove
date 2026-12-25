@@ -116,6 +116,18 @@ Hyprland, `~/.config/xdg-desktop-portal/hyprland-portals.conf`, keeping its `def
 `org.freedesktop.impl.portal.FileChooser=trove`. xdg-desktop-portal reads its config when it
 starts, so log out and back in (or `systemctl --user restart xdg-desktop-portal`).
 
+### As the desktop's file preview
+
+`trove --preview` is Quick Look for other apps: a D-Bus service, `org.dwerg.FilePreview`, that
+shows an app's files in one window over the app and ends 30 seconds after the last was closed.
+An app built with NativeDesktop calls it with `nd::system::quick_look`. Install its service file
+as the two above:
+
+```sh
+sed "s|/usr/bin/trove|$HOME/.local/bin/trove|" packaging/linux/org.dwerg.FilePreview.service \
+  > ~/.local/share/dbus-1/services/org.dwerg.FilePreview.service
+```
+
 `nd package linux` builds an AppImage into `target/nd/`.
 
 ### macOS

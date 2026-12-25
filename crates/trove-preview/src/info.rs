@@ -47,8 +47,10 @@ pub fn info_blocking(path: &Path) -> Option<Info> {
     let target: Metadata =
         if link_target.is_some() { fs::metadata(path).unwrap_or_else(|_| lstat.clone()) } else { lstat.clone() };
     let is_dir = target.is_dir();
-    let mime = mime::mime_of(path, is_dir);
-    let dimensions = (!is_dir && mime.starts_with("image/")).then(|| image_size(path)).flatten();
+    // Only a file ends: a pipe or a device can keep its reader for ever.
+    let is_file = target.is_file();
+    let mime = if is_dir || is_file { mime::mime_of(path, is_dir) } else { "application/octet-stream".to_owned() };
+    let dimensions = (is_file && mime.starts_with("image/")).then(|| image_size(path)).flatten();
     Some(Info {
         path: path.to_path_buf(),
         is_dir,

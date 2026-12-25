@@ -47,6 +47,9 @@ mod trace;
 mod trash;
 mod treemap;
 pub mod usage;
+// nd-allow(cfg-target-os): the desktop's viewer is a D-Bus service.
+#[cfg(target_os = "linux")]
+pub mod viewer;
 pub mod zoom;
 
 use std::path::PathBuf;
@@ -382,6 +385,16 @@ pub fn run() -> nd::Result<()> {
             return app().run(|cx| {
                 init(cx);
                 file_manager::start(cx, true);
+            });
+        }
+        // nd-allow(cfg-target-os): see the viewer module.
+        #[cfg(target_os = "linux")]
+        Some("--preview") => {
+            trace::init();
+            pump::set_live();
+            return app().run(|cx| {
+                init(cx);
+                viewer::start(cx);
             });
         }
         _ => {}

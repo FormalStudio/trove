@@ -64,36 +64,43 @@ impl Part {
     }
 }
 
+struct Asked {
+    generation: u64,
+    job: Job,
+    /// Whether to wait for a newer one first.
+    rests: bool,
+}
+
 /// A debounced preview worker: only the newest request that rests for [`DEBOUNCE`] runs, each
 /// on a thread of its own, so a slow thumbnailer never holds up the next file.
 pub struct Loader {
-    tx: flume::Sender<(u64, Job)>,
+    tx: flume::Sender<Asked>,
     pub rx: flume::Receiver<Part>,
     generation: Arc<AtomicU64>,
 }
 
 impl Loader {
     pub fn new() -> Self {
-        let (tx, jobs) = flume::unbounded::<(u64, Job)>();
+        let (tx, jobs) = flume::unbounded::<Asked>();
         let (out, rx) = flume::unbounded();
         let generation = Arc::new(AtomicU64::new(0));
         let current = generation.clone();
         let _ = std::thread::Builder::new().name("trove-preview-debounce".into()).spawn(move || {
             while let Ok(mut job) = jobs.recv() {
-                loop {
+                while job.rests {
                     match jobs.recv_timeout(DEBOUNCE) {
                         Ok(newer) => job = newer,
                         Err(flume::RecvTimeoutError::Timeout) => break,
                         Err(flume::RecvTimeoutError::Disconnected) => return,
                     }
                 }
-                if job.0 != current.load(Ordering::Relaxed) {
+                if job.generation != current.load(Ordering::Relaxed) {
                     continue;
                 }
                 let (out, current) = (out.clone(), current.clone());
                 let _ = std::thread::Builder::new()
                     .name("trove-preview".into())
-                    .spawn(move || run(job.0, job.1, &out, &current));
+                    .spawn(move || run(job.generation, job.job, &out, &current));
             }
         });
         Self { tx, rx, generation }
@@ -101,9 +108,18 @@ impl Loader {
 
     /// Asks for `job`, making every earlier answer stale; returns its generation.
     pub fn request(&self, job: Job) -> u64 {
-        let g = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
-        let _ = self.tx.send((g, job));
-        g
+        self.ask(job, true)
+    }
+
+    /// As [`request`](Self::request), at once.
+    pub fn request_now(&self, job: Job) -> u64 {
+        self.ask(job, false)
+    }
+
+    fn ask(&self, job: Job, rests: bool) -> u64 {
+        let generation = self.forget();
+        let _ = self.tx.send(Asked { generation, job, rests });
+        generation
     }
 
     /// Makes every answer in flight stale without asking for anything.
@@ -127,7 +143,7 @@ fn run(g: u64, job: Job, out: &flume::Sender<Part>, current: &AtomicU64) {
     match job {
         Job::One { path, app, watch } => {
             // Before the file is read, so no change falls between the two.
-            if watch {
+            if watch && !path.is_dir() {
                 let changes = out.clone();
                 let told = move || drop(changes.send(Part::Changed(g)));
                 if let Some(watch) = FileWatch::new(&path, told) {

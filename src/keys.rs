@@ -104,10 +104,13 @@ fn show_in_folder(tab: &mut crate::tab::Tab, window: &mut Window, cx: &mut Conte
 }
 
 /// Opens a file in its default app, saying so when that fails.
-pub fn open_file(path: &Path, window: WindowId, cx: &mut App) {
-    if let Err(e) = trove_ops::open(&[path.to_path_buf()]) {
+pub fn open_file(path: &Path, window: WindowId, cx: &mut App) -> bool {
+    let opened = trove_ops::open(&[path.to_path_buf()]);
+    let is_open = opened.is_ok();
+    if let Err(e) = opened {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let alert = Alert::new(format!("Could not open \u{201c}{name}\u{201d}")).message(e);
         nd::chrome::alert(cx, window, alert, |_, _| {});
     }
+    is_open
 }
