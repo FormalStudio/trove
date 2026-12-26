@@ -189,8 +189,9 @@ impl FilePreview {
     async fn closed(emitter: &SignalEmitter<'_>, reason: &str) -> zbus::Result<()>;
 }
 
-/// The properties of GNOME's previewer.
-#[derive(Default)]
+/// The properties of GNOME's previewer: of a preview that was asked for through it. Another app's
+/// is none of its, and that app's window none of its callers' business.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Shown {
     visible: bool,
     parent: String,
@@ -223,8 +224,6 @@ impl NautilusPreviewer {
     ) -> fdo::Result<Answer> {
         let files = Files::new(&[uri], 0)?;
         let over = Over::new(&window_handle, Some(activation_token));
-        let parent = over.parent.as_ref().map(ForeignParent::to_portal).unwrap_or_default();
-        self.shown(|s| s.parent = parent);
         let caller = caller(&header, Speaks::Nautilus)?;
         hand_over(&self.calls, caller, files, over, close_if_already_shown).await
     }
@@ -272,8 +271,8 @@ enum Out {
     /// Nothing more of the files before: the call for the next may be answered.
     Taken(flume::Sender<()>),
     Answered(Answered),
-    /// GNOME's `Visible`.
-    Visible(bool),
+    /// GNOME's properties.
+    Shown(Shown),
 }
 
 async fn tell(conn: Connection, out: flume::Receiver<Out>) {
@@ -288,7 +287,7 @@ async fn tell(conn: Connection, out: flume::Receiver<Out>) {
                 Ok(())
             }
             Out::Tell(to, signal) => tell_one(&conn, to, signal).await,
-            Out::Visible(visible) => show_visible(&conn, visible).await,
+            Out::Shown(shown) => show_properties(&conn, shown).await,
         };
         if let Err(e) = told {
             eprintln!("trove: answering the preview's caller: {e}");
@@ -312,13 +311,17 @@ async fn tell_one(conn: &Connection, to: Caller, signal: Signal) -> zbus::Result
     }
 }
 
-async fn show_visible(conn: &Connection, visible: bool) -> zbus::Result<()> {
+async fn show_properties(conn: &Connection, now: Shown) -> zbus::Result<()> {
     let Ok(previewer) = conn.object_server().interface::<_, NautilusPreviewer>(NAUTILUS_PATH).await else {
         return Ok(());
     };
     let state = previewer.get().await;
-    if state.shown(|s| std::mem::replace(&mut s.visible, visible)) != visible {
+    let was = state.shown(|s| std::mem::replace(s, now.clone()));
+    if was.visible != now.visible {
         state.visible_changed(previewer.signal_emitter()).await?;
+    }
+    if was.parent != now.parent {
+        state.parent_handle_changed(previewer.signal_emitter()).await?;
     }
     Ok(())
 }
@@ -450,14 +453,25 @@ fn take(viewer: &Shared, call: Call, cx: &mut App) {
         Call::Show { caller, files, over, switch, taken, answered } => {
             let is_same = showing.as_ref() == Some(&caller);
             let is_shown = look.read(cx).item().is_some_and(|i| Some(&i.path) == files.paths.get(files.index));
+            let closes = is_same && is_shown && switch;
             let v = viewer.borrow();
             if let Some(before) = showing.filter(|_| !is_same) {
                 let _ = v.out.send(Out::Tell(before, Signal::Closed("replaced")));
             }
+            if !closes {
+                let shown = match caller.speaks {
+                    Speaks::Nautilus => Shown {
+                        visible: true,
+                        parent: over.parent.as_ref().map(ForeignParent::to_portal).unwrap_or_default(),
+                    },
+                    Speaks::Dwerg => Shown::default(),
+                };
+                let _ = v.out.send(Out::Shown(shown));
+            }
             let _ = v.out.send(Out::Taken(taken));
             let _ = v.out.send(Out::Answered(answered));
             drop(v);
-            if is_same && is_shown && switch {
+            if closes {
                 finish(viewer, "user", cx);
                 return;
             }
@@ -468,7 +482,6 @@ fn take(viewer: &Shared, call: Call, cx: &mut App) {
                 viewer.borrow_mut().over = over.parent.clone();
             }
             viewer.borrow_mut().caller = Some(caller.clone());
-            let _ = viewer.borrow().out.send(Out::Visible(true));
             watch(viewer, caller.name);
             look.update(cx, |look, cx| {
                 look.show_files(
@@ -537,7 +550,7 @@ fn finish(viewer: &Shared, reason: &'static str, cx: &mut App) {
     let look = {
         let v = viewer.borrow();
         let _ = v.out.send(Out::Tell(caller, Signal::Closed(reason)));
-        let _ = v.out.send(Out::Visible(false));
+        let _ = v.out.send(Out::Shown(Shown::default()));
         v.look.clone()
     };
     look.update(cx, |look, cx| look.close(cx));

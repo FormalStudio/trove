@@ -19,7 +19,7 @@ use futures_lite::{FutureExt, StreamExt};
 use nd::prelude::*;
 use nd::system::{PreviewItem, on_quick_look, quick_look, quick_look_open};
 use ndshell::labwc::Labwc;
-use ndshell::wayland::{VirtualInput, keys, window_parents};
+use ndshell::wayland::{Modifier, VirtualInput, keys, window_parents};
 use trove::viewer::{NAME, NAUTILUS_NAME, NAUTILUS_PATH, PATH};
 use zbus::fdo::DBusProxy;
 use zbus::zvariant::Value;
@@ -36,6 +36,9 @@ const SECOND: &str = "TROVE_TEST_SECOND";
 const LEFT: u32 = 105;
 const RIGHT: u32 = 106;
 const ENTER: u32 = 28;
+/// Where Trove's window shows beside the preview over it, and the preview's own title bar.
+const TROVE_BAR: (f64, f64) = (640., 20.);
+const VIEWER_BAR: (f64, f64) = (640., 120.);
 const RED: [u8; 3] = [200, 40, 40];
 const BLUE: [u8; 3] = [40, 40, 200];
 
@@ -715,6 +718,212 @@ fn real_viewer_asks_before_it_reads_a_file_that_grew() {
     until("what it read goes", || !desktop.shows(RED));
     std::thread::sleep(Duration::from_secs(4));
     assert!(!desktop.shows(BLUE), "it read 250 MB unasked");
+}
+
+/// It is deleted after the viewer has looked at it again and before its watch stands.
+#[test]
+fn real_viewer_closes_on_a_file_deleted_as_it_comes_up() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let mut input = desktop.input();
+    let first = desktop.write("a.txt", b"one");
+    let mut app = desktop.caller();
+    for wait in [0, 25, 50] {
+        let next = desktop.picture("b.png", (300, 300), RED);
+        app.show(&[&first, &next], 0);
+        desktop.wait_title("a.txt");
+        std::thread::sleep(Duration::from_secs(2));
+        input.key(RIGHT, &[]).unwrap();
+        assert_eq!(app.hears(), "Moved 1");
+        std::thread::sleep(Duration::from_millis(wait));
+        std::fs::remove_file(&next).unwrap();
+        let heard = Caller::next(&mut app.signals, Duration::from_secs(10));
+        let heard = heard.unwrap_or_else(|| panic!("deleted after {wait} ms, it stays"));
+        assert_eq!(heard.body().deserialize::<String>().unwrap(), "failed", "{wait} ms");
+        desktop.wait_no_window();
+    }
+}
+
+#[test]
+fn real_viewer_reads_no_neighbour_that_grew_while_it_was_away() {
+    use notify::event::{AccessKind, EventKind};
+    use notify::{RecursiveMode, Watcher as _};
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let (a, c) = (desktop.write("a.txt", b"one"), desktop.write("c.txt", b"three"));
+    let folder = desktop.dir.path().join("home/watched");
+    std::fs::create_dir(&folder).unwrap();
+    let b = desktop.picture("watched/b.png", (300, 300), RED);
+    let (tx, opened) = std::sync::mpsc::channel();
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if matches!(event.unwrap().kind, EventKind::Access(AccessKind::Open(_))) {
+            let _ = tx.send(());
+        }
+    })
+    .unwrap();
+    watcher.watch(&b, RecursiveMode::NonRecursive).unwrap();
+    let app = desktop.caller();
+    app.show(&[&a, &b], 0);
+    desktop.wait_title("a.txt");
+    opened.recv_timeout(Duration::from_secs(20)).expect("it reads the next file ahead");
+    std::thread::sleep(Duration::from_secs(1));
+    app.show(&[&a, &c], 0);
+    std::thread::sleep(Duration::from_secs(1));
+    std::fs::File::options().write(true).open(&b).unwrap().set_len(210 << 20).unwrap();
+    while opened.recv_timeout(Duration::from_millis(500)).is_ok() {}
+    app.show(&[&a, &b], 0);
+    assert!(opened.recv_timeout(Duration::from_secs(4)).is_err(), "it read 210 MB unasked");
+}
+
+#[test]
+fn real_viewer_tells_a_file_from_one_put_in_its_place() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let mut input = desktop.input();
+    let first = desktop.write("a.txt", b"one");
+    let (red, blue) = (desktop.picture("b.png", (300, 300), RED), desktop.picture("new.png", (300, 300), BLUE));
+    let about = [&red, &blue].map(|path| std::fs::metadata(path).unwrap());
+    let long = about[0].len().max(about[1].len());
+    for path in [&red, &blue] {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_len(long).unwrap();
+        file.set_modified(about[0].modified().unwrap()).unwrap();
+    }
+    let mut app = desktop.caller();
+    app.show(&[&first, &red], 0);
+    desktop.wait_title("a.txt");
+    std::thread::sleep(Duration::from_secs(3));
+    std::fs::rename(&blue, &red).unwrap();
+    input.key(RIGHT, &[]).unwrap();
+    assert_eq!(app.hears(), "Moved 1");
+    until("the new picture", || desktop.shows(BLUE));
+    assert!(!desktop.shows(RED));
+}
+
+#[test]
+fn real_viewer_tells_nautilus_nothing_of_another_apps_window() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let (a, b) = (desktop.write("a.txt", b"one"), desktop.write("b.txt", b"two"));
+    let (files, other) = (desktop.caller(), desktop.caller());
+    let of = "org.freedesktop.DBus.Properties";
+    let rule = MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(of).unwrap();
+    let rule = rule.path(NAUTILUS_PATH).unwrap().build();
+    let mut changes = block_on(MessageStream::for_match_rule(rule, &files.conn, None)).unwrap();
+    let says = || {
+        let got = files.conn.call_method(Some(NAUTILUS_NAME), NAUTILUS_PATH, Some(of), "GetAll", &NAUTILUS);
+        let got = block_on(got).unwrap();
+        let mut all = got.body().deserialize::<HashMap<String, zbus::zvariant::OwnedValue>>().unwrap();
+        let visible: bool = all.remove("Visible").unwrap().try_into().unwrap();
+        let parent: String = all.remove("ParentHandle").unwrap().try_into().unwrap();
+        (visible, parent)
+    };
+    let show = (uri(&a), "wayland:caller1", false, "");
+    block_on(files.conn.call_method(Some(NAUTILUS_NAME), NAUTILUS_PATH, Some(NAUTILUS), "ShowFile", &show)).unwrap();
+    desktop.wait_title("a.txt");
+    assert_eq!(says(), (true, "wayland:caller1".into()));
+    while Caller::next(&mut changes, Duration::from_millis(300)).is_some() {}
+
+    let options = HashMap::from([("keep-open", Value::from(true))]);
+    let show = (vec![uri(&b)], 0u32, "wayland:other", options);
+    block_on(other.conn.call_method(Some(NAME), PATH, Some(DWERG), "Show", &show)).unwrap();
+    desktop.wait_title("b.txt");
+    assert_eq!(says(), (false, String::new()));
+    let mut told = Vec::new();
+    while let Some(change) = Caller::next(&mut changes, Duration::from_millis(500)) {
+        let body = change.body();
+        let (_, now, gone) = body.deserialize::<(String, HashMap<String, Value<'_>>, Vec<String>)>().unwrap();
+        told.extend(now.into_keys().chain(gone));
+    }
+    told.sort();
+    assert_eq!(told, ["ParentHandle", "Visible"]);
+}
+
+impl Desktop {
+    /// Trove's window with the newest file selected and in the viewer, and that window's title.
+    fn trove(&self, input: &mut VirtualInput, newest: &Path) -> (Running, String) {
+        let trove = Running(self.command(bin()).arg("--select").arg(newest).spawn().unwrap());
+        until("Trove's window", || self.titles().len() == 1);
+        let own = self.titles().remove(0);
+        let title = newest.file_name().unwrap().to_str().unwrap();
+        let is_there = || self.titles().iter().any(|t| t == title);
+        // Until the listing is there, Space has no file to show. One pressed again while the viewer is on
+        // its way would close it.
+        until("the preview", || {
+            input.key(keys::SPACE, &[]).unwrap();
+            let end = Instant::now() + Duration::from_secs(12);
+            while !is_there() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            is_there()
+        });
+        (trove, own)
+    }
+}
+
+#[test]
+fn real_trove_goes_round_a_folder_with_more_files_than_a_call_holds() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let mut input = desktop.input();
+    let at = |days: u64| std::time::SystemTime::now() - Duration::from_secs(days * 86_400);
+    let write = |name: &str, days: u64| {
+        let path = desktop.write(name, b"");
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(at(days)).unwrap();
+        path
+    };
+    for i in 0..10_000 {
+        write(&format!("{i}.txt"), 10);
+    }
+    write("oldest.txt", 20);
+    let newest = write("newest.txt", 0);
+    let _trove = desktop.trove(&mut input, &newest);
+    input.key(LEFT, &[]).unwrap();
+    desktop.wait_title("oldest.txt");
+    input.key(RIGHT, &[]).unwrap();
+    desktop.wait_title("newest.txt");
+}
+
+#[test]
+fn real_trove_keeps_a_selection_that_grew_under_the_viewer() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let mut input = desktop.input();
+    let newest = ["a.txt", "b.txt", "c.txt"].map(|name| {
+        std::thread::sleep(Duration::from_millis(20));
+        desktop.write(name, b"text")
+    });
+    let (_trove, own) = desktop.trove(&mut input, &newest[2]);
+    // What shows of the second file's row.
+    let row = || {
+        let frame = ndshell::wayland::screenshot_socket(&desktop.labwc.wayland_socket()).unwrap();
+        frame.rgb(1150, 171)
+    };
+    let plain = row();
+    input.click(TROVE_BAR.0, TROVE_BAR.1).unwrap();
+    input.key(keys::A, &[Modifier::Control]).unwrap();
+    until("all files are selected", || row() != plain);
+    input.click(VIEWER_BAR.0, VIEWER_BAR.1).unwrap();
+    input.key(RIGHT, &[]).unwrap();
+    desktop.wait_title("b.txt");
+    input.key(keys::SPACE, &[]).unwrap();
+    until("Space closes it", || desktop.titles() == [own.as_str()]);
+    std::thread::sleep(Duration::from_millis(500));
+    // Of one file alone, the next preview is of that file; of all, it starts at the first.
+    input.key(keys::SPACE, &[]).unwrap();
+    desktop.wait_title("c.txt");
 }
 
 #[test]

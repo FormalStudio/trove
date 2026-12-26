@@ -12,7 +12,7 @@ const REST: Duration = Duration::from_millis(250);
 /// row takes twice as long, so a file slow to read is read to its end between two changes.
 const MOST: Duration = Duration::from_secs(2);
 /// How long a file has to be away to be gone: many editors save by putting another in its place.
-const AWAY: Duration = Duration::from_secs(1);
+pub const AWAY: Duration = Duration::from_secs(1);
 
 /// Tells of changes until it is dropped.
 #[derive(Debug)]
@@ -21,8 +21,8 @@ pub struct FileWatch {
 }
 
 impl FileWatch {
-    /// Calls `told` on a thread of its own when the file has a new time or size and rests, and with
-    /// `false` once it is gone.
+    /// Calls `told` on a thread of its own when the file was written or replaced and rests, and
+    /// with `false` once it is gone.
     pub fn new(path: &Path, told: impl Fn(bool) + Send + 'static) -> Option<Self> {
         let path = fs::canonicalize(path).ok()?;
         if trove_fs::is_network_path(&path, &crate::env::volumes()) {
@@ -30,7 +30,7 @@ impl FileWatch {
         }
         // The folder, for a file put in the place of this one.
         let folder = path.parent()?.to_path_buf();
-        let mut was = stamp(&path);
+        let mut was = contents(&path);
         let watched = path.clone();
         let (tx, rx) = flume::unbounded();
         let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -38,7 +38,7 @@ impl FileWatch {
             if !event.need_rescan() && !event.paths.contains(&path) {
                 return;
             }
-            let now = stamp(&path);
+            let now = contents(&path);
             if now != was {
                 was = now;
                 let _ = tx.send(());
@@ -60,7 +60,7 @@ fn rest(changes: &flume::Receiver<()>, path: &Path, told: impl Fn(bool)) {
             Ok(()) => {}
             Err(flume::RecvTimeoutError::Timeout) => {
                 is_away = false;
-                if stamp(path).is_none() {
+                if contents(path).is_none() {
                     told(false);
                 }
                 continue;
@@ -85,14 +85,39 @@ fn rest(changes: &flume::Receiver<()>, path: &Path, told: impl Fn(bool)) {
                 Err(flume::RecvTimeoutError::Disconnected) => return,
             }
         }
-        is_away = stamp(path).is_none();
+        is_away = contents(path).is_none();
         if !is_away {
             told(true);
         }
     }
 }
 
-fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
-    let meta = fs::metadata(path).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
+/// Tells one state of a file from another, and from another file in its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    contents: Contents,
+    /// When the file or what is said of it changed last, which no program can set back.
+    changed: (i64, i64),
+}
+
+/// The time it was written, its length, and which file it is.
+type Contents = (SystemTime, u64, (u64, u64));
+
+impl Stamp {
+    pub fn of(meta: &fs::Metadata) -> Option<Self> {
+        // Windows tells neither of an open path.
+        #[cfg(unix)]
+        let (file, changed) = {
+            use std::os::unix::fs::MetadataExt as _;
+            ((meta.dev(), meta.ino()), (meta.ctime(), meta.ctime_nsec()))
+        };
+        #[cfg(not(unix))]
+        let (file, changed) = ((0, 0), (0, 0));
+        Some(Self { contents: (meta.modified().ok()?, meta.len(), file), changed })
+    }
+}
+
+/// A new name or label for the file on screen leaves its contents, and a song goes on.
+fn contents(path: &Path) -> Option<Contents> {
+    Some(Stamp::of(&fs::metadata(path).ok()?)?.contents)
 }

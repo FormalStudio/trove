@@ -4,22 +4,22 @@
 //! opens the same window on the files of another app, Trove's own windows among them.
 
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use nd::core::WindowId;
 use nd::prelude::*;
-use nd::preview::{Arrow, Content, Event, Form, ItemAction, Kind, OPEN, Preview as View, kind_of};
+use nd::preview::{Arrow, Content, Event, Form, ItemAction, OPEN, Preview as View};
 use trove_fs::EntryId;
 
 use crate::actions::GoTo;
 use crate::format::Today;
 use crate::preview::{self, Item, Job, Loaded, Loader};
 use crate::pump::pump;
+use crate::seen::{Files, Look as FileLook, Seen, Verdict};
 use crate::sysicons::Look;
 use crate::tab::Tab;
 
@@ -71,37 +71,6 @@ pub enum Told {
     Gone,
 }
 
-/// What another app's file is, seen before anything of it is read.
-#[derive(Clone, Copy, Debug)]
-struct Seen {
-    is_dir: bool,
-    /// Shown only when the user asks, for its size and where it is.
-    is_heavy: bool,
-    /// The user asked.
-    is_wanted: bool,
-    /// What tells another state of the file from this one.
-    stamp: Option<(SystemTime, u64)>,
-}
-
-impl Seen {
-    fn is_held_back(&self) -> bool {
-        self.is_heavy && !self.is_wanted
-    }
-}
-
-/// Why a file is looked at again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Again {
-    /// It is the current one now, and was read when it was not.
-    Current,
-    /// It changed on screen.
-    Changed,
-}
-
-/// The most of a file that is read unasked, here and from another machine.
-const HEAVY: u64 = 200 << 20;
-const HEAVY_REMOTE: u64 = 16 << 20;
-
 /// How long the window waits for the size of what it opens on.
 const FIRST_LOOK: Duration = Duration::from_millis(150);
 
@@ -114,8 +83,8 @@ pub struct QuickLook {
     me: EntityId,
     source: Option<Source>,
     on_told: Option<OnTold>,
-    /// The other app's files as far as they were looked at.
-    seen: HashMap<PathBuf, Seen>,
+    /// What is known of the other app's files.
+    files: Files,
     /// [`Event::Close`]s still to come of windows closed here.
     closing: usize,
     /// Counts the previews, so that a file that took its time to open closes no later one.
@@ -154,7 +123,7 @@ impl QuickLook {
             me: cx.entity_id(),
             source: None,
             on_told: None,
-            seen: HashMap::new(),
+            files: Files::default(),
             closing: 0,
             turn: 0,
             opening: None,
@@ -231,7 +200,7 @@ impl QuickLook {
         if !cfg!(target_os = "linux") || !crate::pump::live() {
             return false;
         }
-        let Some(shown) = shown_of(tab, cx) else { return true };
+        let Some(shown) = shown_of(tab, None, cx) else { return true };
         if !hand_to_viewer(&shown, cx) {
             return false;
         }
@@ -253,11 +222,12 @@ impl QuickLook {
             self.source = None;
             return;
         }
-        let Some(now) = shown_of(tab, cx) else { return self.close(cx) };
-        // The place among several picked ones is the viewer's alone.
-        let is_same = now.files == shown.files && (now.index == shown.index || now.is_picked && shown.is_picked);
+        let Some(now) = shown_of(tab, shown.files.get(shown.index).map(PathBuf::as_path), cx) else {
+            return self.close(cx);
+        };
+        let is_same = now.files == shown.files && now.index == shown.index;
+        *shown = now.clone();
         if !is_same {
-            *shown = now.clone();
             hand_to_viewer(&now, cx);
         }
     }
@@ -272,8 +242,11 @@ impl QuickLook {
         match event {
             nd::system::QuickLookEvent::Moved { index } => {
                 shown.index = *index;
-                let path = shown.files.get(*index).filter(|_| !shown.is_picked).cloned();
-                if let (Some(path), Some(tab)) = (path, shown.tab.upgrade()) {
+                let (Some(path), Some(tab)) = (shown.files.get(*index).cloned(), shown.tab.upgrade()) else { return };
+                if shown.is_picked {
+                    // It can be at the end of what the viewer has of a long selection.
+                    self.tab_changed(&tab, cx);
+                } else {
                     tab.update(cx, |t, cx| t.select_path(&path, cx));
                 }
             }
@@ -318,8 +291,13 @@ impl QuickLook {
     ) {
         self.source = Some(Source::App { over, token });
         self.view.update(cx, |v, _| v.set_arrows_ask(asks));
-        let is_dir = |path: &Path| self.seen.get(path).is_some_and(|s| s.is_dir);
-        let items: Vec<Item> = paths.into_iter().map(|p| Item::of(p.clone(), is_dir(&p), None)).collect();
+        let items: Vec<Item> = paths
+            .into_iter()
+            .map(|p| {
+                let is_dir = self.files.is_dir(&p);
+                Item::of(p, is_dir, None)
+            })
+            .collect();
         let is_same = self.item.as_ref() == items.get(index);
         self.follow(items, index, cx);
         if is_same {
@@ -376,7 +354,7 @@ impl QuickLook {
     fn dismiss(&mut self, cx: &mut Context<Self>) {
         self.turn += 1;
         self.source = None;
-        self.seen.clear();
+        self.files.clear();
         self.picked.clear();
         self.load(None, cx);
     }
@@ -405,8 +383,10 @@ impl QuickLook {
         }
         self.item = item;
         self.refresh(cx);
-        if let Some(path) = self.item.as_ref().map(|i| i.path.clone()).filter(|p| self.seen.contains_key(p)) {
-            self.look_again(path, Again::Current, cx);
+        // What was read ahead can be old by now. The loader's answer brings another look.
+        if let Some(path) = self.item.as_ref().map(|i| i.path.clone()).filter(|p| self.files.is_known(p)) {
+            let look = self.files.look(path);
+            self.take_look(look, cx);
         }
         cx.notify();
     }
@@ -416,9 +396,8 @@ impl QuickLook {
             Event::Current(id) => self.stepped(id, cx),
             Event::Action { action, .. } if action == OPEN => self.open_item(cx),
             Event::Action { item, action } if action == LOAD => {
-                let path = self.around.iter().map(|i| &i.path).find(|p| preview::id_of(p) == **item);
-                if let Some(seen) = path.and_then(|p| self.seen.get_mut(p)) {
-                    seen.is_wanted = true;
+                if let Some(path) = self.around.iter().map(|i| &i.path).find(|p| preview::id_of(p) == **item) {
+                    self.files.want(path);
                 }
                 self.refresh(cx);
             }
@@ -498,18 +477,17 @@ impl QuickLook {
                 let loaded = if *i == item { &self.loaded } else { &Loaded::default() };
                 let mut out = preview::view_item(i, loaded, picture).facts(preview::facts(i, loaded, &today));
                 if matches!(self.source, Some(Source::App { .. })) {
-                    match self.seen.get(&i.path) {
-                        None => out.content = Content::Loading(None),
-                        Some(seen) if seen.is_held_back() => out.content = Content::Absent,
-                        Some(_) => {}
+                    if !self.files.is_known(&i.path) {
+                        out.content = Content::Loading(None);
+                    } else if self.files.is_held_back(&i.path) {
+                        out.content = Content::Absent;
                     }
                 }
                 out
             })
             .collect();
         let app = self.loaded.app.clone().flatten().filter(|_| !item.is_dir);
-        let is_held_back = self.seen.get(&item.path).is_some_and(Seen::is_held_back);
-        let load = is_held_back.then(|| ItemAction::new(LOAD, "Load Preview").any_state());
+        let load = self.files.is_held_back(&item.path).then(|| ItemAction::new(LOAD, "Load Preview").any_state());
         let actions: Vec<_> = load.into_iter().chain([ItemAction::open(app.as_deref()).any_state()]).collect();
         self.view.update(cx, |v, cx| {
             v.set_items(items, cx);
@@ -519,67 +497,49 @@ impl QuickLook {
         });
     }
 
-    /// Finds out what the files of another app are that come on screen now, away from the UI: they
-    /// may be anywhere.
+    /// Finds out what the files of another app are that come on screen now.
     fn look_at_new(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.source, Some(Source::App { .. })) {
             return;
         }
-        let new: Vec<PathBuf> =
-            self.around.iter().filter(|i| !self.seen.contains_key(&i.path)).map(|i| i.path.clone()).collect();
-        for path in new {
-            let of = path.clone();
-            crate::ops::background(
-                cx.weak_entity(),
-                move || look_at(&of),
-                move |this, seen, cx| this.saw(path, seen, cx),
-            );
+        let near: Vec<&Path> = self.around.iter().map(|i| i.path.as_path()).collect();
+        for look in self.files.stay(&near) {
+            self.take_look(look, cx);
         }
     }
 
-    /// As [`look_at_new`](Self::look_at_new), for a file that was seen before.
-    fn look_again(&mut self, path: PathBuf, why: Again, cx: &mut Context<Self>) {
-        let of = path.clone();
+    fn take_look(&mut self, look: FileLook, cx: &mut Context<Self>) {
         crate::ops::background(
             cx.weak_entity(),
-            move || look_at(&of),
-            move |this, seen, cx| this.saw_again(path, seen, why, cx),
+            move || {
+                let seen = look.take();
+                (look, seen)
+            },
+            |this, (look, seen), cx| this.saw(&look, seen, cx),
         );
     }
 
-    /// Reads the file once more where it is not what it was, unless it is too large by now.
-    fn saw_again(&mut self, path: PathBuf, seen: Seen, why: Again, cx: &mut Context<Self>) {
-        let is_current = self.item.as_ref().is_some_and(|i| i.path == path);
-        let Some(before) = self.seen.get(&path).copied().filter(|_| is_current) else { return };
-        if before.stamp == seen.stamp {
-            return;
-        }
-        if why == Again::Current {
-            // What the view has is of another file, or of one that is gone.
-            self.seen.remove(&path);
-            self.refresh(cx);
-        }
-        self.seen.insert(path, Seen { is_wanted: before.is_wanted, ..seen });
-        self.refresh(cx);
-        if why == Again::Changed {
-            self.view.update(cx, |v, cx| v.reload(cx));
-        }
-    }
-
-    fn saw(&mut self, path: PathBuf, seen: Seen, cx: &mut Context<Self>) {
-        let is_near = self.around.iter().any(|i| i.path == path);
-        if !is_near || self.seen.contains_key(&path) {
-            return;
+    fn saw(&mut self, look: &FileLook, seen: Seen, cx: &mut Context<Self>) {
+        let verdict = self.files.saw(look, seen);
+        let is_current = self.item.as_ref().is_some_and(|i| i.path == look.path);
+        match verdict {
+            Verdict::Holds => return,
+            Verdict::Gone if is_current => return self.tell(Told::Gone, cx),
+            Verdict::First | Verdict::Other | Verdict::Gone => {}
         }
         if seen.is_dir {
-            let folders = self.picked.iter_mut().chain(&mut self.item).filter(|i| i.path == path);
-            folders.for_each(|i| *i = Item::of(path.clone(), true, None));
+            let folders = self.picked.iter_mut().chain(&mut self.item).filter(|i| i.path == look.path);
+            folders.for_each(|i| *i = Item::of(look.path.clone(), true, None));
         }
-        let is_current = self.item.as_ref().is_some_and(|i| i.path == path);
-        self.seen.insert(path, seen);
         self.refresh(cx);
-        // The size of a picture comes with its information.
-        if is_current && self.item.as_ref().is_some_and(|i| i.kind != trove_fs::FileKind::Image) {
+        if !is_current {
+            return;
+        }
+        if verdict == Verdict::Other {
+            // A file that has grown too large is not read again, and its page is gone.
+            self.view.update(cx, |v, cx| v.reload(cx));
+        } else if self.item.as_ref().is_some_and(|i| i.kind != trove_fs::FileKind::Image) {
+            // The size of a picture comes with its information.
             self.present(cx);
         }
     }
@@ -591,7 +551,8 @@ impl QuickLook {
             let path = item.path.clone();
             self.loader.request(Job::One { path: path.clone(), app: self.loaded.app.is_none(), watch: false });
             if matches!(self.source, Some(Source::App { .. })) {
-                self.look_again(path, Again::Changed, cx);
+                let look = self.files.look(path);
+                self.take_look(look, cx);
             } else {
                 self.view.update(cx, |v, cx| v.reload(cx));
             }
@@ -601,6 +562,13 @@ impl QuickLook {
             self.tell(Told::Gone, cx);
         }
         let current = self.loader.current();
+        // The watch stands by now, or there is none.
+        let is_watched = parts.iter().any(|p| p.is_first_answer(current));
+        if let Some(item) = self.item.as_ref().filter(|_| is_watched && matches!(self.source, Some(Source::App { .. })))
+        {
+            let look = self.files.look(item.path.clone());
+            self.take_look(look, cx);
+        }
         let mut changed = false;
         for part in parts {
             changed |= self.loaded.take(part, current);
@@ -687,21 +655,33 @@ impl QuickLook {
     }
 }
 
-/// What the desktop's viewer is to have of `tab`: what is selected, and the rows around a single one.
-/// `None` where nothing is selected.
-fn shown_of(tab: &Entity<Tab>, cx: &App) -> Option<Shown> {
+/// What the desktop's viewer is to have of `tab`: what is selected, from the file at `current` on if
+/// that is part of it, and the rows around a single one. `None` where nothing is selected.
+fn shown_of(tab: &Entity<Tab>, current: Option<&Path>, cx: &App) -> Option<Shown> {
     let weak = tab.downgrade();
     let tab = tab.read(cx);
     let picked = tab.selected();
     let is_picked = picked.len() > 1;
     let ids = if is_picked { &picked[..] } else { tab.rows() };
     let target = tab.target().filter(|_| !picked.is_empty())?;
-    let at = if is_picked { 0 } else { ids.iter().position(|id| *id == target)? };
-    let first = at.saturating_sub(MOST / 2).min(ids.len().saturating_sub(MOST));
-    let files: Vec<PathBuf> = ids.iter().skip(first).take(MOST).filter_map(|id| tab.path_of(id)).collect();
+    let at = if is_picked {
+        ids.iter().position(|id| current.is_some() && tab.path_of(id).as_deref() == current).unwrap_or(0)
+    } else {
+        ids.iter().position(|id| *id == target)?
+    };
+    let files: Vec<PathBuf> = part_of(at, ids.len()).filter_map(|i| tab.path_of(&ids[i])).collect();
     let path = tab.path_of(&ids[at])?;
     let index = files.iter().position(|p| *p == path)?;
     Some(Shown { tab: weak, files, index, is_picked })
+}
+
+/// The places among `n` files that the viewer is given where `at` is on screen: all of them, or
+/// [`MOST`] in a row with the last before the first. It has thousands on either side, and stays as
+/// it is for thousands of steps.
+fn part_of(at: usize, n: usize) -> impl Iterator<Item = usize> {
+    const STEPS: usize = MOST / 2;
+    let first = if n > MOST { at / STEPS * STEPS + n - MOST / 4 } else { 0 };
+    (first..first + n.min(MOST)).map(move |i| i % n)
 }
 
 fn hand_to_viewer(shown: &Shown, cx: &mut App) -> bool {
@@ -725,19 +705,6 @@ fn in_panel(_: &Entity<Tab>, _: &mut Window, _: &mut App) -> bool {
     false
 }
 
-fn look_at(path: &Path) -> Seen {
-    let Ok(found) = std::fs::metadata(path) else {
-        return Seen { is_dir: false, is_heavy: false, is_wanted: false, stamp: None };
-    };
-    let is_played = matches!(kind_of(&path.to_string_lossy(), "", &[]), Kind::Video | Kind::Audio);
-    let is_heavy = found.is_file()
-        && !is_played
-        && (found.len() > HEAVY
-            || found.len() > HEAVY_REMOTE && trove_fs::is_network_path(path, &crate::env::volumes()));
-    let stamp = found.modified().ok().map(|time| (time, found.len()));
-    Seen { is_dir: found.is_dir(), is_heavy, is_wanted: false, stamp }
-}
-
 /// The places from the one before `at` to the one after it in a ring of `n`, each once.
 fn beside(at: usize, n: usize) -> impl Iterator<Item = usize> {
     let ring = [(at + n).saturating_sub(1), at, at + 1];
@@ -748,8 +715,9 @@ fn beside(at: usize, n: usize) -> impl Iterator<Item = usize> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use super::beside;
+    use super::{MOST, beside, part_of};
 
     #[test]
     fn a_step_wraps_round_and_no_item_is_there_twice() {
@@ -759,5 +727,19 @@ mod tests {
         assert_eq!(places(1, 2), [0, 1]);
         assert_eq!(places(0, 5), [4, 0, 1]);
         assert_eq!(places(4, 5), [3, 4, 0]);
+    }
+
+    #[test]
+    fn a_part_of_a_long_list_has_the_files_beside_the_one_on_screen() {
+        assert_eq!(part_of(2, 3).collect::<Vec<_>>(), [0, 1, 2]);
+        assert!(part_of(0, MOST).eq(0..MOST));
+        for n in [MOST + 1, MOST * 2 + 7] {
+            for at in [0, 1, MOST / 2 - 1, MOST / 2, MOST - 1, n - 2, n - 1] {
+                let part: Vec<usize> = part_of(at, n).collect();
+                let i = part.iter().position(|p| *p == at).unwrap();
+                assert_eq!([part[i - 1], part[i + 1]], [(at + n - 1) % n, (at + 1) % n], "{at} of {n}");
+                assert_eq!(part.iter().collect::<std::collections::HashSet<_>>().len(), MOST);
+            }
+        }
     }
 }

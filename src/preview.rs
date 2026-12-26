@@ -70,6 +70,13 @@ impl Part {
     }
 }
 
+impl Part {
+    /// Whether it is what the loader of `generation` found of the file, there or not.
+    pub fn is_first_answer(&self, generation: u64) -> bool {
+        matches!(self, Part::Info(g, ..) | Part::Gone(g) if *g == generation)
+    }
+}
+
 struct Asked {
     generation: u64,
     job: Job,

@@ -34,6 +34,7 @@ mod quicklook;
 mod results;
 mod root;
 mod search;
+mod seen;
 mod session;
 pub mod settings;
 mod sidebar;
