@@ -3,6 +3,7 @@
 //! folder starts no work at all; a newer selection makes every older answer stale. Quick Look has
 //! the same loader, and the columns view's last column is this pane.
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -40,7 +41,9 @@ pub enum Job {
 
 #[derive(Debug)]
 pub enum Part {
-    Info(u64, Box<Info>),
+    /// The information, and whether the file is a film or a song by its name and does not start like
+    /// one, so that nothing plays it.
+    Info(u64, Box<Info>, bool),
     /// The default app's name, for Quick Look's "Open with".
     App(u64, Option<String>),
     Total(u64, u64),
@@ -54,7 +57,7 @@ pub enum Part {
 impl Part {
     fn generation(&self) -> u64 {
         match self {
-            Part::Info(g, _)
+            Part::Info(g, ..)
             | Part::App(g, _)
             | Part::Total(g, _)
             | Part::Watch(g, _)
@@ -139,7 +142,8 @@ fn run(g: u64, job: Job, out: &flume::Sender<Part>, current: &AtomicU64) {
                 return;
             };
             let mime = info.mime.clone();
-            let _ = out.send(Part::Info(g, Box::new(info)));
+            let cannot_play = !info.is_dir && is_no_recording(&path, &mime);
+            let _ = out.send(Part::Info(g, Box::new(info), cannot_play));
             if app && !stale() {
                 let name = trove_ops::apps_for(&mime).split().0.map(|a| a.name.clone());
                 let _ = out.send(Part::App(g, name));
@@ -151,6 +155,21 @@ fn run(g: u64, job: Job, out: &flume::Sender<Part>, current: &AtomicU64) {
             let _ = out.send(Part::Total(g, total));
         }
     }
+}
+
+/// How much of a file tells what it is.
+const HEAD: u64 = 8192;
+
+/// Whether the name and type of the file at `path` say film or song, and its first bytes nothing.
+/// nd shows such a file by its icon alone and tells of no trouble.
+fn is_no_recording(path: &Path, mime: &str) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if !matches!(kind_of(&name, mime, &[]), Kind::Video | Kind::Audio) {
+        return false;
+    }
+    let mut head = Vec::new();
+    let read = std::fs::File::open(path).and_then(|file| file.take(HEAD).read_to_end(&mut head));
+    read.is_ok() && kind_of(&name, mime, &head) == Kind::Other
 }
 
 // What is shown.
@@ -196,6 +215,8 @@ pub struct Loaded {
     /// The bytes of files picked together, or in a folder.
     pub total: Option<u64>,
     pub gone: bool,
+    /// See [`Part::Info`].
+    cannot_play: bool,
     /// The watch on the file, by the generation it reports as.
     watch: Option<(u64, FileWatch)>,
     /// The file changed, and its information is on the way again.
@@ -211,6 +232,12 @@ impl Loaded {
         changed
     }
 
+    /// Why the file does not play, where nd says nothing of it: in the words nd has for a film that
+    /// its player gave up on.
+    fn trouble(&self) -> Option<&'static str> {
+        self.cannot_play.then_some("This kind of file isn\u{2019}t supported")
+    }
+
     /// Whether the information is there and up to date.
     pub fn is_known(&self) -> bool {
         self.gone || self.info.is_some() && !self.again
@@ -222,8 +249,9 @@ impl Loaded {
             return false;
         }
         match part {
-            Part::Info(_, i) => {
+            Part::Info(_, i, cannot_play) => {
                 self.info = Some(*i);
+                self.cannot_play = cannot_play;
                 (self.gone, self.again) = (false, false);
             }
             Part::Watch(g, watch) => {
@@ -547,12 +575,16 @@ impl Preview {
         let paper = matches!(kind, Kind::Pdf | Kind::Markdown | Kind::Text | Kind::Table | Kind::Archive);
         div()
             .id("preview-contents")
+            .relative()
             .w_full()
             .h(px(height))
             .rounded(theme.radius.md)
             .overflow_hidden()
             .when(paper, |d| d.border_1().border_color(theme.border.subtle).bg(theme.surface.view))
             .child(self.view.clone())
+            .children(self.loaded.trouble().map(|why| {
+                div().absolute().left_0().right_0().bottom(theme.spacing.xl).child(quiet(why.to_owned(), theme))
+            }))
     }
 }
 
@@ -599,6 +631,7 @@ pub fn facts(item: &Item, loaded: &Loaded, today: &Today) -> Vec<String> {
     if let Some(t) = info.modified {
         out.push(format!("Modified {}", today.long(t)));
     }
+    out.extend(loaded.trouble().map(str::to_owned));
     out
 }
 
