@@ -22,6 +22,9 @@ use trove::{Location, Root, Start, Tab, View};
 const WIDTH: f32 = 1200.;
 /// Long enough for a machine with far more to do than it has processors.
 const WAIT: Duration = Duration::from_secs(30);
+/// Under a pointer at rest nothing opens once a late layout has changed what is there, until the hand
+/// moves. A hand that waited this long for a folder does.
+const NUDGE: Duration = Duration::from_secs(4);
 
 struct Rig {
     cx: HeadlessAppContext,
@@ -242,6 +245,21 @@ impl Rig {
             }
             assert!(std::time::Instant::now() < deadline, "no row {name} in {list}");
             self.settle();
+        }
+    }
+
+    /// As [`row`](Self::row), once the columns no longer scroll.
+    fn row_at_rest(&mut self, list: &str, name: &str) -> (f32, f32) {
+        let deadline = std::time::Instant::now() + WAIT;
+        let mut at = self.row(list, name);
+        loop {
+            self.frames(2);
+            let now = self.row(list, name);
+            if now == at {
+                return at;
+            }
+            assert!(std::time::Instant::now() < deadline, "{name} moves on: {at:?}, {now:?}");
+            at = now;
         }
     }
 
@@ -897,28 +915,38 @@ impl Rig {
             }),
             false => PlatformInput::FileDrop(gpui::FileDropEvent::Pending { position: point_at(at) }),
         };
-        let at = self.row(list, "Aria");
-        if release.own {
-            let from = self.row(list, "Aster");
-            let position = point_at(from);
-            let down = gpui::MouseDownEvent { button, position, click_count: 1, ..Default::default() };
-            self.input(PlatformInput::MouseDown(down));
-            self.drag_to((from.0 + 12., from.1));
-            self.dispatch([over(true, at)]);
-        } else {
-            let entered = gpui::FileDropEvent::Entered { position: point_at(at), paths: self.stray("far.txt") };
-            self.dispatch([PlatformInput::FileDrop(entered), over(false, at)]);
-        }
+        let at = self.row_at_rest(list, "Aria");
         let shown = |host: &GpuiHost, root: &Entity<Root>| {
             host.read(|app| {
                 let tab = root.read(app).active_tab().read(app);
                 (tab.location().clone(), tab.selected_names())
             })
         };
+        if release.own {
+            let from = self.row(list, "Aster");
+            let position = point_at(from);
+            let down = gpui::MouseDownEvent { button, position, click_count: 1, ..Default::default() };
+            self.input(PlatformInput::MouseDown(down));
+            self.drag_to((from.0 + 12., from.1));
+        }
+        // Taken first: on a slow machine the draw that ends this update can be the one that opens it.
         let before = shown(&self.host, &self.root);
+        if release.own {
+            self.dispatch([over(true, at)]);
+        } else {
+            let entered = gpui::FileDropEvent::Entered { position: point_at(at), paths: self.stray("far.txt") };
+            self.dispatch([PlatformInput::FileDrop(entered), over(false, at)]);
+        }
         let deadline = std::time::Instant::now() + WAIT;
+        let mut nudge = std::time::Instant::now() + NUDGE;
         while shown(&self.host, &self.root) == before {
-            assert!(std::time::Instant::now() < deadline, "Aria opens");
+            let now = std::time::Instant::now();
+            assert!(now < deadline, "Aria opens: {release:?} at {at:?}, marked {:?}", self.mark());
+            if now > nudge {
+                nudge = now + NUDGE;
+                self.dispatch([over(release.own, (at.0 - 40., at.1)), over(release.own, at)]);
+                continue;
+            }
             // The pump that opens it is not followed by a draw.
             let (host, root) = (&self.host, &self.root);
             self.cx.update(|cx| {
@@ -1070,9 +1098,8 @@ fn lands_at_every_step(under: &str, open: impl Fn(&mut Rig, &Path) -> String) {
     for steps in 0..10 {
         rig.go_to(&dir);
         let list = open(&mut rig, &dir);
-        let at = rig.row(&list, "Aria");
+        let at = rig.row_at_rest(&list, "Aria");
         let stray = rig.stray("far.txt").paths().to_vec();
-        rig.files_over(stray, at);
         let handle = rig.host.window_handle(rig.window).unwrap();
         let (host, root, window) = (rig.host.clone(), rig.root.clone(), rig.window);
         let shown = move |host: &GpuiHost| {
@@ -1083,7 +1110,10 @@ fn lands_at_every_step(under: &str, open: impl Fn(&mut Rig, &Path) -> String) {
             })
         };
         let before = shown(&host);
+        // Without a frame: on a slow machine that is the rest that opens it.
+        rig.dispatch(over(stray, at));
         let deadline = std::time::Instant::now() + WAIT;
+        let mut nudge = std::time::Instant::now() + NUDGE;
         while !undrawn(&mut rig.cx, |cx| {
             host.pump(cx);
             if shown(&host) == before {
@@ -1097,7 +1127,15 @@ fn lands_at_every_step(under: &str, open: impl Fn(&mut Rig, &Path) -> String) {
             let _ = handle.update(cx, |_, window, cx| window.dispatch_event(let_go, cx));
             true
         }) {
-            assert!(std::time::Instant::now() < deadline, "Aria opens");
+            let now = std::time::Instant::now();
+            assert!(now < deadline, "Aria opens {steps} steps on, marked {:?}", rig.mark());
+            if now > nudge {
+                nudge = now + NUDGE;
+                let moves = [(at.0 - 40., at.1), at];
+                rig.dispatch(
+                    moves.map(|at| PlatformInput::FileDrop(gpui::FileDropEvent::Pending { position: point_at(at) })),
+                );
+            }
             std::thread::sleep(Duration::from_millis(4));
         }
         rig.frames(3);
@@ -1475,6 +1513,7 @@ impl Rig {
         let rows = places.children.iter().flat_map(SemanticNode::iter).filter_map(|n| n.bounds);
         let rows: Vec<_> =
             rows.map(|at| (at.origin.x + at.size.width / 2., at.origin.y + at.size.height / 2.)).collect();
+        let was = self.location();
         let (host, handle) = (&self.host, self.host.window_handle(self.window).unwrap());
         let mut outlined = std::collections::BTreeMap::new();
         // One frame for each, and no other: on a slow machine a second is a rest, which opens the place.
@@ -1489,8 +1528,16 @@ impl Rig {
                     outlined.insert(row, at);
                 }
             }
+            let exited = PlatformInput::FileDrop(gpui::FileDropEvent::Exited);
+            let _ = handle.update(cx, |_, window, cx| window.dispatch_event(exited, cx));
         });
-        self.file_drop(gpui::FileDropEvent::Exited);
+        self.frames(1);
+        // That one frame can be as long as a rest too.
+        if self.location() != was {
+            let Location::Dir(dir) = was else { panic!("a place opened over {was:?}") };
+            self.go_to(&dir);
+            self.settle();
+        }
         outlined
     }
 

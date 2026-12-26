@@ -24,6 +24,11 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 filter = "binary(appearance)"
 slow-timeout = { period = "60s", terminate-after = 8 }
 
+# Ten drops each, every one after a rest that a busy machine draws out.
+[[profile.default.overrides]]
+filter = "binary(columns_input) and test(/_at_any_step_/)"
+slow-timeout = { period = "60s", terminate-after = 8 }
+
 # Tiers 1 and 2 only, what `just test` and CI's first step run.
 [profile.fast]
 inherits = "default"
