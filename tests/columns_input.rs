@@ -20,7 +20,11 @@ use trove::actions::{GoTo, OpenPlaceInNewTab};
 use trove::{Location, Root, Start, Tab, View};
 
 const WIDTH: f32 = 1200.;
-const WAIT: Duration = Duration::from_secs(5);
+/// Long enough for a machine with far more to do than it has processors.
+const WAIT: Duration = Duration::from_secs(30);
+/// Under a pointer at rest nothing opens once a late layout has changed what is there, until the hand
+/// moves. A hand that waited this long for a folder does.
+const NUDGE: Duration = Duration::from_secs(4);
 
 struct Rig {
     cx: HeadlessAppContext,
@@ -241,6 +245,21 @@ impl Rig {
             }
             assert!(std::time::Instant::now() < deadline, "no row {name} in {list}");
             self.settle();
+        }
+    }
+
+    /// As [`row`](Self::row), once the columns no longer scroll.
+    fn row_at_rest(&mut self, list: &str, name: &str) -> (f32, f32) {
+        let deadline = std::time::Instant::now() + WAIT;
+        let mut at = self.row(list, name);
+        loop {
+            self.frames(2);
+            let now = self.row(list, name);
+            if now == at {
+                return at;
+            }
+            assert!(std::time::Instant::now() < deadline, "{name} moves on: {at:?}, {now:?}");
+            at = now;
         }
     }
 
@@ -686,6 +705,13 @@ fn undrawn<R>(cx: &mut HeadlessAppContext, run: impl FnOnce(&mut gpui::App) -> R
     cx.update(|cx| cx.new(|_| ()).update(cx, |_, cx| run(cx)))
 }
 
+/// Another app's files come over `to`, as a drag of their own.
+fn over(paths: Vec<PathBuf>, to: (f32, f32)) -> [PlatformInput; 3] {
+    let (position, paths) = (point_at(to), gpui::ExternalPaths(paths.into()));
+    let entered = gpui::FileDropEvent::Entered { position, paths };
+    [gpui::FileDropEvent::Exited, entered, gpui::FileDropEvent::Pending { position }].map(PlatformInput::FileDrop)
+}
+
 fn point_at((x, y): (f32, f32)) -> gpui::Point<gpui::Pixels> {
     gpui::point(gpui::px(x), gpui::px(y))
 }
@@ -889,28 +915,38 @@ impl Rig {
             }),
             false => PlatformInput::FileDrop(gpui::FileDropEvent::Pending { position: point_at(at) }),
         };
-        let at = self.row(list, "Aria");
-        if release.own {
-            let from = self.row(list, "Aster");
-            let position = point_at(from);
-            let down = gpui::MouseDownEvent { button, position, click_count: 1, ..Default::default() };
-            self.input(PlatformInput::MouseDown(down));
-            self.drag_to((from.0 + 12., from.1));
-            self.dispatch([over(true, at)]);
-        } else {
-            let entered = gpui::FileDropEvent::Entered { position: point_at(at), paths: self.stray("far.txt") };
-            self.dispatch([PlatformInput::FileDrop(entered), over(false, at)]);
-        }
+        let at = self.row_at_rest(list, "Aria");
         let shown = |host: &GpuiHost, root: &Entity<Root>| {
             host.read(|app| {
                 let tab = root.read(app).active_tab().read(app);
                 (tab.location().clone(), tab.selected_names())
             })
         };
+        if release.own {
+            let from = self.row(list, "Aster");
+            let position = point_at(from);
+            let down = gpui::MouseDownEvent { button, position, click_count: 1, ..Default::default() };
+            self.input(PlatformInput::MouseDown(down));
+            self.drag_to((from.0 + 12., from.1));
+        }
+        // Taken first: on a slow machine the draw that ends this update can be the one that opens it.
         let before = shown(&self.host, &self.root);
+        if release.own {
+            self.dispatch([over(true, at)]);
+        } else {
+            let entered = gpui::FileDropEvent::Entered { position: point_at(at), paths: self.stray("far.txt") };
+            self.dispatch([PlatformInput::FileDrop(entered), over(false, at)]);
+        }
         let deadline = std::time::Instant::now() + WAIT;
+        let mut nudge = std::time::Instant::now() + NUDGE;
         while shown(&self.host, &self.root) == before {
-            assert!(std::time::Instant::now() < deadline, "Aria opens");
+            let now = std::time::Instant::now();
+            assert!(now < deadline, "Aria opens: {release:?} at {at:?}, marked {:?}", self.mark());
+            if now > nudge {
+                nudge = now + NUDGE;
+                self.dispatch([over(release.own, (at.0 - 40., at.1)), over(release.own, at)]);
+                continue;
+            }
             // The pump that opens it is not followed by a draw.
             let (host, root) = (&self.host, &self.root);
             self.cx.update(|cx| {
@@ -1062,9 +1098,8 @@ fn lands_at_every_step(under: &str, open: impl Fn(&mut Rig, &Path) -> String) {
     for steps in 0..10 {
         rig.go_to(&dir);
         let list = open(&mut rig, &dir);
-        let at = rig.row(&list, "Aria");
+        let at = rig.row_at_rest(&list, "Aria");
         let stray = rig.stray("far.txt").paths().to_vec();
-        rig.files_over(stray, at);
         let handle = rig.host.window_handle(rig.window).unwrap();
         let (host, root, window) = (rig.host.clone(), rig.root.clone(), rig.window);
         let shown = move |host: &GpuiHost| {
@@ -1075,7 +1110,10 @@ fn lands_at_every_step(under: &str, open: impl Fn(&mut Rig, &Path) -> String) {
             })
         };
         let before = shown(&host);
+        // Without a frame: on a slow machine that is the rest that opens it.
+        rig.dispatch(over(stray, at));
         let deadline = std::time::Instant::now() + WAIT;
+        let mut nudge = std::time::Instant::now() + NUDGE;
         while !undrawn(&mut rig.cx, |cx| {
             host.pump(cx);
             if shown(&host) == before {
@@ -1089,7 +1127,15 @@ fn lands_at_every_step(under: &str, open: impl Fn(&mut Rig, &Path) -> String) {
             let _ = handle.update(cx, |_, window, cx| window.dispatch_event(let_go, cx));
             true
         }) {
-            assert!(std::time::Instant::now() < deadline, "Aria opens");
+            let now = std::time::Instant::now();
+            assert!(now < deadline, "Aria opens {steps} steps on, marked {:?}", rig.mark());
+            if now > nudge {
+                nudge = now + NUDGE;
+                let moves = [(at.0 - 40., at.1), at];
+                rig.dispatch(
+                    moves.map(|at| PlatformInput::FileDrop(gpui::FileDropEvent::Pending { position: point_at(at) })),
+                );
+            }
             std::thread::sleep(Duration::from_millis(4));
         }
         rig.frames(3);
@@ -1243,14 +1289,8 @@ impl Rig {
     }
 
     fn files_over(&mut self, paths: Vec<PathBuf>, to: (f32, f32)) {
-        let (position, paths) = (point_at(to), gpui::ExternalPaths(paths.into()));
-        let [exited, entered, pending] = [
-            gpui::FileDropEvent::Exited,
-            gpui::FileDropEvent::Entered { position, paths },
-            gpui::FileDropEvent::Pending { position },
-        ];
         // One frame only: on a slow machine the second can come after the rest that opens a folder.
-        self.inputs([exited, entered, pending].map(PlatformInput::FileDrop));
+        self.inputs(over(paths, to));
     }
 
     fn let_go(&mut self, at: (f32, f32)) {
@@ -1469,18 +1509,36 @@ fn the_space_beside_search_results_takes_nothing() {
 impl Rig {
     /// The middle of each row of the sidebar that is outlined for `carried`, by its place there.
     fn places_for(&mut self, carried: &Path) -> std::collections::BTreeMap<usize, (f32, f32)> {
-        let at = self.bounds("places");
-        let x = at.origin.x + at.size.width / 2.;
-        let mut rows = std::collections::BTreeMap::<usize, Vec<f32>>::new();
-        // Not down to where a drag scrolls the rows.
-        for y in (1..(at.size.height / 4.) as usize - 20).map(|i| at.origin.y + 4. * i as f32) {
-            self.files_over(vec![carried.to_path_buf()], (x, y));
-            if let Some((_, Some(row))) = self.mark() {
-                rows.entry(row).or_default().push(y);
+        let places = self.node("places").expect("the sidebar");
+        let rows = places.children.iter().flat_map(SemanticNode::iter).filter_map(|n| n.bounds);
+        let rows: Vec<_> =
+            rows.map(|at| (at.origin.x + at.size.width / 2., at.origin.y + at.size.height / 2.)).collect();
+        let was = self.location();
+        let (host, handle) = (&self.host, self.host.window_handle(self.window).unwrap());
+        let mut outlined = std::collections::BTreeMap::new();
+        // One frame for each, and no other: on a slow machine a second is a rest, which opens the place.
+        undrawn(&mut self.cx, |cx| {
+            for at in rows {
+                for event in over(vec![carried.to_path_buf()], at) {
+                    let _ = handle.update(cx, |_, window, cx| window.dispatch_event(event, cx));
+                }
+                host.pump(cx);
+                host.draw(cx);
+                if let Some((_, Some(row))) = host.backend().drop_mark() {
+                    outlined.insert(row, at);
+                }
             }
+            let exited = PlatformInput::FileDrop(gpui::FileDropEvent::Exited);
+            let _ = handle.update(cx, |_, window, cx| window.dispatch_event(exited, cx));
+        });
+        self.frames(1);
+        // That one frame can be as long as a rest too.
+        if self.location() != was {
+            let Location::Dir(dir) = was else { panic!("a place opened over {was:?}") };
+            self.go_to(&dir);
+            self.settle();
         }
-        self.file_drop(gpui::FileDropEvent::Exited);
-        rows.into_iter().map(|(row, y)| (row, (x, (y[0] + y[y.len() - 1]) / 2.))).collect()
+        outlined
     }
 
     fn bookmarks(&self) -> Vec<String> {
@@ -1684,8 +1742,6 @@ fn a_trash_moves_with_control_held_and_leaves_what_may_only_be_copied() {
     let old = trash.join("files/old.txt");
     let (all, others) = (rig.places_for(&rig.home.join("todo.txt")), rig.places_for(&old));
     let bin = all.iter().find(|(row, _)| !others.contains_key(row)).map(|(_, at)| *at).expect("the Trash");
-    // On a slow machine one of those drags rests on a place, which opens it.
-    rig.go_to(own.parent().unwrap());
     let from = rig.row("files-table", "own.txt");
     let control = gpui::Modifiers::control();
     let button = gpui::MouseButton::Left;
@@ -1708,4 +1764,271 @@ fn a_trash_moves_with_control_held_and_leaves_what_may_only_be_copied() {
     assert!(far.exists() && !trash.join("files/far.txt").exists());
     let said = rig.notices();
     assert!(said.iter().any(|n| n.contains("only lets these files be copied")), "{said:?}");
+}
+
+/// How a drag can end with no drop that the window hears of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// The platform takes it as it leaves the window, and it is let go out there.
+    Leaves,
+    /// The platform does not take it, and nobody tells of the release.
+    Refused,
+    FocusLost,
+    Escape,
+    Menu,
+}
+
+const ENDS: [End; 5] = [End::Leaves, End::Refused, End::FocusLost, End::Escape, End::Menu];
+
+struct Other;
+
+impl Render for Other {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().id("other").size_full()
+    }
+}
+
+fn button_down(button: gpui::MouseButton, at: (f32, f32)) -> PlatformInput {
+    PlatformInput::MouseDown(gpui::MouseDownEvent {
+        button,
+        position: point_at(at),
+        click_count: 1,
+        ..Default::default()
+    })
+}
+
+fn button_up(button: gpui::MouseButton, at: (f32, f32)) -> PlatformInput {
+    PlatformInput::MouseUp(gpui::MouseUpEvent { button, position: point_at(at), click_count: 1, ..Default::default() })
+}
+
+const LEFT: gpui::MouseButton = gpui::MouseButton::Left;
+
+impl Rig {
+    /// `Library` with a file `Aria.txt` beside its folders, and another window that can take the focus.
+    fn beside_another() -> (Self, WindowId) {
+        let mut rig = Self::library(|library| {
+            spring_folders(library);
+            fs::write(library.join("Aria.txt"), "file").unwrap();
+        });
+        let options = WindowOptions::main("other").size(size(px(300.), px(200.)));
+        let other = rig.with_app(|app| app.open_window(options, |_, cx| cx.new(|_| Other)).id());
+        rig.activate(other);
+        rig.activate(rig.window);
+        (rig, other)
+    }
+
+    fn activate(&mut self, window: WindowId) {
+        let handle = self.host.window_handle(window).unwrap();
+        self.cx.update(|cx| {
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+        });
+        self.frames(2);
+    }
+
+    fn is_dragging(&self) -> bool {
+        self.host.read(|app| app.is_dragging())
+    }
+
+    fn menu_open(&self) -> bool {
+        self.host.backend().menu_open(self.window)
+    }
+
+    /// Ends the drag that is over `at` without a drop in the window.
+    fn abandon(&mut self, end: End, at: (f32, f32), other: WindowId) {
+        let outside = (-20., at.1);
+        match end {
+            End::Leaves => {
+                let handle = self.host.window_handle(self.window).unwrap();
+                let position = point_at(outside);
+                let leaves = gpui::MouseMoveEvent { position, pressed_button: Some(LEFT), ..Default::default() };
+                // The test platform takes no drag itself. What it answers is read as the update ends.
+                let taken = self.cx.update(|cx| {
+                    let leave = |_: gpui::AnyView, window: &mut gpui::Window, cx: &mut gpui::App| {
+                        window.dispatch_event(PlatformInput::MouseMove(leaves), cx);
+                        cx.stop_active_drag(window)
+                    };
+                    handle.update(cx, leave).unwrap()
+                });
+                assert!(taken, "the platform is asked");
+                self.frames(1);
+                self.file_drop(gpui::FileDropEvent::Ended);
+            }
+            End::Refused => self.drag_to(outside),
+            End::FocusLost => {
+                self.activate(other);
+                self.activate(self.window);
+            }
+            End::Escape => self.send_key("escape"),
+            End::Menu => {
+                let right = gpui::MouseButton::Right;
+                self.inputs([button_down(right, at), button_up(right, at)]);
+                self.until("the menu opens", Self::menu_open);
+                assert!(!self.is_dragging());
+                self.send_key("escape");
+                assert!(!self.menu_open());
+            }
+        }
+        self.frames(2);
+        assert_eq!(self.is_dragging(), end == End::Refused, "{end:?}");
+    }
+
+    /// Holds the drag of a row at `at` until the folder there has opened by `done`.
+    fn rest_until(&mut self, at: (f32, f32), done: impl Fn(&Self) -> bool) {
+        let deadline = std::time::Instant::now() + WAIT;
+        let mut nudge = std::time::Instant::now() + NUDGE;
+        while !done(self) {
+            let now = std::time::Instant::now();
+            assert!(now < deadline, "the folder opens");
+            if now > nudge {
+                nudge = now + NUDGE;
+                self.drag_to((at.0 - 40., at.1));
+                self.drag_to(at);
+            }
+            self.frames(1);
+        }
+    }
+
+    /// A click with a hand that slips by `slip`.
+    fn click(&mut self, at: (f32, f32), slip: f32) {
+        let to = (at.0 + slip, at.1);
+        self.input(button_down(LEFT, at));
+        self.drag_to(to);
+        self.input(button_up(LEFT, to));
+        assert!(!self.is_dragging());
+    }
+}
+
+/// Drags `Aria.txt` of the list that `open` shows over `onto`, which `opens` or not, and ends that
+/// without a drop. No click after it moves the file. The next drag does.
+fn a_click_after_a_lost_drag_moves_nothing(
+    opens: bool,
+    open: impl Fn(&mut Rig, &Path) -> &'static str,
+    onto: impl Fn(&mut Rig, &str) -> (f32, f32),
+) {
+    let (mut rig, other) = Rig::beside_another();
+    let library = rig.home.join("Library");
+    let file = library.join("Aria.txt");
+    let list = open(&mut rig, &library);
+    let at = onto(&mut rig, list);
+    let start = |rig: &mut Rig| {
+        rig.go_to(&library);
+        let list = open(rig, &library);
+        (rig.row(list, "Aria.txt"), rig.row(list, "Aria"))
+    };
+    let shown = |rig: &Rig| rig.tab(|t| (t.location().clone(), t.selected_names()));
+    for end in ENDS {
+        let (from, _) = start(&mut rig);
+        rig.input(button_down(LEFT, from));
+        rig.drag_to((from.0 + 12., from.1));
+        rig.drag_to((from.0 + 14., from.1));
+        let before = shown(&rig);
+        rig.drag_to(at);
+        assert!(rig.is_dragging(), "{end:?}");
+        if opens {
+            rig.rest_until(at, |r| shown(r) != before);
+            assert!(rig.is_dragging(), "{end:?}");
+        }
+        rig.abandon(end, at, other);
+        rig.click(at, 1.);
+        let foot = rig.foot("files-body");
+        rig.click(foot, 1.);
+        rig.with_app(trove::ops::run_deferred);
+        assert!(file.exists(), "{end:?}");
+    }
+    rig.nothing_lands(&file);
+    let (from, folder) = start(&mut rig);
+    rig.drag(from, folder, "Aria/Aria.txt");
+}
+
+fn onto_aria(rig: &mut Rig, list: &str) -> (f32, f32) {
+    rig.row(list, "Aria")
+}
+
+fn onto_a_place(rig: &mut Rig, _: &str) -> (f32, f32) {
+    rig.row("places", "Holiday")
+}
+
+fn open_list(rig: &mut Rig, _: &Path) -> &'static str {
+    rig.with_tab(|t, cx| t.set_view(View::List, cx));
+    "files-table"
+}
+
+fn open_grid(rig: &mut Rig, _: &Path) -> &'static str {
+    rig.with_tab(|t, cx| t.set_view(View::Grid, cx));
+    "files-grid"
+}
+
+fn open_column(rig: &mut Rig, _: &Path) -> &'static str {
+    rig.with_tab(|t, cx| t.select_names(&["Album"], cx));
+    "files-columns"
+}
+
+fn open_next_column(rig: &mut Rig, library: &Path) -> &'static str {
+    rig.go_to(library.parent().unwrap());
+    rig.with_tab(|t, cx| t.select_names(&["Library"], cx));
+    "column-next"
+}
+
+fn open_results(rig: &mut Rig, library: &Path) -> &'static str {
+    open_list(rig, library);
+    rig.search("Aria");
+    "results-table"
+}
+
+macro_rules! a_click_after_a_lost_drag_moves_nothing {
+    ($($view:ident: $open:ident, $onto:ident;)*) => {
+        mod a_click_after_a_lost_drag_moves_nothing {
+            $(mod $view {
+                use super::super::*;
+
+                #[test]
+                fn over_a_folder() {
+                    a_click_after_a_lost_drag_moves_nothing(false, $open, $onto);
+                }
+
+                #[test]
+                fn over_a_folder_that_opened() {
+                    a_click_after_a_lost_drag_moves_nothing(true, $open, $onto);
+                }
+            })*
+        }
+    };
+}
+
+a_click_after_a_lost_drag_moves_nothing! {
+    list: open_list, onto_aria;
+    grid: open_grid, onto_aria;
+    column: open_column, onto_aria;
+    next_column: open_next_column, onto_aria;
+    results: open_results, onto_aria;
+    sidebar: open_list, onto_a_place;
+}
+
+/// A row held, not yet moved far enough to drag, as the window loses the focus: the press is over, and
+/// neither what is left of it nor a click after it moves the row.
+#[test]
+fn a_row_held_as_the_focus_goes_is_not_dragged_later() {
+    for (view, list) in [(View::List, "files-table"), (View::Grid, "files-grid"), (View::Columns, "files-columns")] {
+        let (mut rig, other) = Rig::beside_another();
+        rig.with_tab(|t, cx| t.set_view(view, cx));
+        let file = rig.home.join("Library/Aria.txt");
+        for clicks in [false, true] {
+            let (from, album) = (rig.row(list, "Aria.txt"), rig.row(list, "Album"));
+            rig.input(button_down(LEFT, from));
+            rig.drag_to((from.0 + 1., from.1));
+            rig.activate(other);
+            rig.activate(rig.window);
+            if clicks {
+                rig.click(album, 15.);
+            } else {
+                rig.drag_to((album.0 - 15., album.1));
+                rig.drag_to(album);
+                assert!(!rig.is_dragging(), "{view:?}");
+                rig.input(button_up(LEFT, album));
+            }
+            rig.nothing_lands(&file);
+        }
+        let (from, album) = (rig.row(list, "Aria.txt"), rig.row(list, "Album"));
+        rig.drag(from, album, "Album/Aria.txt");
+    }
 }

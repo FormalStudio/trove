@@ -723,7 +723,7 @@ impl Root {
             .on_drop_files(move |e, files, window, cx| {
                 let tab = e.slot.as_ref().and_then(|s| folders.get(&tab_id(s.on.as_ref()?)?).cloned());
                 if let Some(dest) = tab {
-                    DropOnto::send(files, (e.action, e.modifiers), dest, window, cx);
+                    DropOnto::send(files, (&e.item, e.action, e.modifiers), dest, window, cx);
                 }
             })
     }

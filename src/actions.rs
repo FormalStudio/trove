@@ -204,15 +204,16 @@ pub fn place_named(name: &str) -> PathBuf {
 
 impl DropOnto {
     /// Puts `files` in `dest` once they are known. `dest` is what they were dropped on, whatever the
-    /// window shows by then. `agreed` and `keys` are the drop's own.
+    /// window shows by then. `item`, `agreed` and `keys` are the drop's own.
     pub fn send(
         files: &DropFiles,
-        (agreed, keys): (Option<DropAction>, KeyModifiers),
+        (item, agreed, keys): (&DragItem, Option<DropAction>, KeyModifiers),
         dest: PathBuf,
         window: &mut Window,
         cx: &mut App,
     ) {
-        if agreed == Some(DropAction::Copy) && drop_does(&dest) == Some(DropAction::Move) {
+        let from_outside = item.kind != DRAG_FILES;
+        if from_outside && agreed == Some(DropAction::Copy) && drop_does(&dest) == Some(DropAction::Move) {
             let why = "The other app only lets these files be copied, so they were not moved to Trash";
             crate::ops::notify(cx, window.id(), why.to_owned());
             return;

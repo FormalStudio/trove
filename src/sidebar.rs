@@ -230,7 +230,7 @@ impl Sidebar {
         let Some(slot) = &e.slot else { return };
         if let Some(on) = &slot.on {
             if let Some(Location::Dir(dest)) = Self::location_of(on) {
-                DropOnto::send(files, (e.action, e.modifiers), dest, window, cx);
+                DropOnto::send(files, (&e.item, e.action, e.modifiers), dest, window, cx);
             }
             return;
         }

@@ -2359,7 +2359,7 @@ pub(crate) fn drags_files(
                 None => e.destination.as_deref().map(place_named),
             };
             if let Some(dest) = dest {
-                DropOnto::send(files, (e.action, e.modifiers), dest, window, cx);
+                DropOnto::send(files, (&e.item, e.action, e.modifiers), dest, window, cx);
             }
         })
         .on_spring_load(on_spring)
@@ -2376,7 +2376,7 @@ pub(crate) fn takes_files(element: Div, dir: PathBuf) -> Div {
         .refuses_drops(move |item| refuses(item, &dir))
         .on_drop_files(|e, files, window, cx| {
             if let Some(dest) = e.destination.as_deref().map(place_named) {
-                DropOnto::send(files, (e.action, e.modifiers), dest, window, cx);
+                DropOnto::send(files, (&e.item, e.action, e.modifiers), dest, window, cx);
             }
         })
 }

@@ -383,8 +383,8 @@ pub enum Transfer {
 }
 
 impl Transfer {
-    /// What a drop does: what the app the files come from `agreed` to, and for a drag of this app's
-    /// own what the keys ask, Control or Alt a copy. Shift moves whatever the file systems.
+    /// What a drop does: a copy where that is `agreed`, or where the platform does not say and Control
+    /// or Alt is held. Shift moves whatever the file systems.
     pub fn of_drop(agreed: Option<DropAction>, keys: KeyModifiers) -> Self {
         let copies = match agreed {
             Some(agreed) => agreed == DropAction::Copy,
