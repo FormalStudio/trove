@@ -118,10 +118,10 @@ starts, so log out and back in (or `systemctl --user restart xdg-desktop-portal`
 
 ### As the desktop's file preview
 
-`trove --preview` is Quick Look for other apps: a D-Bus service, `org.dwerg.FilePreview`, that
-shows an app's files in one window over the app and ends 30 seconds after the last was closed.
-An app built with NativeDesktop calls it with `nd::system::quick_look`. Install its service file
-as the two above:
+`trove --preview` is Quick Look for Trove and every other app: a D-Bus service,
+`org.dwerg.FilePreview`, that shows an app's files in one window over the app and ends 30 seconds
+after the last was closed. An app built with NativeDesktop calls it with `nd::system::quick_look`.
+Without the service file Trove opens a simpler preview of its own. Install it as the two above:
 
 ```sh
 sed "s|/usr/bin/trove|$HOME/.local/bin/trove|" packaging/linux/org.dwerg.FilePreview.service \

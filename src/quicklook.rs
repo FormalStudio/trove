@@ -1,13 +1,15 @@
-//! Space opens a window on the selection, or macOS's Quick Look panel. The original tab still owns
-//! the selection, so either window can move it while the preview is open. `trove --preview` opens
-//! the same window on the files of another app.
+//! Space shows the selection in the system's preview: macOS's Quick Look panel, and on Linux the
+//! desktop's viewer. Elsewhere it opens a window here. The original tab still owns the selection,
+//! so either window can move it while the preview is open. The viewer is `trove --preview`, which
+//! opens the same window on the files of another app, Trove's own windows among them.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use nd::core::WindowId;
 use nd::prelude::*;
@@ -32,6 +34,30 @@ enum Source {
         over: Option<ForeignParent>,
         token: Option<String>,
     },
+    /// The desktop's viewer has them.
+    Desktop {
+        shown: Shown,
+        _watch: Subscription,
+        _told: Subscription,
+    },
+}
+
+/// What the desktop's viewer was given of a tab.
+#[derive(Clone)]
+struct Shown {
+    tab: WeakEntity<Tab>,
+    files: Vec<PathBuf>,
+    index: usize,
+    /// Several were selected, and the arrows step through those alone.
+    is_picked: bool,
+}
+
+/// The most files that the viewer is given of a folder, those around the current one.
+const MOST: usize = 10_000;
+
+thread_local! {
+    /// Whose files the desktop's viewer has: it shows those of one window at a time.
+    static SHOWS: Cell<Option<EntityId>> = const { Cell::new(None) };
 }
 
 /// What the user did in the window on another app's files.
@@ -41,6 +67,8 @@ pub enum Told {
     Arrow(Arrow),
     Opened,
     Closed,
+    /// The file is no longer there.
+    Gone,
 }
 
 /// What another app's file is, seen before anything of it is read.
@@ -49,6 +77,25 @@ struct Seen {
     is_dir: bool,
     /// Shown only when the user asks, for its size and where it is.
     is_heavy: bool,
+    /// The user asked.
+    is_wanted: bool,
+    /// What tells another state of the file from this one.
+    stamp: Option<(SystemTime, u64)>,
+}
+
+impl Seen {
+    fn is_held_back(&self) -> bool {
+        self.is_heavy && !self.is_wanted
+    }
+}
+
+/// Why a file is looked at again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Again {
+    /// It is the current one now, and was read when it was not.
+    Current,
+    /// It changed on screen.
+    Changed,
 }
 
 /// The most of a file that is read unasked, here and from another machine.
@@ -64,12 +111,17 @@ const LOAD: &str = "load";
 type OnTold = Rc<dyn Fn(Told, &mut App)>;
 
 pub struct QuickLook {
+    me: EntityId,
     source: Option<Source>,
     on_told: Option<OnTold>,
     /// The other app's files as far as they were looked at.
     seen: HashMap<PathBuf, Seen>,
     /// [`Event::Close`]s still to come of windows closed here.
     closing: usize,
+    /// Counts the previews, so that a file that took its time to open closes no later one.
+    turn: u64,
+    /// The file that is being opened.
+    opening: Option<PathBuf>,
     walk: Option<Arc<AtomicBool>>,
     /// The items stepped through when several were selected; empty to step through the folder.
     picked: Vec<Item>,
@@ -99,10 +151,13 @@ impl QuickLook {
             });
         });
         Self {
+            me: cx.entity_id(),
             source: None,
             on_told: None,
             seen: HashMap::new(),
             closing: 0,
+            turn: 0,
+            opening: None,
             walk: None,
             picked: Vec::new(),
             index: 0,
@@ -116,7 +171,15 @@ impl QuickLook {
     }
 
     pub fn is_open(&self) -> bool {
-        self.source.is_some()
+        match &self.source {
+            Some(Source::Desktop { .. }) => self.is_shown_there(),
+            source => source.is_some(),
+        }
+    }
+
+    /// Whether the desktop's viewer still has this one's files.
+    fn is_shown_there(&self) -> bool {
+        SHOWS.get() == Some(self.me)
     }
 
     pub fn on_told(&mut self, handler: impl Fn(Told, &mut App) + 'static) {
@@ -132,7 +195,7 @@ impl QuickLook {
     fn tab(&self) -> Option<Entity<Tab>> {
         match self.source.as_ref()? {
             Source::Tab { tab, .. } => tab.upgrade(),
-            Source::App { .. } => None,
+            Source::App { .. } | Source::Desktop { .. } => None,
         }
     }
 
@@ -157,8 +220,67 @@ impl QuickLook {
             self.close(cx);
             return;
         }
-        if !in_panel(tab, window, cx) {
+        if !in_panel(tab, window, cx) && !self.show_in_viewer(tab, cx) {
             self.show(tab, cx);
+        }
+    }
+
+    /// Hands the selection to the desktop's viewer. False where there is none.
+    fn show_in_viewer(&mut self, tab: &Entity<Tab>, cx: &mut Context<Self>) -> bool {
+        // nd-allow(cfg-target-os): nd reaches a viewer on Linux alone; macOS has its panel.
+        if !cfg!(target_os = "linux") || !crate::pump::live() {
+            return false;
+        }
+        let Some(shown) = shown_of(tab, cx) else { return true };
+        if !hand_to_viewer(&shown, cx) {
+            return false;
+        }
+        SHOWS.set(Some(self.me));
+        let watch = cx.observe(tab, |this, tab, cx| this.tab_changed(&tab, cx));
+        let me = cx.weak_entity();
+        let told = nd::system::on_quick_look(cx, move |event, cx| {
+            let _ = me.update(cx, |this, cx| this.viewer_told(&event, cx));
+        });
+        self.source = Some(Source::Desktop { shown, _watch: watch, _told: told });
+        true
+    }
+
+    /// The viewer goes along with the selection, and with the folder's files.
+    fn tab_changed(&mut self, tab: &Entity<Tab>, cx: &mut Context<Self>) {
+        let is_shown_there = self.is_shown_there();
+        let Some(Source::Desktop { shown, .. }) = &mut self.source else { return };
+        if !is_shown_there {
+            self.source = None;
+            return;
+        }
+        let Some(now) = shown_of(tab, cx) else { return self.close(cx) };
+        // The place among several picked ones is the viewer's alone.
+        let is_same = now.files == shown.files && (now.index == shown.index || now.is_picked && shown.is_picked);
+        if !is_same {
+            *shown = now.clone();
+            hand_to_viewer(&now, cx);
+        }
+    }
+
+    fn viewer_told(&mut self, event: &nd::system::QuickLookEvent, cx: &mut Context<Self>) {
+        let is_shown_there = self.is_shown_there();
+        let Some(Source::Desktop { shown, .. }) = &mut self.source else { return };
+        if !is_shown_there {
+            self.source = None;
+            return;
+        }
+        match event {
+            nd::system::QuickLookEvent::Moved { index } => {
+                shown.index = *index;
+                let path = shown.files.get(*index).filter(|_| !shown.is_picked).cloned();
+                if let (Some(path), Some(tab)) = (path, shown.tab.upgrade()) {
+                    tab.update(cx, |t, cx| t.select_path(&path, cx));
+                }
+            }
+            nd::system::QuickLookEvent::Closed => {
+                self.source = None;
+                SHOWS.set(None);
+            }
         }
     }
 
@@ -194,10 +316,16 @@ impl QuickLook {
         asks: bool,
         cx: &mut Context<Self>,
     ) {
-        self.seen.clear();
         self.source = Some(Source::App { over, token });
         self.view.update(cx, |v, _| v.set_arrows_ask(asks));
-        self.follow(paths.into_iter().map(|path| Item::of(path, false, None)).collect(), index, cx);
+        let is_dir = |path: &Path| self.seen.get(path).is_some_and(|s| s.is_dir);
+        let items: Vec<Item> = paths.into_iter().map(|p| Item::of(p.clone(), is_dir(&p), None)).collect();
+        let is_same = self.item.as_ref() == items.get(index);
+        self.follow(items, index, cx);
+        if is_same {
+            // Others are beside it now.
+            self.refresh(cx);
+        }
         // Later than this it opens without the size: a file on a dead mount never tells.
         if crate::pump::live() {
             let wait = || std::thread::sleep(FIRST_LOOK);
@@ -232,7 +360,13 @@ impl QuickLook {
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        if self.is_open() {
+        if matches!(self.source, Some(Source::Desktop { .. })) {
+            self.source = None;
+            if self.is_shown_there() {
+                SHOWS.set(None);
+                nd::system::close_quick_look();
+            }
+        } else if self.is_open() {
             self.dismiss(cx);
             self.closing += 1;
             self.view.update(cx, |v, cx| v.close(cx));
@@ -240,6 +374,7 @@ impl QuickLook {
     }
 
     fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.turn += 1;
         self.source = None;
         self.seen.clear();
         self.picked.clear();
@@ -270,6 +405,9 @@ impl QuickLook {
         }
         self.item = item;
         self.refresh(cx);
+        if let Some(path) = self.item.as_ref().map(|i| i.path.clone()).filter(|p| self.seen.contains_key(p)) {
+            self.look_again(path, Again::Current, cx);
+        }
         cx.notify();
     }
 
@@ -278,9 +416,9 @@ impl QuickLook {
             Event::Current(id) => self.stepped(id, cx),
             Event::Action { action, .. } if action == OPEN => self.open_item(cx),
             Event::Action { item, action } if action == LOAD => {
-                let path = Path::new(item.as_ref());
-                if let Some(seen) = self.seen.get_mut(path) {
-                    seen.is_heavy = false;
+                let path = self.around.iter().map(|i| &i.path).find(|p| preview::id_of(p) == **item);
+                if let Some(seen) = path.and_then(|p| self.seen.get_mut(p)) {
+                    seen.is_wanted = true;
                 }
                 self.refresh(cx);
             }
@@ -301,7 +439,7 @@ impl QuickLook {
             return;
         }
         let (Some(was), Some(now)) =
-            (self.item.as_ref().and_then(at), self.around.iter().position(|i| i.path.to_string_lossy() == id))
+            (self.item.as_ref().and_then(at), self.around.iter().position(|i| preview::id_of(&i.path) == id))
         else {
             return;
         };
@@ -362,7 +500,7 @@ impl QuickLook {
                 if matches!(self.source, Some(Source::App { .. })) {
                     match self.seen.get(&i.path) {
                         None => out.content = Content::Loading(None),
-                        Some(seen) if seen.is_heavy => out.content = Content::Absent,
+                        Some(seen) if seen.is_held_back() => out.content = Content::Absent,
                         Some(_) => {}
                     }
                 }
@@ -370,12 +508,12 @@ impl QuickLook {
             })
             .collect();
         let app = self.loaded.app.clone().flatten().filter(|_| !item.is_dir);
-        let is_heavy = self.seen.get(&item.path).is_some_and(|s| s.is_heavy);
-        let load = is_heavy.then(|| ItemAction::new(LOAD, "Load Preview").any_state());
+        let is_held_back = self.seen.get(&item.path).is_some_and(Seen::is_held_back);
+        let load = is_held_back.then(|| ItemAction::new(LOAD, "Load Preview").any_state());
         let actions: Vec<_> = load.into_iter().chain([ItemAction::open(app.as_deref()).any_state()]).collect();
         self.view.update(cx, |v, cx| {
             v.set_items(items, cx);
-            v.show(&item.path.to_string_lossy(), cx);
+            v.show(&preview::id_of(&item.path), cx);
             v.set_place(place, cx);
             v.set_actions(actions, cx);
         });
@@ -396,6 +534,35 @@ impl QuickLook {
                 move || look_at(&of),
                 move |this, seen, cx| this.saw(path, seen, cx),
             );
+        }
+    }
+
+    /// As [`look_at_new`](Self::look_at_new), for a file that was seen before.
+    fn look_again(&mut self, path: PathBuf, why: Again, cx: &mut Context<Self>) {
+        let of = path.clone();
+        crate::ops::background(
+            cx.weak_entity(),
+            move || look_at(&of),
+            move |this, seen, cx| this.saw_again(path, seen, why, cx),
+        );
+    }
+
+    /// Reads the file once more where it is not what it was, unless it is too large by now.
+    fn saw_again(&mut self, path: PathBuf, seen: Seen, why: Again, cx: &mut Context<Self>) {
+        let is_current = self.item.as_ref().is_some_and(|i| i.path == path);
+        let Some(before) = self.seen.get(&path).copied().filter(|_| is_current) else { return };
+        if before.stamp == seen.stamp {
+            return;
+        }
+        if why == Again::Current {
+            // What the view has is of another file, or of one that is gone.
+            self.seen.remove(&path);
+            self.refresh(cx);
+        }
+        self.seen.insert(path, Seen { is_wanted: before.is_wanted, ..seen });
+        self.refresh(cx);
+        if why == Again::Changed {
+            self.view.update(cx, |v, cx| v.reload(cx));
         }
     }
 
@@ -421,8 +588,17 @@ impl QuickLook {
         if let Some(item) = &self.item
             && self.loaded.changed(&parts)
         {
-            self.loader.request(Job::One { path: item.path.clone(), app: self.loaded.app.is_none(), watch: false });
-            self.view.update(cx, |v, cx| v.reload(cx));
+            let path = item.path.clone();
+            self.loader.request(Job::One { path: path.clone(), app: self.loaded.app.is_none(), watch: false });
+            if matches!(self.source, Some(Source::App { .. })) {
+                self.look_again(path, Again::Changed, cx);
+            } else {
+                self.view.update(cx, |v, cx| v.reload(cx));
+            }
+        }
+        // A tab's list loses the file by itself.
+        if matches!(self.source, Some(Source::App { .. })) && self.loaded.removed(&parts) {
+            self.tell(Told::Gone, cx);
         }
         let current = self.loader.current();
         let mut changed = false;
@@ -479,11 +655,17 @@ impl QuickLook {
     fn open_item(&mut self, cx: &mut Context<Self>) {
         let Some(item) = self.item.clone() else { return };
         if !item.is_dir || matches!(self.source, Some(Source::App { .. })) {
-            if let Some(window) = self.window_id(cx)
-                && crate::keys::open_file(&item.path, window, cx)
-            {
-                self.tell(Told::Opened, cx);
+            if self.opening.as_ref() == Some(&item.path) {
+                return;
             }
+            self.opening = Some(item.path.clone());
+            // The file, and what says which app opens it, can be on a mount that does not answer.
+            let (turn, path) = (self.turn, item.path.clone());
+            crate::ops::background(
+                cx.weak_entity(),
+                move || trove_ops::open(&[path]),
+                move |this, opened, cx| this.has_opened(&item, turn, opened, cx),
+            );
             return;
         }
         let main = self.main_window(cx);
@@ -492,10 +674,44 @@ impl QuickLook {
             cx.dispatch_action(main, &GoTo(item.path));
         }
     }
+
+    fn has_opened(&mut self, item: &Item, turn: u64, opened: Result<(), String>, cx: &mut Context<Self>) {
+        self.opening.take_if(|path| *path == item.path);
+        let is_shown = self.turn == turn && self.item.as_ref().is_some_and(|i| i.path == item.path);
+        if let Some(window) = self.window_id(cx)
+            && crate::keys::has_opened(opened, &item.path, window, cx)
+            && is_shown
+        {
+            self.tell(Told::Opened, cx);
+        }
+    }
+}
+
+/// What the desktop's viewer is to have of `tab`: what is selected, and the rows around a single one.
+/// `None` where nothing is selected.
+fn shown_of(tab: &Entity<Tab>, cx: &App) -> Option<Shown> {
+    let weak = tab.downgrade();
+    let tab = tab.read(cx);
+    let picked = tab.selected();
+    let is_picked = picked.len() > 1;
+    let ids = if is_picked { &picked[..] } else { tab.rows() };
+    let target = tab.target().filter(|_| !picked.is_empty())?;
+    let at = if is_picked { 0 } else { ids.iter().position(|id| *id == target)? };
+    let first = at.saturating_sub(MOST / 2).min(ids.len().saturating_sub(MOST));
+    let files: Vec<PathBuf> = ids.iter().skip(first).take(MOST).filter_map(|id| tab.path_of(id)).collect();
+    let path = tab.path_of(&ids[at])?;
+    let index = files.iter().position(|p| *p == path)?;
+    Some(Shown { tab: weak, files, index, is_picked })
+}
+
+fn hand_to_viewer(shown: &Shown, cx: &mut App) -> bool {
+    let Some(window) = shown.tab.upgrade().and_then(|t| t.read(cx).window_id()) else { return false };
+    let items = shown.files.iter().map(|path| nd::system::PreviewItem { path: path.clone(), source: None }).collect();
+    nd::system::quick_look(window, items, shown.index, cx)
 }
 
 /// The system's panel on the selection of `tab`, where the platform has one.
-// nd-allow(cfg-target-os): a panel over the app is macOS's; the desktop's viewer on Linux knows no selection.
+// nd-allow(cfg-target-os): a panel over the app is macOS's.
 #[cfg(target_os = "macos")]
 fn in_panel(tab: &Entity<Tab>, window: &mut Window, cx: &mut App) -> bool {
     let of = |i: Item| nd::system::PreviewItem { path: i.path, source: None };
@@ -510,13 +726,16 @@ fn in_panel(_: &Entity<Tab>, _: &mut Window, _: &mut App) -> bool {
 }
 
 fn look_at(path: &Path) -> Seen {
-    let Ok(found) = std::fs::metadata(path) else { return Seen { is_dir: false, is_heavy: false } };
+    let Ok(found) = std::fs::metadata(path) else {
+        return Seen { is_dir: false, is_heavy: false, is_wanted: false, stamp: None };
+    };
     let is_played = matches!(kind_of(&path.to_string_lossy(), "", &[]), Kind::Video | Kind::Audio);
     let is_heavy = found.is_file()
         && !is_played
         && (found.len() > HEAVY
             || found.len() > HEAVY_REMOTE && trove_fs::is_network_path(path, &crate::env::volumes()));
-    Seen { is_dir: found.is_dir(), is_heavy }
+    let stamp = found.modified().ok().map(|time| (time, found.len()));
+    Seen { is_dir: found.is_dir(), is_heavy, is_wanted: false, stamp }
 }
 
 /// The places from the one before `at` to the one after it in a ring of `n`, each once.

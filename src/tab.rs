@@ -937,6 +937,16 @@ impl Tab {
         }
     }
 
+    /// Selects the row of the file at `path`, if there is one.
+    pub(crate) fn select_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(id) = self.rows().iter().copied().find(|id| self.path_of(id).as_deref() == Some(path)) else { return };
+        if self.extras.results.shown() {
+            self.extras.results.select_only(id, cx);
+            return cx.notify();
+        }
+        self.select_only(id, cx);
+    }
+
     /// Escape: clears the search first, then the selection.
     pub fn deselect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.clear_search(window, cx) {

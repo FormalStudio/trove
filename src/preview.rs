@@ -52,6 +52,8 @@ pub enum Part {
     Watch(u64, FileWatch),
     /// The file changed, by the watch of this generation.
     Changed(u64),
+    /// The file is no longer there, by the same.
+    Removed(u64),
 }
 
 impl Part {
@@ -62,7 +64,8 @@ impl Part {
             | Part::Total(g, _)
             | Part::Watch(g, _)
             | Part::Gone(g)
-            | Part::Changed(g) => *g,
+            | Part::Changed(g)
+            | Part::Removed(g) => *g,
         }
     }
 }
@@ -148,7 +151,8 @@ fn run(g: u64, job: Job, out: &flume::Sender<Part>, current: &AtomicU64) {
             // Before the file is read, so no change falls between the two.
             if watch && !path.is_dir() {
                 let changes = out.clone();
-                let told = move || drop(changes.send(Part::Changed(g)));
+                let told =
+                    move |is_there| drop(changes.send(if is_there { Part::Changed(g) } else { Part::Removed(g) }));
                 if let Some(watch) = FileWatch::new(&path, told) {
                     let _ = out.send(Part::Watch(g, watch));
                 }
@@ -252,6 +256,11 @@ impl Loaded {
         changed
     }
 
+    /// Whether one of `parts` says that the file is no longer there.
+    pub fn removed(&self, parts: &[Part]) -> bool {
+        self.watch.as_ref().is_some_and(|w| parts.iter().any(|p| matches!(p, Part::Removed(g) if *g == w.0)))
+    }
+
     /// Why the file does not play, where nd says nothing of it: in the words nd has for a film that
     /// its player gave up on.
     fn trouble(&self) -> Option<&'static str> {
@@ -278,7 +287,7 @@ impl Loaded {
                 self.watch = Some((g, watch));
                 return false;
             }
-            Part::Changed(_) => return false,
+            Part::Changed(_) | Part::Removed(_) => return false,
             Part::App(_, a) => self.app = Some(a),
             Part::Total(_, t) => self.total = Some(t),
             Part::Gone(_) => self.gone = true,
@@ -625,10 +634,20 @@ pub const PANE_W: f32 = 260.;
 /// The least the pane narrows to, by a drag or for a narrow window.
 pub const PANE_MIN: f32 = 220.;
 
+/// What nd's preview knows the file at `path` by: the path, and for one that is no text a name that
+/// no path is, since what two such paths look like can be the same.
+pub fn id_of(path: &Path) -> String {
+    match path.to_str() {
+        Some(path) => path.to_owned(),
+        None => path.as_os_str().as_encoded_bytes().iter().fold("\0".to_owned(), |id, byte| format!("{id}{byte:02x}")),
+    }
+}
+
 /// `item` as nd's preview takes it, `picture` being the system's for its type.
 pub fn view_item(item: &Item, loaded: &Loaded, picture: Option<ImageSource>) -> nd::preview::Item {
     let icon = picture.map_or_else(|| ItemIcon::Icon(icons::for_kind(item.kind)), ItemIcon::Picture);
-    let mut out = nd::preview::Item::file(&item.path).icon(icon);
+    let file = nd::preview::Item::file(&item.path).icon(icon);
+    let mut out = nd::preview::Item { id: id_of(&item.path).into(), ..file };
     if let Some((w, h)) = loaded.info.as_ref().and_then(|i| i.dimensions).filter(|(w, h)| *w > 0 && *h > 0) {
         out = out.pixels(w, h);
     }

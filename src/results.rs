@@ -190,7 +190,7 @@ impl Results {
         self.by_id.get(id).is_some_and(|r| r.is_dir)
     }
 
-    fn select_only(&mut self, id: EntryId, cx: &mut App) {
+    pub(crate) fn select_only(&mut self, id: EntryId, cx: &mut App) {
         self.cursor = Some(id);
         self.list.set_selected(vec![id], cx);
         self.list.scroll_to(id, Align::Nearest, px(0.), cx);

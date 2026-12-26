@@ -105,7 +105,11 @@ fn show_in_folder(tab: &mut crate::tab::Tab, window: &mut Window, cx: &mut Conte
 
 /// Opens a file in its default app, saying so when that fails.
 pub fn open_file(path: &Path, window: WindowId, cx: &mut App) -> bool {
-    let opened = trove_ops::open(&[path.to_path_buf()]);
+    has_opened(trove_ops::open(&[path.to_path_buf()]), path, window, cx)
+}
+
+/// Whether `path` opened. Says so when it did not.
+pub fn has_opened(opened: Result<(), String>, path: &Path, window: WindowId, cx: &mut App) -> bool {
     let is_open = opened.is_ok();
     if let Err(e) = opened {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

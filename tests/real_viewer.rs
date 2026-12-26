@@ -8,7 +8,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write as _};
+use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -29,7 +30,22 @@ const NAUTILUS: &str = "org.gnome.NautilusPreviewer2";
 /// The variable that turns this test into an app that shows the files it lists.
 const CALLER: &str = "TROVE_TEST_CALLER";
 
+/// Set where that app has a second window and shows them over that one too.
+const SECOND: &str = "TROVE_TEST_SECOND";
+
+const LEFT: u32 = 105;
 const RIGHT: u32 = 106;
+const ENTER: u32 = 28;
+const RED: [u8; 3] = [200, 40, 40];
+const BLUE: [u8; 3] = [40, 40, 200];
+
+const DIRS: [(&str, &str); 5] = [
+    ("HOME", "home"),
+    ("XDG_CONFIG_HOME", "config"),
+    ("XDG_DATA_HOME", "data"),
+    ("XDG_STATE_HOME", "state"),
+    ("XDG_CACHE_HOME", "cache"),
+];
 
 fn real_allowed() -> bool {
     let allowed = std::env::var_os("NEXTEST").is_some() || std::env::var_os("ND_REAL").is_some_and(|v| v == "1");
@@ -112,13 +128,7 @@ impl Desktop {
         let mut daemon = labwc.command("dbus-daemon");
         daemon.arg(format!("--config-file={}", config.display())).args(["--nofork", "--nopidfile"]);
         daemon.env("XDG_CURRENT_DESKTOP", session);
-        for (key, sub) in [
-            ("HOME", "home"),
-            ("XDG_CONFIG_HOME", "config"),
-            ("XDG_DATA_HOME", "data"),
-            ("XDG_STATE_HOME", "state"),
-            ("XDG_CACHE_HOME", "cache"),
-        ] {
+        for (key, sub) in DIRS {
             daemon.env(key, at(sub));
         }
         let bus = Running(daemon.stdin(Stdio::null()).spawn().expect("dbus-daemon runs"));
@@ -132,9 +142,9 @@ impl Desktop {
         path
     }
 
-    fn picture(&self, name: &str, (w, h): (u32, u32)) -> PathBuf {
+    fn picture(&self, name: impl AsRef<Path>, (w, h): (u32, u32), color: [u8; 3]) -> PathBuf {
         let path = self.dir.path().join("home").join(name);
-        image::RgbImage::from_pixel(w, h, image::Rgb([200, 40, 40])).save(&path).unwrap();
+        image::RgbImage::from_pixel(w, h, image::Rgb(color)).save(&path).unwrap();
         path
     }
 
@@ -176,19 +186,36 @@ impl Desktop {
         block_on(bus.get_connection_unix_process_id(NAME.try_into().unwrap())).ok()
     }
 
-    /// Whether the viewer drew red, as every picture here is.
-    fn shows_red(&self) -> bool {
+    /// Whether a picture of that colour is on the screen.
+    fn shows(&self, color: [u8; 3]) -> bool {
         let frame = ndshell::wayland::screenshot_socket(&self.labwc.wayland_socket()).unwrap();
-        let red = |x, y| {
-            let [r, g, b] = frame.rgb(x, y);
-            r > 150 && g < 90 && b < 90
-        };
-        (0..frame.height).step_by(16).any(|y| (0..frame.width).step_by(16).any(|x| red(x, y)))
+        let is_it = |x, y| frame.rgb(x, y).iter().zip(color).all(|(is, was)| is.abs_diff(was) < 50);
+        (0..frame.height).step_by(16).any(|y| (0..frame.width).step_by(16).any(|x| is_it(x, y)))
+    }
+
+    /// The title of the window that the one called `title` is over.
+    fn parent(&self, title: &str) -> Option<String> {
+        let windows = window_parents(&self.labwc.wayland_socket()).unwrap();
+        windows.into_iter().find(|(t, _)| t == title)?.1
+    }
+
+    /// `program` in this session, as the bus would start it.
+    fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+        let mut command = self.labwc.command(program);
+        command.env("DBUS_SESSION_BUS_ADDRESS", &self.address).stdin(Stdio::null());
+        for (key, sub) in DIRS {
+            command.env(key, self.dir.path().join(sub));
+        }
+        command
     }
 }
 
 fn uri(path: &Path) -> String {
-    format!("file://{}", path.display())
+    let escaped = |byte: &u8| match byte {
+        b'/' | b'.' | b'-' | b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(*byte).to_string(),
+        _ => format!("%{byte:02X}"),
+    };
+    format!("file://{}", path.as_os_str().as_bytes().iter().map(escaped).collect::<String>())
 }
 
 /// An app on the bus that speaks both interfaces.
@@ -207,6 +234,13 @@ impl Caller {
     fn show(&self, files: &[&Path], index: u32) {
         let uris: Vec<String> = files.iter().map(|f| uri(f)).collect();
         self.try_show(&uris, index, true).unwrap();
+    }
+
+    /// What GNOME's interface says of the preview.
+    async fn is_visible(&self) -> bool {
+        let (of, body) = ("org.freedesktop.DBus.Properties", (NAUTILUS, "Visible"));
+        let got = self.conn.call_method(Some(NAUTILUS_NAME), NAUTILUS_PATH, Some(of), "Get", &body).await;
+        got.unwrap().body().deserialize::<Value>().unwrap().downcast::<bool>().unwrap()
     }
 
     fn close(&self) {
@@ -376,7 +410,7 @@ fn real_viewer_shows_the_second_file_while_the_first_loads() {
         return;
     }
     let desktop = Desktop::start("Dwerg", true);
-    let large = desktop.picture("large.png", (12_000, 9_000));
+    let large = desktop.picture("large.png", (12_000, 9_000), RED);
     let text = desktop.write("text.txt", b"one");
     let mut app = desktop.caller();
     app.show(&[&large], 0);
@@ -384,7 +418,7 @@ fn real_viewer_shows_the_second_file_while_the_first_loads() {
     desktop.wait_title("text.txt");
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(desktop.titles(), ["text.txt"], "the first file came back");
-    assert!(!desktop.shows_red(), "the first file's picture came under the second's name");
+    assert!(!desktop.shows(RED), "the first file's picture came under the second's name");
     app.hears_nothing();
 }
 
@@ -403,12 +437,7 @@ fn real_viewer_speaks_nautilus_in_dwerg_alone() {
             let at = (Some(NAUTILUS_NAME), NAUTILUS_PATH, Some(NAUTILUS));
             block_on(app.conn.call_method(at.0, at.1, at.2, "ShowFile", &body)).unwrap();
         };
-        let visible = |app: &Caller| -> bool {
-            let of = "org.freedesktop.DBus.Properties";
-            let body = (NAUTILUS, "Visible");
-            let got = block_on(app.conn.call_method(Some(NAUTILUS_NAME), NAUTILUS_PATH, Some(of), "Get", &body));
-            got.unwrap().body().deserialize::<Value>().unwrap().downcast::<bool>().unwrap()
-        };
+        let visible = |app: &Caller| block_on(app.is_visible());
         show(&app, &a, false);
         desktop.wait_title("a.txt");
         until("it says that it is there", || visible(&app));
@@ -452,6 +481,17 @@ fn caller_app() {
             nd::system::spawn(async_io::Timer::after(Duration::from_secs(1)), move |_, cx| {
                 println!("shown {} {}", quick_look(window, items, 0, cx), quick_look_open());
             });
+            if std::env::var_os(SECOND).is_none() {
+                return;
+            }
+            let options = WindowOptions::main("second").title("Second").size(size(px(500.), px(400.)));
+            let second = cx.open_window(options, |_, cx| cx.new(|_| Main)).id();
+            let (tx, asked) = flume::bounded(1);
+            std::thread::spawn(move || tx.send(std::io::stdin().read_line(&mut String::new()).unwrap()));
+            nd::system::spawn(async move { asked.recv_async().await }, move |_, cx| {
+                let items = files.iter().map(|path| PreviewItem { path: path.clone(), source: None }).collect();
+                println!("again {}", quick_look(second, items, 0, cx));
+            });
         })
         .unwrap();
 }
@@ -459,15 +499,13 @@ fn caller_app() {
 impl Desktop {
     /// Another app, that shows `files` with nd's call once its window is there.
     fn app(&self, files: &[&Path]) -> (Running, std::sync::mpsc::Receiver<String>) {
-        let mut app = self.labwc.command(std::env::current_exe().unwrap());
-        app.args(["--exact", "caller_app", "--nocapture"])
-            .env(CALLER, std::env::join_paths(files).unwrap())
-            .env("DBUS_SESSION_BUS_ADDRESS", &self.address)
-            .env("HOME", self.dir.path().join("home"))
-            .env("XDG_CONFIG_HOME", self.dir.path().join("config"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped());
-        let mut app = Running(app.spawn().unwrap());
+        let mut app = self.command(std::env::current_exe().unwrap());
+        app.args(["--exact", "caller_app", "--nocapture"]).env(CALLER, std::env::join_paths(files).unwrap());
+        Self::listen(app)
+    }
+
+    fn listen(mut app: Command) -> (Running, std::sync::mpsc::Receiver<String>) {
+        let mut app = Running(app.stdout(Stdio::piped()).spawn().unwrap());
         let (tx, lines) = std::sync::mpsc::channel();
         let out = BufReader::new(app.0.stdout.take().unwrap());
         std::thread::spawn(move || {
@@ -500,9 +538,7 @@ fn real_app_and_viewer_are_two_processes() {
     let (app, lines) = desktop.app(&[&a, &b]);
     says(&lines, "shown true true");
     desktop.wait_title("a.txt");
-    let windows = window_parents(&desktop.labwc.wayland_socket()).unwrap();
-    let preview = windows.iter().find(|(title, _)| title == "a.txt").unwrap();
-    assert_eq!(preview.1.as_deref(), Some("Caller"), "the preview is not over the app's window");
+    assert_eq!(desktop.parent("a.txt").as_deref(), Some("Caller"), "the preview is not over the app's window");
     assert_ne!(desktop.viewer(), Some(app.0.id()));
 
     // The keys go to the preview: the focus came with the call.
@@ -524,6 +560,206 @@ fn real_app_shows_files_itself_without_a_viewer() {
     says(&lines, "shown true true");
     desktop.wait_title("a.txt");
     assert_eq!(desktop.viewer(), None);
+}
+
+#[test]
+fn real_viewer_goes_to_the_other_window_of_an_app() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let mut input = desktop.input();
+    let (a, b) = (desktop.write("a.txt", b"one"), desktop.write("b.txt", b"two"));
+    let mut app = desktop.command(std::env::current_exe().unwrap());
+    app.args(["--exact", "caller_app", "--nocapture"]).env(SECOND, "1").stdin(Stdio::piped());
+    app.env(CALLER, std::env::join_paths([&a, &b]).unwrap());
+    let (mut app, lines) = Desktop::listen(app);
+    says(&lines, "shown true");
+    until("it is over the first", || desktop.parent("a.txt").as_deref() == Some("Caller"));
+    writeln!(app.0.stdin.take().unwrap()).unwrap();
+    says(&lines, "again true");
+    until("it is over the second", || desktop.parent("a.txt").as_deref() == Some("Second"));
+    assert_eq!(desktop.titles().iter().filter(|t| *t == "a.txt").count(), 1);
+    input.key(RIGHT, &[]).unwrap();
+    says(&lines, "event Moved");
+    desktop.wait_title("b.txt");
+}
+
+#[test]
+fn real_trove_shows_its_files_in_the_viewer() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let mut input = desktop.input();
+    let a = desktop.write("a.txt", b"one");
+    std::thread::sleep(Duration::from_millis(20));
+    desktop.write("b.txt", b"two");
+    let trove = Running(desktop.command(bin()).arg("--select").arg(&a).spawn().unwrap());
+    until("Trove's window", || desktop.titles().len() == 1);
+    let own = desktop.titles().remove(0);
+    let is_there = |title: &str| desktop.titles().iter().any(|t| t == title);
+    // Until the listing is there, Space has no file to show.
+    until("the preview of a.txt", || {
+        input.key(keys::SPACE, &[]).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while !is_there("a.txt") && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        is_there("a.txt")
+    });
+    let viewer = desktop.viewer().expect("Trove asked for no viewer");
+    assert_ne!(viewer, trove.0.id());
+    assert_eq!(desktop.parent("a.txt"), Some(own.clone()));
+
+    // Its selection goes along: the next Space is on the file that the preview was left at.
+    // The newest file is the first.
+    input.key(LEFT, &[]).unwrap();
+    desktop.wait_title("b.txt");
+    input.key(keys::SPACE, &[]).unwrap();
+    until("Space closes it", || desktop.titles() == [own.as_str()]);
+    std::thread::sleep(Duration::from_millis(500));
+    input.key(keys::SPACE, &[]).unwrap();
+    desktop.wait_title("b.txt");
+
+    // The window is the viewer's: it goes with that, and Trove's stays.
+    assert!(Command::new("kill").args(["-9", &viewer.to_string()]).status().unwrap().success());
+    until("the preview goes with the viewer", || desktop.titles() == [own.as_str()]);
+}
+
+#[test]
+fn real_viewer_takes_files_that_come_at_once() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let files = ["a.txt", "b.txt", "c.txt", "d.txt"].map(|name| desktop.write(name, b"text"));
+    let app = desktop.caller();
+    for path in &files {
+        let call = Message::method_call(NAUTILUS_PATH, "ShowFile").unwrap().destination(NAUTILUS_NAME).unwrap();
+        let call = call.interface(NAUTILUS).unwrap().build(&(uri(path), "", false, "")).unwrap();
+        block_on(app.conn.send(&call)).unwrap();
+    }
+    desktop.wait_title("d.txt");
+    let answers = async {
+        app.is_visible().await;
+        app.conn.call_method(Some(NAME), PATH, Some(DWERG), "Close", &()).await.unwrap();
+        true
+    };
+    let late = async {
+        async_io::Timer::after(Duration::from_secs(10)).await;
+        false
+    };
+    assert!(block_on(answers.or(late)), "it answers no more");
+}
+
+#[test]
+fn real_viewer_tells_names_apart_that_are_no_text() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let mut input = desktop.input();
+    let name = |byte| std::ffi::OsString::from_vec(vec![b'x', byte, b'.', b'p', b'n', b'g']);
+    let (red, blue) = (desktop.picture(name(0xff), (300, 300), RED), desktop.picture(name(0xfe), (300, 300), BLUE));
+    let mut app = desktop.caller();
+    app.show(&[&red, &blue], 0);
+    until("the first", || desktop.shows(RED));
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(desktop.shows(RED) && !desktop.shows(BLUE), "the second came under the first's name");
+    input.key(RIGHT, &[]).unwrap();
+    assert_eq!(app.hears(), "Moved 1");
+    until("the second", || desktop.shows(BLUE));
+}
+
+#[test]
+fn real_viewer_shows_a_file_as_it_is_now() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let mut input = desktop.input();
+    let first = desktop.write("a.txt", b"one");
+    let next = desktop.picture("b.png", (300, 300), RED);
+    let mut app = desktop.caller();
+    app.show(&[&first, &next], 0);
+    desktop.wait_title("a.txt");
+    // It reads the next one ahead.
+    std::thread::sleep(Duration::from_secs(3));
+    desktop.picture("b.png", (320, 300), BLUE);
+    input.key(RIGHT, &[]).unwrap();
+    assert_eq!(app.hears(), "Moved 1");
+    until("the new picture", || desktop.shows(BLUE));
+    assert!(!desktop.shows(RED));
+
+    desktop.picture("b.png", (300, 320), RED);
+    until("the one after it", || desktop.shows(RED));
+    std::fs::remove_file(&next).unwrap();
+    assert_eq!(app.hears(), "Closed failed");
+    desktop.wait_no_window();
+}
+
+#[test]
+fn real_viewer_asks_before_it_reads_a_file_that_grew() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let picture = desktop.picture("a.png", (300, 300), RED);
+    let app = desktop.caller();
+    app.show(&[&picture], 0);
+    until("the picture", || desktop.shows(RED));
+    let new = desktop.picture("new.png", (300, 300), BLUE);
+    std::fs::File::options().write(true).open(&new).unwrap().set_len(250 << 20).unwrap();
+    std::fs::rename(&new, &picture).unwrap();
+    until("what it read goes", || !desktop.shows(RED));
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!desktop.shows(BLUE), "it read 250 MB unasked");
+}
+
+#[test]
+fn real_viewer_ends_when_its_last_caller_leaves_too() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let a = desktop.write("a.txt", b"one");
+    let app = desktop.caller();
+    app.show(&[&a], 0);
+    desktop.wait_title("a.txt");
+    let pid = desktop.viewer().unwrap();
+    app.close();
+    desktop.wait_no_window();
+    drop(app);
+    std::thread::sleep(Duration::from_secs(25));
+    until("it ends", || !is_running(pid));
+}
+
+/// So many apps are there that it takes a while to find the one for a file, as on a mount that
+/// answers slowly.
+#[test]
+fn real_viewer_goes_on_while_a_file_opens() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let mut input = desktop.input();
+    let (a, b) = (desktop.write("a.txt", b"one"), desktop.write("b.txt", b"two"));
+    let mut app = desktop.caller();
+    app.show(&[&a, &b], 0);
+    desktop.wait_title("a.txt");
+    let apps = desktop.dir.path().join("data/applications");
+    std::fs::create_dir_all(&apps).unwrap();
+    for i in 0..20_000 {
+        let entry = format!("[Desktop Entry]\nType=Application\nName=App {i}\nExec=true %f\nMimeType=text/plain;\n");
+        std::fs::write(apps.join(format!("app-{i}.desktop")), entry).unwrap();
+    }
+    input.key(ENTER, &[]).unwrap();
+    input.key(RIGHT, &[]).unwrap();
+    assert_eq!(app.hears(), "Moved 1");
+    desktop.wait_title("b.txt");
+    // The file that opened is not the one on the screen, which stays.
+    assert!(Caller::next(&mut app.signals, Duration::from_secs(5)).is_none());
 }
 
 fn resident_mb(pid: u32) -> u64 {
@@ -553,7 +789,7 @@ fn real_viewer_time_and_memory() {
         return;
     }
     let desktop = Desktop::start("Dwerg", true);
-    let picture = desktop.picture("picture.png", (4_000, 3_000));
+    let picture = desktop.picture("picture.png", (4_000, 3_000), RED);
     let app = desktop.caller();
     assert_eq!(desktop.viewer(), None, "it runs before it is asked for");
     for state in ["cold", "warm"] {
@@ -562,7 +798,7 @@ fn real_viewer_time_and_memory() {
         let answered = start.elapsed();
         desktop.wait_title("picture.png");
         let there = start.elapsed();
-        until("the picture", || desktop.shows_red());
+        until("the picture", || desktop.shows(RED));
         println!("{state}: answered after {answered:?}, window after {there:?}, picture after {:?}", start.elapsed());
         let pid = desktop.viewer().unwrap();
         println!("{state}: {:?} of processor time so far, {} MB resident", processor_time(pid), resident_mb(pid));

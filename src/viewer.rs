@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_io::Timer;
@@ -188,17 +189,32 @@ impl FilePreview {
     async fn closed(emitter: &SignalEmitter<'_>, reason: &str) -> zbus::Result<()>;
 }
 
-/// GNOME's previewer, as Nautilus calls it: one file at a time.
-struct NautilusPreviewer {
-    calls: flume::Sender<Call>,
+/// The properties of GNOME's previewer.
+#[derive(Default)]
+struct Shown {
     visible: bool,
     parent: String,
+}
+
+/// GNOME's previewer, as Nautilus calls it: one file at a time.
+///
+/// A `ShowFile` holds zbus's lock on it until the call before is dealt with, and `Visible` changes
+/// in that time. So nothing may want that lock for writing.
+struct NautilusPreviewer {
+    calls: flume::Sender<Call>,
+    shown: Arc<Mutex<Shown>>,
+}
+
+impl NautilusPreviewer {
+    fn shown<T>(&self, with: impl FnOnce(&mut Shown) -> T) -> T {
+        with(&mut self.shown.lock().unwrap_or_else(PoisonError::into_inner))
+    }
 }
 
 #[interface(name = "org.gnome.NautilusPreviewer2", spawn = false)]
 impl NautilusPreviewer {
     async fn show_file(
-        &mut self,
+        &self,
         uri: String,
         window_handle: String,
         close_if_already_shown: bool,
@@ -207,7 +223,8 @@ impl NautilusPreviewer {
     ) -> fdo::Result<Answer> {
         let files = Files::new(&[uri], 0)?;
         let over = Over::new(&window_handle, Some(activation_token));
-        self.parent = over.parent.as_ref().map(ForeignParent::to_portal).unwrap_or_default();
+        let parent = over.parent.as_ref().map(ForeignParent::to_portal).unwrap_or_default();
+        self.shown(|s| s.parent = parent);
         let caller = caller(&header, Speaks::Nautilus)?;
         hand_over(&self.calls, caller, files, over, close_if_already_shown).await
     }
@@ -219,12 +236,12 @@ impl NautilusPreviewer {
 
     #[zbus(property)]
     fn visible(&self) -> bool {
-        self.visible
+        self.shown(|s| s.visible)
     }
 
     #[zbus(property)]
     fn parent_handle(&self) -> String {
-        self.parent.clone()
+        self.shown(|s| s.parent.clone())
     }
 
     #[zbus(signal)]
@@ -299,9 +316,8 @@ async fn show_visible(conn: &Connection, visible: bool) -> zbus::Result<()> {
     let Ok(previewer) = conn.object_server().interface::<_, NautilusPreviewer>(NAUTILUS_PATH).await else {
         return Ok(());
     };
-    let mut state = previewer.get_mut().await;
-    if state.visible != visible {
-        state.visible = visible;
+    let state = previewer.get().await;
+    if state.shown(|s| std::mem::replace(&mut s.visible, visible)) != visible {
         state.visible_changed(previewer.signal_emitter()).await?;
     }
     Ok(())
@@ -317,7 +333,7 @@ async fn serve(
 ) -> zbus::Result<Connection> {
     let mut builder = builder.serve_at(PATH, FilePreview(calls.clone()))?;
     if for_nautilus {
-        let previewer = NautilusPreviewer { calls, visible: false, parent: String::new() };
+        let previewer = NautilusPreviewer { calls, shown: Arc::default() };
         builder = builder.serve_at(NAUTILUS_PATH, previewer)?;
     }
     let conn = builder.build().await?;
@@ -364,6 +380,8 @@ struct Viewer {
     look: Entity<QuickLook>,
     /// Whose files are shown.
     caller: Option<Caller>,
+    /// The window it is over, as the caller named it.
+    over: Option<ForeignParent>,
     /// The callers whose leaving is waited for.
     watched: Vec<UniqueName<'static>>,
     /// Counts what happens, to see that nothing did while it was idle.
@@ -392,6 +410,7 @@ pub fn start(cx: &mut App) {
                     out,
                     look: look.clone(),
                     caller: None,
+                    over: None,
                     watched: Vec::new(),
                     turn: 0,
                     for_nautilus,
@@ -419,7 +438,10 @@ fn next(viewer: Shared, calls: flume::Receiver<Call>) {
 }
 
 fn take(viewer: &Shared, call: Call, cx: &mut App) {
-    viewer.borrow_mut().turn += 1;
+    // A caller that leaves after its preview closed keeps nothing awake.
+    if !matches!(call, Call::Left(_)) {
+        viewer.borrow_mut().turn += 1;
+    }
     let (look, showing) = {
         let v = viewer.borrow();
         (v.look.clone(), v.caller.clone())
@@ -439,9 +461,11 @@ fn take(viewer: &Shared, call: Call, cx: &mut App) {
                 finish(viewer, "user", cx);
                 return;
             }
-            if !is_same {
-                // The window is over the one before's.
+            // A caller can have several windows, and leave out which one it is.
+            let is_over_another = over.parent.is_some() && viewer.borrow().over != over.parent;
+            if !is_same || is_over_another {
                 look.update(cx, |look, cx| look.close(cx));
+                viewer.borrow_mut().over = over.parent.clone();
             }
             viewer.borrow_mut().caller = Some(caller.clone());
             let _ = viewer.borrow().out.send(Out::Visible(true));
@@ -501,6 +525,7 @@ fn heard(viewer: &Shared, told: Told, cx: &mut App) {
         Told::Arrow(arrow) => Signal::Arrow(arrow),
         Told::Opened => return finish(viewer, "opened", cx),
         Told::Closed => return finish(viewer, "user", cx),
+        Told::Gone => return finish(viewer, "failed", cx),
     };
     let _ = viewer.borrow().out.send(Out::Tell(caller, signal));
 }
