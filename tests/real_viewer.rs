@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write as _};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+use std::os::unix::fs::{FileExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -189,6 +190,43 @@ impl Desktop {
         block_on(bus.get_connection_unix_process_id(NAME.try_into().unwrap())).ok()
     }
 
+    /// Whether the viewer `pid` watches `folder`, by the kernel's list of its inotify watches.
+    fn watches(&self, pid: u32, folder: &Path) -> bool {
+        let inode = format!(" ino:{:x} ", std::fs::metadata(folder).unwrap().ino());
+        let Ok(files) = std::fs::read_dir(format!("/proc/{pid}/fdinfo")) else { return false };
+        files
+            .flatten()
+            .filter_map(|file| std::fs::read_to_string(file.path()).ok())
+            .any(|about| about.lines().any(|line| line.starts_with("inotify") && line.contains(&inode)))
+    }
+
+    /// Whether the viewer `pid` still looks at a file or reads about one, by its threads.
+    fn is_looking(&self, pid: u32) -> bool {
+        let threads = std::fs::read_dir(format!("/proc/{pid}/task")).unwrap().flatten();
+        let mut names = threads.filter_map(|thread| std::fs::read_to_string(thread.path().join("comm")).ok());
+        names.any(|name| ["trove-work", "trove-preview"].contains(&name.trim()))
+    }
+
+    /// Waits until the file on screen, in `folder`, was looked at after its watch stood. False where
+    /// no watch came.
+    fn follows(&self, pid: u32, folder: &Path) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !self.watches(pid, folder) {
+            if Instant::now() > end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        until("it has looked at the file", || !self.is_looking(pid));
+        true
+    }
+
+    fn folder(&self, name: &str) -> PathBuf {
+        let path = self.dir.path().join("home").join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
     /// Whether a picture of that colour is on the screen.
     fn shows(&self, color: [u8; 3]) -> bool {
         let frame = ndshell::wayland::screenshot_socket(&self.labwc.wayland_socket()).unwrap();
@@ -219,6 +257,32 @@ fn uri(path: &Path) -> String {
         _ => format!("%{byte:02X}"),
     };
     format!("file://{}", path.as_os_str().as_bytes().iter().map(escaped).collect::<String>())
+}
+
+/// Tells each time a program opens the file at `path`.
+fn opens(path: &Path) -> (notify::RecommendedWatcher, std::sync::mpsc::Receiver<()>) {
+    use notify::Watcher as _;
+    use notify::event::{AccessKind, EventKind};
+    let (tx, opened) = std::sync::mpsc::channel();
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        if matches!(event.unwrap().kind, EventKind::Access(AccessKind::Open(_))) {
+            let _ = tx.send(());
+        }
+    })
+    .unwrap();
+    watcher.watch(path, notify::RecursiveMode::NonRecursive).unwrap();
+    (watcher, opened)
+}
+
+/// Makes the files as long as the longest and as old as the first, so that neither tells them apart.
+fn make_alike(files: &[&Path]) {
+    let about: Vec<_> = files.iter().map(|path| std::fs::metadata(path).unwrap()).collect();
+    let long = about.iter().map(std::fs::Metadata::len).max().unwrap();
+    for path in files {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_len(long).unwrap();
+        file.set_modified(about[0].modified().unwrap()).unwrap();
+    }
 }
 
 /// An app on the bus that speaks both interfaces.
@@ -683,23 +747,195 @@ fn real_viewer_shows_a_file_as_it_is_now() {
     let desktop = Desktop::start("Dwerg", true);
     let mut input = desktop.input();
     let first = desktop.write("a.txt", b"one");
-    let next = desktop.picture("b.png", (300, 300), RED);
+    let folder = desktop.folder("beside");
+    let next = desktop.picture("beside/b.png", (300, 300), RED);
     let mut app = desktop.caller();
-    app.show(&[&first, &next], 0);
+    // It has what it showed of the second for as long as that is a step away.
+    app.show(&[&first, &next], 1);
+    until("the picture", || desktop.shows(RED));
+    input.key(LEFT, &[]).unwrap();
+    assert_eq!(app.hears(), "Moved 0");
     desktop.wait_title("a.txt");
-    // It reads the next one ahead.
-    std::thread::sleep(Duration::from_secs(3));
-    desktop.picture("b.png", (320, 300), BLUE);
+    desktop.picture("beside/b.png", (320, 300), BLUE);
     input.key(RIGHT, &[]).unwrap();
     assert_eq!(app.hears(), "Moved 1");
     until("the new picture", || desktop.shows(BLUE));
     assert!(!desktop.shows(RED));
 
-    desktop.picture("b.png", (300, 320), RED);
+    assert!(desktop.follows(desktop.viewer().unwrap(), &folder));
+    desktop.picture("beside/b.png", (300, 320), RED);
     until("the one after it", || desktop.shows(RED));
     std::fs::remove_file(&next).unwrap();
     assert_eq!(app.hears(), "Closed failed");
     desktop.wait_no_window();
+}
+
+/// A text and, beside it, a picture that the preview has read and that is still at hand.
+struct Beside {
+    input: VirtualInput,
+    app: Caller,
+    folder: PathBuf,
+    next: PathBuf,
+    pid: u32,
+    desktop: Desktop,
+}
+
+impl Beside {
+    fn start() -> Self {
+        let desktop = Desktop::start("Dwerg", true);
+        let input = desktop.input();
+        let first = desktop.write("a.txt", b"one");
+        let folder = desktop.folder("beside");
+        let next = desktop.picture("beside/b.png", (300, 300), RED);
+        let app = desktop.caller();
+        app.show(&[&first, &next], 1);
+        until("the picture", || desktop.shows(RED));
+        let pid = desktop.viewer().unwrap();
+        let mut it = Self { input, app, folder, next, pid, desktop };
+        it.leave();
+        it
+    }
+
+    fn step(&mut self, key: u32) {
+        self.input.key(key, &[]).unwrap();
+    }
+
+    /// Back to the text, until nothing goes on about the picture.
+    fn leave(&mut self) {
+        self.step(LEFT);
+        assert_eq!(self.app.hears(), "Moved 0");
+        let is_let_go = || !self.desktop.watches(self.pid, &self.folder) && !self.desktop.is_looking(self.pid);
+        until("it lets the second go", is_let_go);
+    }
+
+    /// To the picture and at once back, so that the look at it comes back while it is beside the
+    /// screen, and then to it again.
+    fn step_past(&mut self) {
+        self.step(RIGHT);
+        self.step(LEFT);
+        assert_eq!([self.app.hears(), self.app.hears()], ["Moved 1", "Moved 0"]);
+        until("the look at the second is over", || !self.desktop.is_looking(self.pid));
+        self.step(RIGHT);
+        assert_eq!(self.app.hears(), "Moved 1");
+    }
+}
+
+#[test]
+fn real_viewer_shows_a_file_as_it_is_after_a_step_past_it() {
+    if !real_allowed() {
+        return;
+    }
+    let mut it = Beside::start();
+    // A look can be back before the second step.
+    for (now, was) in [(BLUE, RED), (RED, BLUE), (BLUE, RED), (RED, BLUE), (BLUE, RED), (RED, BLUE)] {
+        std::fs::rename(it.desktop.picture("new.png", (300, 300), now), &it.next).unwrap();
+        it.step_past();
+        until("the new picture", || it.desktop.shows(now));
+        assert!(!it.desktop.shows(was));
+        it.leave();
+    }
+}
+
+#[test]
+fn real_viewer_closes_on_a_file_deleted_before_a_step_past_it() {
+    if !real_allowed() {
+        return;
+    }
+    let mut it = Beside::start();
+    std::fs::remove_file(&it.next).unwrap();
+    it.step_past();
+    assert_eq!(it.app.hears(), "Closed failed");
+    it.desktop.wait_no_window();
+}
+
+#[test]
+fn real_viewer_follows_a_file_that_was_away_as_it_came_up() {
+    if !real_allowed() {
+        return;
+    }
+    let mut it = Beside::start();
+    let blue = it.desktop.picture("blue.png", (300, 300), BLUE);
+    let away = it.desktop.dir.path().join("home/away.png");
+    std::fs::rename(&it.next, &away).unwrap();
+    it.step(RIGHT);
+    assert_eq!(it.app.hears(), "Moved 1");
+    // It waits a second for the file, and this is what it does meanwhile.
+    let end = Instant::now() + Duration::from_millis(500);
+    while !it.desktop.watches(it.pid, &it.folder) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::fs::rename(&blue, &it.next).unwrap();
+    until("the file that is back", || it.desktop.shows(BLUE));
+    until("it has looked at the file", || !it.desktop.is_looking(it.pid));
+    std::fs::rename(&away, &it.next).unwrap();
+    until("the one put in its place", || it.desktop.shows(RED));
+}
+
+impl Desktop {
+    /// Shows `path`, takes it away once the preview follows it by a watch on `watched`, and waits for
+    /// the preview to close.
+    fn closes_on(&self, path: &Path, watched: &Path, goes: impl FnOnce()) {
+        let mut app = self.caller();
+        app.show(&[path], 0);
+        self.wait_title(path.file_name().unwrap().to_str().unwrap());
+        let is_followed = self.follows(self.viewer().unwrap(), watched);
+        goes();
+        let heard = Caller::next(&mut app.signals, Duration::from_secs(10));
+        let heard = heard.unwrap_or_else(|| panic!("{} is gone, and it stays; watched: {is_followed}", path.display()));
+        assert_eq!(heard.body().deserialize::<String>().unwrap(), "failed");
+        self.wait_no_window();
+    }
+}
+
+#[test]
+fn real_viewer_closes_on_a_folder_that_goes() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let folder = desktop.folder("in/folder");
+    desktop.closes_on(&folder, &desktop.folder("in"), || std::fs::remove_dir(&folder).unwrap());
+}
+
+#[test]
+fn real_viewer_closes_on_a_file_whose_folder_goes() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let (outer, inner) = (desktop.folder("outer"), desktop.folder("outer/inner"));
+    let file = desktop.write("outer/inner/a.txt", b"one");
+    let elsewhere = desktop.dir.path().join("home/elsewhere");
+    for renamed in [&outer, &inner] {
+        desktop.closes_on(&file, &inner, || std::fs::rename(renamed, &elsewhere).unwrap());
+        std::fs::rename(&elsewhere, renamed).unwrap();
+    }
+}
+
+#[test]
+fn real_viewer_sees_a_file_rewritten_with_its_length_and_time_kept() {
+    if !real_allowed() {
+        return;
+    }
+    let desktop = Desktop::start("Dwerg", true);
+    let folder = desktop.folder("beside");
+    let shown = desktop.picture("beside/a.png", (300, 300), RED);
+    let other = desktop.picture("other.png", (300, 300), BLUE);
+    make_alike(&[&shown, &other]);
+    let (red, blue) = (std::fs::read(&shown).unwrap(), std::fs::read(&other).unwrap());
+    let written = std::fs::metadata(&shown).unwrap().modified().unwrap();
+    let app = desktop.caller();
+    app.show(&[&shown], 0);
+    until("the picture", || desktop.shows(RED));
+    let pid = desktop.viewer().unwrap();
+    let file = std::fs::File::options().write(true).open(&shown).unwrap();
+    // The watch can be as fast as to see the file between the two calls.
+    for (bytes, color) in [(&blue, BLUE), (&red, RED)].into_iter().cycle().take(6) {
+        assert!(desktop.follows(pid, &folder));
+        file.write_all_at(bytes, 0).unwrap();
+        file.set_modified(written).unwrap();
+        until("the new picture", || desktop.shows(color));
+    }
 }
 
 #[test]
@@ -729,27 +965,34 @@ fn real_viewer_closes_on_a_file_deleted_as_it_comes_up() {
     let desktop = Desktop::start("Dwerg", true);
     let mut input = desktop.input();
     let first = desktop.write("a.txt", b"one");
+    let folder = desktop.folder("beside");
     let mut app = desktop.caller();
-    for wait in [0, 25, 50] {
-        let next = desktop.picture("b.png", (300, 300), RED);
+    let mut were_between = 0;
+    for _ in 0..12 {
+        let next = desktop.picture("beside/b.png", (300, 300), RED);
+        let (_watcher, opened) = opens(&next);
         app.show(&[&first, &next], 0);
         desktop.wait_title("a.txt");
-        std::thread::sleep(Duration::from_secs(2));
+        opened.recv_timeout(Duration::from_secs(20)).expect("it reads the next file ahead");
+        let pid = desktop.viewer().unwrap();
         input.key(RIGHT, &[]).unwrap();
         assert_eq!(app.hears(), "Moved 1");
-        std::thread::sleep(Duration::from_millis(wait));
+        until("it has looked at the file", || !desktop.is_looking(pid));
         std::fs::remove_file(&next).unwrap();
+        were_between += usize::from(!desktop.watches(pid, &folder));
         let heard = Caller::next(&mut app.signals, Duration::from_secs(10));
-        let heard = heard.unwrap_or_else(|| panic!("deleted after {wait} ms, it stays"));
-        assert_eq!(heard.body().deserialize::<String>().unwrap(), "failed", "{wait} ms");
+        let heard = heard.expect("the file is deleted, and it stays");
+        assert_eq!(heard.body().deserialize::<String>().unwrap(), "failed");
         desktop.wait_no_window();
+        if were_between == 3 {
+            return;
+        }
     }
+    panic!("its watch stood too soon in all but {were_between}");
 }
 
 #[test]
 fn real_viewer_reads_no_neighbour_that_grew_while_it_was_away() {
-    use notify::event::{AccessKind, EventKind};
-    use notify::{RecursiveMode, Watcher as _};
     if !real_allowed() {
         return;
     }
@@ -758,14 +1001,7 @@ fn real_viewer_reads_no_neighbour_that_grew_while_it_was_away() {
     let folder = desktop.dir.path().join("home/watched");
     std::fs::create_dir(&folder).unwrap();
     let b = desktop.picture("watched/b.png", (300, 300), RED);
-    let (tx, opened) = std::sync::mpsc::channel();
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        if matches!(event.unwrap().kind, EventKind::Access(AccessKind::Open(_))) {
-            let _ = tx.send(());
-        }
-    })
-    .unwrap();
-    watcher.watch(&b, RecursiveMode::NonRecursive).unwrap();
+    let (_watcher, opened) = opens(&b);
     let app = desktop.caller();
     app.show(&[&a, &b], 0);
     desktop.wait_title("a.txt");
@@ -788,17 +1024,13 @@ fn real_viewer_tells_a_file_from_one_put_in_its_place() {
     let mut input = desktop.input();
     let first = desktop.write("a.txt", b"one");
     let (red, blue) = (desktop.picture("b.png", (300, 300), RED), desktop.picture("new.png", (300, 300), BLUE));
-    let about = [&red, &blue].map(|path| std::fs::metadata(path).unwrap());
-    let long = about[0].len().max(about[1].len());
-    for path in [&red, &blue] {
-        let file = std::fs::File::options().write(true).open(path).unwrap();
-        file.set_len(long).unwrap();
-        file.set_modified(about[0].modified().unwrap()).unwrap();
-    }
+    make_alike(&[&red, &blue]);
     let mut app = desktop.caller();
-    app.show(&[&first, &red], 0);
+    app.show(&[&first, &red], 1);
+    until("the picture", || desktop.shows(RED));
+    input.key(LEFT, &[]).unwrap();
+    assert_eq!(app.hears(), "Moved 0");
     desktop.wait_title("a.txt");
-    std::thread::sleep(Duration::from_secs(3));
     std::fs::rename(&blue, &red).unwrap();
     input.key(RIGHT, &[]).unwrap();
     assert_eq!(app.hears(), "Moved 1");

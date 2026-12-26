@@ -48,7 +48,7 @@ serde_json = "1"
 glob = "0.3"
 mime_guess = "2.0.5"
 notify = "8.2"
-nd = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034", features = ["settings-ui", "preview"] }
+nd = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445", features = ["settings-ui", "preview"] }
 
 # FileManager1 and the FileChooser portal backend are D-Bus services.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -57,22 +57,22 @@ async-io = "2.6"
 async-process = "2.5"
 futures-lite = "2.6"
 # The press watch is a widget of the GPUI backend.
-nd-ui = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034" }
-nd-gpui = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034" }
-nd-backend-gpui = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034" }
+nd-ui = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445" }
+nd-gpui = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445" }
+nd-backend-gpui = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445" }
 
 [dev-dependencies]
-nd = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034", features = ["test", "audit"] }
-nd-test = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034" }
+nd = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445", features = ["test", "audit"] }
+nd-test = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445" }
 tempfile = "3.27.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-ndshell = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034" }
-nd-gpui = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034", features = ["platform", "test-support"] }
+ndshell = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445" }
+nd-gpui = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445", features = ["platform", "test-support"] }
 
 [build-dependencies]
-nd = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034", default-features = false, features = ["build"] }
+nd = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445", default-features = false, features = ["build"] }
 
 # The appearance audit owns the main thread (AppKit), so libtest's harness is off.
 [[test]]
@@ -84,12 +84,12 @@ workspace = true
 
 # nd's GPUI patch queue.
 [patch.crates-io]
-gpui-pre = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034" }
-gpui-fast = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034" }
-gpui-pre-apple = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034" }
-gpui-pre-linux = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034" }
-gpui-fast-linux = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034" }
-gpui-pre-wgpu = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034" }
-gpui-fast-wgpu = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034" }
-gpui-pre-windows = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "5c0cf7b6339b8d1df0151293034e55e8cf546034" }
+gpui-pre = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445" }
+gpui-fast = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445" }
+gpui-pre-apple = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445" }
+gpui-pre-linux = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445" }
+gpui-fast-linux = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445" }
+gpui-pre-wgpu = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445" }
+gpui-fast-wgpu = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445" }
+gpui-pre-windows = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "e36fa564de9fdf48ec513c01011a9f1e44b75445" }
 

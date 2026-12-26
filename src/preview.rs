@@ -156,7 +156,7 @@ fn run(g: u64, job: Job, out: &flume::Sender<Part>, current: &AtomicU64) {
     match job {
         Job::One { path, app, watch } => {
             // Before the file is read, so no change falls between the two.
-            if watch && !path.is_dir() {
+            if watch {
                 let changes = out.clone();
                 let told =
                     move |is_there| drop(changes.send(if is_there { Part::Changed(g) } else { Part::Removed(g) }));
@@ -457,7 +457,7 @@ impl Preview {
         self.picture = None;
         match &subject {
             Some(Subject::One(item)) => {
-                self.loader.request(Job::One { path: item.path.clone(), app: false, watch: !item.is_dir });
+                self.loader.request(Job::One { path: item.path.clone(), app: false, watch: true });
             }
             Some(Subject::Many(paths)) => {
                 self.loader.request(Job::Total(paths.clone()));

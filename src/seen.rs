@@ -1,12 +1,11 @@
-//! Whether what the window has of another app's file may still be believed. Nothing of such a file
-//! is read before a look at it, and what was read counts for as long as all of this holds:
+//! What the window knows of another app's files. Nothing of such a file is read before a look at it,
+//! and what was read belongs to the state that the look found: the page of a file has the number of
+//! that state for its version, and the user's leave to read a large one is for that state alone. So
+//! a look that finds another state leaves neither a page nor leave, on screen or beside it.
 //!
-//! 1. The file stayed on screen or a step away since that look. One that left is looked at again
-//!    before it is read again.
-//! 2. No later look found another state of it. Only the last look asked for counts.
-//!
-//! The file on screen is looked at once more after its watch stands. A change before that differs
-//! from the first look, and the watch tells of one after it.
+//! A file that left the screen and the places a step away is looked at again before it is read
+//! again, and only the last look asked for counts. The file on screen is looked at once more after
+//! its watch stands: the watch tells of every state after that.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -47,19 +46,19 @@ impl Seen {
 pub struct Look {
     pub path: PathBuf,
     number: u64,
-    was_there: bool,
+    /// Whether to wait for a file that was there: many programs save by putting another in its
+    /// place.
+    waits: bool,
 }
 
 impl Look {
-    /// A file that was there may be away for a moment: many programs save by putting another in
-    /// its place.
     pub fn take(&self) -> Seen {
         // nd-allow(clock-in-ui): on a thread of its own, which has no executor
         let end = Instant::now() + AWAY;
         loop {
             let seen = Seen::at(&self.path);
             // nd-allow(clock-in-ui): as above
-            if seen.stamp.is_some() || !self.was_there || Instant::now() >= end {
+            if seen.stamp.is_some() || !self.waits || Instant::now() >= end {
                 return seen;
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -74,48 +73,56 @@ pub enum Verdict {
     Holds,
     /// Nothing was read yet, and now it may be.
     First,
-    /// It is of another state of the file.
+    /// The file is in another state.
     Other,
-    /// The file it is of is gone.
+    /// The file was there, and is not now.
     Gone,
 }
 
 #[derive(Debug)]
 struct Known {
     seen: Seen,
-    /// The user asked for it, heavy or not.
-    is_wanted: bool,
-    /// By the first rule above.
+    /// The number of the state that was seen. No other state of any file has it.
+    version: u64,
+    /// It was there before.
+    is_lost: bool,
+    /// It stayed on screen or a step away since.
     is_near: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct Files {
     known: HashMap<PathBuf, Known>,
+    /// The state in which the user asked for a file, heavy or not.
+    wanted: HashMap<PathBuf, Stamp>,
     /// The last look at a file that is still to come.
     asked: HashMap<PathBuf, u64>,
     count: u64,
 }
 
 impl Files {
-    /// Whether what was read of the file at `path` counts, or it may be read now.
-    pub fn is_known(&self, path: &Path) -> bool {
-        self.known.get(path).is_some_and(|k| k.is_near)
+    fn near(&self, path: &Path) -> Option<&Known> {
+        self.known.get(path).filter(|k| k.is_near)
+    }
+
+    /// The state the file at `path` is in, once it may be read.
+    pub fn version(&self, path: &Path) -> Option<u64> {
+        self.near(path).map(|k| k.version)
     }
 
     /// Whether it is not to be read before the user asks.
     pub fn is_held_back(&self, path: &Path) -> bool {
-        self.known.get(path).is_some_and(|k| k.is_near && k.seen.is_heavy && !k.is_wanted)
+        self.near(path).is_some_and(|k| k.seen.is_heavy && self.wanted.get(path) != k.seen.stamp.as_ref())
     }
 
     pub fn is_dir(&self, path: &Path) -> bool {
         self.known.get(path).is_some_and(|k| k.seen.is_dir)
     }
 
-    /// The user asks for the file at `path`.
+    /// The user asks for the file at `path` as it is now.
     pub fn want(&mut self, path: &Path) {
-        if let Some(known) = self.known.get_mut(path) {
-            known.is_wanted = true;
+        if let Some(stamp) = self.near(path).and_then(|k| k.seen.stamp) {
+            self.wanted.insert(path.to_path_buf(), stamp);
         }
     }
 
@@ -125,19 +132,20 @@ impl Files {
         self.asked.retain(|path, _| near.contains(path.as_path()));
         self.known.retain(|path, known| {
             known.is_near &= near.contains(path.as_path());
-            known.is_near || known.is_wanted || known.seen.is_dir
+            known.is_near || known.seen.is_dir
         });
-        let new = |path: &&Path| !self.is_known(path) && !self.asked.contains_key(*path);
+        let new = |path: &&Path| self.version(path).is_none() && !self.asked.contains_key(*path);
         let new: Vec<PathBuf> = near.into_iter().filter(new).map(Path::to_path_buf).collect();
-        new.into_iter().map(|path| self.look(path)).collect()
+        new.into_iter().map(|path| self.look(path, true)).collect()
     }
 
-    /// The file at `path` is to be looked at now, whatever is on its way.
-    pub fn look(&mut self, path: PathBuf) -> Look {
+    /// The file at `path` is to be looked at now, whatever is on its way. One that is known to be
+    /// away for good is not to be waited for.
+    pub fn look(&mut self, path: PathBuf, waits: bool) -> Look {
         self.count += 1;
         self.asked.insert(path.clone(), self.count);
-        let was_there = self.known.get(&path).is_some_and(|k| k.is_near && k.seen.stamp.is_some());
-        Look { path, number: self.count, was_there }
+        let waits = waits && self.near(&path).is_some_and(|k| k.seen.stamp.is_some());
+        Look { path, number: self.count, waits }
     }
 
     pub fn saw(&mut self, look: &Look, seen: Seen) -> Verdict {
@@ -145,20 +153,23 @@ impl Files {
             return Verdict::Holds;
         }
         self.asked.remove(&look.path);
-        let before = self.known.get(&look.path);
-        let verdict = match before.filter(|k| k.is_near).map(|k| k.seen.stamp) {
+        let before = self.near(&look.path);
+        let is_same = before.is_some_and(|k| k.seen.stamp == seen.stamp);
+        let is_lost = seen.stamp.is_none() && before.is_some_and(|k| k.is_lost || k.seen.stamp.is_some());
+        let version = before.filter(|_| is_same).map_or(look.number, |k| k.version);
+        let verdict = match before {
+            _ if is_lost => Verdict::Gone,
             None => Verdict::First,
-            Some(stamp) if stamp == seen.stamp => return Verdict::Holds,
-            Some(_) if seen.stamp.is_none() => Verdict::Gone,
+            Some(_) if is_same => return Verdict::Holds,
             Some(_) => Verdict::Other,
         };
-        let is_wanted = before.is_some_and(|k| k.is_wanted);
-        self.known.insert(look.path.clone(), Known { seen, is_wanted, is_near: true });
+        self.known.insert(look.path.clone(), Known { seen, version, is_lost, is_near: true });
         verdict
     }
 
     pub fn clear(&mut self) {
         self.known.clear();
+        self.wanted.clear();
         self.asked.clear();
     }
 }
@@ -183,14 +194,14 @@ mod tests {
         assert!(files.stay(&[&path]).is_empty(), "it is on its way");
         let small = first.take();
         assert_eq!(files.saw(&first, small), Verdict::First);
-        assert!(files.is_known(&path) && files.stay(&[&path]).is_empty());
+        assert!(files.version(&path).is_some() && files.stay(&[&path]).is_empty());
 
-        let late = files.look(path.clone());
-        assert!(files.stay(&[]).is_empty() && !files.is_known(&path));
+        let late = files.look(path.clone(), true);
+        assert!(files.stay(&[]).is_empty() && files.version(&path).is_none());
         std::fs::File::options().write(true).open(&path).unwrap().set_len(HEAVY + 1).unwrap();
         let again = only(files.stay(&[&path]));
         assert_eq!(files.saw(&late, small), Verdict::Holds);
-        assert!(!files.is_known(&path), "the look from before it left counted");
+        assert!(files.version(&path).is_none(), "the look from before it left counted");
         let large = again.take();
         assert_eq!(files.saw(&again, large), Verdict::First);
         assert!(files.is_held_back(&path));
@@ -209,7 +220,7 @@ mod tests {
         std::fs::File::options().write(true).open(&other).unwrap().set_modified(written).unwrap();
         let mut files = Files::default();
         let look = |files: &mut Files| {
-            let look = files.look(path.clone());
+            let look = files.look(path.clone(), true);
             files.saw(&look, look.take())
         };
         assert_eq!(look(&mut files), Verdict::First);
@@ -220,6 +231,31 @@ mod tests {
         }
         std::fs::remove_file(&path).unwrap();
         assert_eq!(look(&mut files), Verdict::Gone);
-        assert_eq!(look(&mut files), Verdict::Holds);
+        assert_eq!(look(&mut files), Verdict::Gone, "it is no less gone for a look taken beside the screen");
+    }
+
+    #[test]
+    fn leave_to_read_a_large_file_is_for_the_state_it_was_given_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, other) = (dir.path().join("a.png"), dir.path().join("b.png"));
+        for path in [&path, &other] {
+            std::fs::File::create(path).unwrap().set_len(HEAVY + 1).unwrap();
+        }
+        let mut files = Files::default();
+        let see = |files: &mut Files| {
+            let look = only(files.stay(&[&path]));
+            files.saw(&look, look.take());
+        };
+        see(&mut files);
+        files.want(&path);
+        let version = files.version(&path);
+        assert!(files.stay(&[]).is_empty());
+        see(&mut files);
+        assert!(!files.is_held_back(&path), "the user asks once");
+        assert_ne!(files.version(&path), version, "what was read before it left is let go");
+        assert!(files.stay(&[]).is_empty());
+        std::fs::rename(&other, &path).unwrap();
+        see(&mut files);
+        assert!(files.is_held_back(&path));
     }
 }

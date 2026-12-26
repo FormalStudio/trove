@@ -12,7 +12,7 @@ use std::time::Duration;
 use nd::components::PaneProps;
 use nd::prelude::gpui::Keystroke;
 use nd::prelude::*;
-use nd::test::{Size, TestApp, TextProps, by_test_id};
+use nd::test::{Size, TestApp, TextProps, by_test_id, click};
 use trove::actions::*;
 use trove::keys::{ColumnsView, FocusResults, QuickLook, ShowInFolder};
 use trove::{Location, Root, Scope, Tab, View};
@@ -772,4 +772,41 @@ fn a_folder_left_for_one_of_its_matches_shows_whole_in_its_column() {
     let props = h.cx.backend().props(node).unwrap();
     let handle = props.downcast_ref::<nd::virtual_list::ListProps>().unwrap().handle.clone();
     assert_eq!(handle.0.borrow().ids().len(), all);
+}
+
+#[test]
+fn leave_to_read_a_large_file_is_not_for_another_in_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str, length: u64| {
+        let path = dir.path().join(name);
+        fs::File::create(&path).unwrap().set_len(length).unwrap();
+        path
+    };
+    let paths = [file("large.bin", 210 << 20), file("b", 1), file("c", 1), file("d", 1), file("e", 1)];
+    let mut h = Harness::at(look());
+    let go = |h: &mut Harness, index: usize| {
+        h.quicklook().update(&mut h.cx, |q, cx| q.show_files(paths.to_vec(), index, None, None, false, cx));
+        h.settle();
+        trove::ops::run_deferred(&mut h.cx);
+        h.settle();
+    };
+    let is_read = |h: &Harness| {
+        let view = h.quicklook().read(&h.cx).view().clone();
+        let large = view.read(&h.cx).items().iter().find(|i| i.name == "large.bin").cloned().expect("it is near");
+        matches!(large.content, nd::preview::Content::Ready(_))
+    };
+    go(&mut h, 0);
+    assert!(!is_read(&h), "it waits to be asked");
+    let panel = h.panel();
+    click(&mut h.cx, panel, "nd-preview-load");
+    h.settle();
+    assert!(is_read(&h));
+    go(&mut h, 2);
+    go(&mut h, 1);
+    assert!(is_read(&h), "the user asks once");
+
+    go(&mut h, 2);
+    fs::rename(file("other", 210 << 20), &paths[0]).unwrap();
+    go(&mut h, 1);
+    assert!(!is_read(&h), "nobody asked for this one");
 }

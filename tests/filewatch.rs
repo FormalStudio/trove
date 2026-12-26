@@ -67,3 +67,28 @@ fn a_file_is_gone_once_nothing_takes_its_place() {
     assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok(false));
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_file_is_followed_from_before_it_is_there_and_through_its_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let (outer, elsewhere) = (dir.path().join("outer"), dir.path().join("elsewhere"));
+    let folder = outer.join("inner");
+    let file = folder.join("a.txt");
+    let (out, told) = flume::unbounded();
+    let _watch = FileWatch::new(&file, move |is_there| {
+        let _ = out.send(is_there);
+    })
+    .expect("a watch");
+    let hears = |what: bool| assert_eq!(told.recv_timeout(Duration::from_secs(20)), Ok(what));
+    hears(false);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&file, "one").unwrap();
+    hears(true);
+    fs::rename(&outer, &elsewhere).unwrap();
+    hears(false);
+    fs::rename(&elsewhere, &outer).unwrap();
+    hears(true);
+    // The folder that is back is watched as the one that went was.
+    fs::write(&file, "two").unwrap();
+    hears(true);
+}

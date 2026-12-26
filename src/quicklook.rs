@@ -369,7 +369,7 @@ impl QuickLook {
         self.loaded = Loaded::default();
         match &item {
             Some(i) => {
-                let job = Job::One { path: i.path.clone(), app: true, watch: !i.is_dir };
+                let job = Job::One { path: i.path.clone(), app: true, watch: true };
                 // The first one is waited for; there is no stepping yet to let come to rest.
                 if self.item.is_none() {
                     self.loader.request_now(job)
@@ -384,8 +384,8 @@ impl QuickLook {
         self.item = item;
         self.refresh(cx);
         // What was read ahead can be old by now. The loader's answer brings another look.
-        if let Some(path) = self.item.as_ref().map(|i| i.path.clone()).filter(|p| self.files.is_known(p)) {
-            let look = self.files.look(path);
+        if let Some(path) = self.item.as_ref().map(|i| i.path.clone()).filter(|p| self.files.version(p).is_some()) {
+            let look = self.files.look(path, true);
             self.take_look(look, cx);
         }
         cx.notify();
@@ -477,9 +477,11 @@ impl QuickLook {
                 let loaded = if *i == item { &self.loaded } else { &Loaded::default() };
                 let mut out = preview::view_item(i, loaded, picture).facts(preview::facts(i, loaded, &today));
                 if matches!(self.source, Some(Source::App { .. })) {
-                    if !self.files.is_known(&i.path) {
-                        out.content = Content::Loading(None);
-                    } else if self.files.is_held_back(&i.path) {
+                    match self.files.version(&i.path) {
+                        Some(version) => out.version = version,
+                        None => out.content = Content::Loading(None),
+                    }
+                    if self.files.is_held_back(&i.path) {
                         out.content = Content::Absent;
                     }
                 }
@@ -527,48 +529,43 @@ impl QuickLook {
             Verdict::Gone if is_current => return self.tell(Told::Gone, cx),
             Verdict::First | Verdict::Other | Verdict::Gone => {}
         }
-        if seen.is_dir {
-            let folders = self.picked.iter_mut().chain(&mut self.item).filter(|i| i.path == look.path);
-            folders.for_each(|i| *i = Item::of(look.path.clone(), true, None));
+        if verdict != Verdict::Gone {
+            let changed = |i: &&mut Item| i.path == look.path && i.is_dir != seen.is_dir;
+            let changed = self.picked.iter_mut().chain(&mut self.item).filter(changed);
+            changed.for_each(|i| *i = Item::of(look.path.clone(), seen.is_dir, None));
         }
         self.refresh(cx);
-        if !is_current {
-            return;
-        }
-        if verdict == Verdict::Other {
-            // A file that has grown too large is not read again, and its page is gone.
-            self.view.update(cx, |v, cx| v.reload(cx));
-        } else if self.item.as_ref().is_some_and(|i| i.kind != trove_fs::FileKind::Image) {
-            // The size of a picture comes with its information.
+        // The size of a picture comes with its information.
+        if is_current
+            && verdict == Verdict::First
+            && self.item.as_ref().is_some_and(|i| i.kind != trove_fs::FileKind::Image)
+        {
             self.present(cx);
         }
     }
 
     fn receive(&mut self, parts: Vec<preview::Part>, cx: &mut Context<Self>) {
-        if let Some(item) = &self.item
+        let is_apps = matches!(self.source, Some(Source::App { .. }));
+        let current = self.loader.current();
+        // The watch stands by now, or there is none.
+        let mut is_told = parts.iter().any(|p| p.is_first_answer(current));
+        let path = self.item.as_ref().map(|i| i.path.clone());
+        if let Some(path) = path.clone()
             && self.loaded.changed(&parts)
         {
-            let path = item.path.clone();
-            self.loader.request(Job::One { path: path.clone(), app: self.loaded.app.is_none(), watch: false });
-            if matches!(self.source, Some(Source::App { .. })) {
-                let look = self.files.look(path);
-                self.take_look(look, cx);
-            } else {
+            self.loader.request(Job::One { path, app: self.loaded.app.is_none(), watch: false });
+            is_told = true;
+            if !is_apps {
                 self.view.update(cx, |v, cx| v.reload(cx));
             }
         }
         // A tab's list loses the file by itself.
-        if matches!(self.source, Some(Source::App { .. })) && self.loaded.removed(&parts) {
-            self.tell(Told::Gone, cx);
-        }
-        let current = self.loader.current();
-        // The watch stands by now, or there is none.
-        let is_watched = parts.iter().any(|p| p.is_first_answer(current));
-        if let Some(item) = self.item.as_ref().filter(|_| is_watched && matches!(self.source, Some(Source::App { .. })))
-        {
-            let look = self.files.look(item.path.clone());
+        let is_removed = self.loaded.removed(&parts);
+        if let Some(path) = path.filter(|_| is_apps && (is_told || is_removed)) {
+            let look = self.files.look(path, !is_removed);
             self.take_look(look, cx);
         }
+        let current = self.loader.current();
         let mut changed = false;
         for part in parts {
             changed |= self.loaded.take(part, current);
