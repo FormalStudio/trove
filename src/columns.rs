@@ -114,7 +114,7 @@ impl Columns {
     }
 
     /// The path of `id` in the column of `dir`, and whether it is a folder.
-    fn path_in(&self, dir: &Path, id: EntryId) -> Option<(PathBuf, bool)> {
+    pub(crate) fn path_in(&self, dir: &Path, id: EntryId) -> Option<(PathBuf, bool)> {
         let level = self.level(dir)?;
         let e = level.entries.get(*level.index.get(&id)?)?;
         let is_dir = e.is_dir() || matches!(e.kind, EntryKind::Symlink { .. }) && e.meta.is_none();
@@ -574,8 +574,14 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
             .w(px(COLUMN_W))
             .h_full()
             .border_r_1()
-            .border_color(separator)
-            .child(content);
+            .border_color(separator);
+        // Every list numbers its rows from nothing, and a drop finds its row by the element and that
+        // number: another folder's list has to be another element.
+        let column = match dir {
+            Some(dir) => column
+                .child(div().id(format!("column-of-{}", crate::actions::drop_name(dir))).size_full().child(content)),
+            None => column.child(content),
+        };
         match dir {
             Some(dir) => crate::tab::takes_files(column, dir.to_path_buf()),
             None => column,
@@ -622,7 +628,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
                 });
             });
         crate::tab::drags_files(list, Rc::new(ids), dests, move |id, _, cx| {
-            let _ = spring.update(cx, |t, cx| t.retarget(Location::Dir(sprung.to_path_buf()), Some(*id), cx));
+            let _ = spring.update(cx, |t, cx| t.spring_open_in(&sprung, *id, cx));
         })
         .into_any_element()
     };

@@ -11,7 +11,7 @@ use std::time::Duration;
 use nd::prelude::*;
 use trove_fs::{Place, PlaceIcon, Usage, Volume, VolumeKind};
 
-use crate::actions::{DRAG_FILES, DropOnto, OpenPlaceInNewTab, refuses};
+use crate::actions::{DRAG_FILES, DropOnto, OpenPlaceInNewTab, drop_does, refuses};
 use crate::env::is_device;
 use crate::format;
 use crate::icons;
@@ -230,7 +230,7 @@ impl Sidebar {
         let Some(slot) = &e.slot else { return };
         if let Some(on) = &slot.on {
             if let Some(Location::Dir(dest)) = Self::location_of(on) {
-                DropOnto::send(files, e.modifiers, dest, window, cx);
+                DropOnto::send(files, (e.action, e.modifiers), dest, window, cx);
             }
             return;
         }
@@ -393,6 +393,10 @@ impl Render for Sidebar {
                     }
                     None => slot.parent.as_deref() != parent || index.is_some_and(|i| i != slot.index),
                 }
+            })
+            .drop_action(|_, slot| {
+                let on = Self::location_of(slot?.on.as_deref()?)?;
+                drop_does(on.dir()?)
             })
             .on_drop_files(move |e, files, window, cx| {
                 Self::dropped(drop.clone(), e, files, window, cx);

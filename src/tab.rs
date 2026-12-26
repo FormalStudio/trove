@@ -10,14 +10,16 @@ use std::time::Duration;
 
 use nd::components::services::show_context_menu;
 use nd::components::{ContextMenuRequested, ScopedContainer};
-use nd::core::WindowId;
+use nd::core::{Point as At, WindowId};
 use nd::prelude::*;
 use nd::virtual_list::{List, SelectionChanged};
 use trove_fs::{
     Change, Entry, EntryId, EntryKind, IdMap, IdSet, ListError, ListEvent, Listing, Meta, SortKey, SortOrder, Usage,
 };
 
-use crate::actions::{DRAG_FILES, DropOnto, FILES, Item, Items, OpenPlaceInNewTab, RENAMING, refuses};
+use crate::actions::{
+    DRAG_FILES, DropOnto, FILES, Item, Items, OpenPlaceInNewTab, RENAMING, drop_does, drop_name, place_named, refuses,
+};
 use crate::format::{self, Today};
 use crate::icons;
 use crate::location::Location;
@@ -146,6 +148,9 @@ pub struct Tab {
     names_traced: u64,
     /// The rows the view's list was last given.
     synced: (View, Vec<(EntryId, u64)>),
+    /// The folder a drag at rest opens here. While there is one the view takes drops as a whole, for
+    /// that folder.
+    sprung: Option<Sprung>,
     /// Picking for another app: which files list, and activating a file accepts the pick.
     pick: Option<Rc<crate::picker::Shown>>,
     zoom: Zoom,
@@ -228,6 +233,7 @@ impl Tab {
             focus_shown: ("", 0),
             names_traced: 0,
             synced: (view, Vec::new()),
+            sprung: None,
             pick: None,
             zoom,
             tapped_at: f64::NEG_INFINITY,
@@ -415,6 +421,7 @@ impl Tab {
     }
 
     fn load(&mut self, location: Location, cx: &mut Context<Self>) {
+        self.sprung = None;
         self.clear_listing(cx);
         self.start_listing(location, None, cx);
     }
@@ -1510,6 +1517,9 @@ impl Render for Tab {
         if self.view == View::Grid && !crate::theme::adwaita() {
             self.light_tiles(cx);
         }
+        if !cx.is_dragging() {
+            self.sprung = None;
+        }
         let width = self.table_width;
         let theme = &crate::theme::on_view(cx);
         let me = cx.weak_entity();
@@ -1562,13 +1572,26 @@ impl Render for Tab {
             )
         });
         let body = div().id("files-body").flex_1().min_h_0().child(body);
-        // The columns take drops each for its own folder. A folder a drag just opened has no list
-        // to drop on until it is read.
+        // The columns take drops each for its own folder.
         let whole = (self.view != View::Columns).then(|| self.drop_dest(None)).flatten();
         let body = match whole {
             Some(dir) => takes_files(body, dir),
             None => body,
         };
+        let body = body.relative().children(self.sprung.as_ref().map(|sprung| {
+            let (over, shown) = (cx.weak_entity(), cx.weak_entity());
+            sprung.over(
+                move |e, cx| {
+                    let _ = over.update(cx, |t, cx| {
+                        Sprung::dragged(&mut t.sprung, e);
+                        cx.notify();
+                    });
+                },
+                move |window, cx| {
+                    let _ = shown.update(cx, |t, cx| t.open_sprung(window, cx));
+                },
+            )
+        }));
         div()
             .id(VIEW_ID)
             .key_context(if self.renaming.is_some() { RENAMING } else { FILES })
@@ -1640,8 +1663,8 @@ impl Tab {
             .on_activate(move |e: &ActivateEvent<EntryId>, window, cx| {
                 let _ = act.update(cx, |t, cx| t.activate(e.key, window, cx));
             });
-        drags_files(list, self.drag_ids(state), self.drop_dests(state), move |id, window, cx| {
-            let _ = spring.update(cx, |t, cx| t.spring_open(*id, window, cx));
+        drags_files(list, self.drag_ids(state), self.drop_dests(state), move |id, _, cx| {
+            let _ = spring.update(cx, |t, cx| t.spring_open(*id, cx));
         })
     }
 
@@ -1655,12 +1678,30 @@ impl Tab {
     }
 
     /// Opens the folder a drag rests on: as the next column, or in place of this one.
-    pub(crate) fn spring_open(&mut self, id: EntryId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.view == View::Columns && !self.extras.results.shown() {
-            self.select_only(id, cx);
-        } else if let Some(path) = self.path_of(&id) {
-            self.navigate(Location::Dir(path), window, cx);
+    pub(crate) fn spring_open(&mut self, id: EntryId, cx: &mut Context<Self>) {
+        let Some(path) = self.path_of(&id) else { return };
+        let column = self.view == View::Columns && !self.extras.results.shown();
+        self.sprung = Some(Sprung::new(path, if column { Opening::Next(id) } else { Opening::Here }));
+        cx.notify();
+    }
+
+    /// The same for the folder `id` of another column, that of `dir`.
+    pub(crate) fn spring_open_in(&mut self, dir: &Path, id: EntryId, cx: &mut Context<Self>) {
+        let Some((path, _)) = self.extras.columns.path_in(dir, id) else { return };
+        self.sprung = Some(Sprung::new(path, Opening::In(dir.to_path_buf(), id)));
+        cx.notify();
+    }
+
+    /// Goes to the folder a drag opens, now that the screen shows where a drop would land.
+    fn open_sprung(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut sprung) = self.sprung.take() else { return };
+        match sprung.open() {
+            Some(Opening::Here) => self.navigate(Location::Dir(sprung.dir.clone()), window, cx),
+            Some(Opening::Next(id)) => self.select_only(id, cx),
+            Some(Opening::In(dir, id)) => self.retarget(Location::Dir(dir), Some(id), cx),
+            None => {}
         }
+        self.sprung = Some(sprung);
     }
 
     fn pinch_zoom(&mut self, event: &PinchEvent) -> Option<usize> {
@@ -2182,6 +2223,7 @@ impl Tab {
             }
             _ => None,
         };
+        self.sprung = None;
         self.location = to.clone();
         self.reveal = select;
         self.clear_listing(cx);
@@ -2213,6 +2255,71 @@ impl Tab {
     }
 }
 
+/// How far a hand at rest moves the pointer.
+const STILL: f32 = 8.;
+
+/// What opens the folder a drag rests on.
+pub(crate) enum Opening {
+    /// Its contents come in place of what the view shows.
+    Here,
+    /// It becomes the next column, as the row picked in the current one.
+    Next(EntryId),
+    /// The same in the column of another folder.
+    In(PathBuf, EntryId),
+}
+
+/// A folder that springs open under a drag. What comes under the pointer by that was not picked by
+/// anyone, so a pointer that stays where it is drops into this folder and nowhere else.
+///
+/// A release counts for what the screen shows, and is lost when that has left the tree. So the
+/// folder opens only once the screen has the target over it all marked, and the row the drag
+/// rests on takes drops until then.
+pub(crate) struct Sprung {
+    pub dir: PathBuf,
+    /// Where the pointer was as the drag first showed over what opened.
+    at: Option<At>,
+    /// What is left to do once the target is on screen.
+    opening: Option<Opening>,
+}
+
+impl Sprung {
+    pub fn new(dir: PathBuf, opening: Opening) -> Self {
+        Self { dir, at: None, opening: Some(opening) }
+    }
+
+    /// Whether the drag has moved on by `e`, from where it rested.
+    fn left(&mut self, e: &DragOver) -> bool {
+        let from = *self.at.get_or_insert(e.position);
+        let far = (from.x - e.position.x).abs().max((from.y - e.position.y).abs()) > STILL;
+        far || e.phase == DragOverPhase::Exited
+    }
+
+    /// The drag is over the target of `sprung`, which goes once the drag moves on.
+    pub fn dragged(sprung: &mut Option<Self>, e: &DragOver) {
+        sprung.take_if(|s| s.left(e));
+    }
+
+    /// What to do now that the target is on screen: once.
+    pub fn open(&mut self) -> Option<Opening> {
+        self.opening.take()
+    }
+
+    /// The target over what the folder opens in. `on_shown` runs once the screen has it marked.
+    pub fn over(
+        &self,
+        on_drag: impl Fn(&DragOver, &mut App) + 'static,
+        on_shown: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Div {
+        let target = takes_files(div().id("drop-in-opened").absolute().inset_0(), self.dir.clone());
+        let target = target.on_drag_over(move |e: &DragOver, _, cx| on_drag(e, cx));
+        // Its size comes from the draw that shows it, which has the mark as well.
+        let drawn = self.at.is_some().then(|| {
+            div().id("drop-in-opened-drawn").size(px(1.)).on_resize(move |_, window, cx| on_shown(window, cx))
+        });
+        target.children(drawn)
+    }
+}
+
 /// Where a list takes drops: the folder each of its rows is, and the one beside the rows, which is
 /// the whole list's.
 #[derive(Default)]
@@ -2235,17 +2342,24 @@ pub(crate) fn drags_files(
     dests: Destinations,
     on_spring: impl Fn(&EntryId, &mut Window, &mut App) + 'static,
 ) -> List<EntryId> {
+    let named = dests.here.as_deref().map(drop_name).unwrap_or_default();
     let dests = Rc::new(dests);
-    let (rows, refused) = (dests.clone(), dests.clone());
+    let (rows, refused, does) = (dests.clone(), dests.clone(), dests.clone());
     carry_files_out(list, ids.clone())
         .drag_rows(DRAG_FILES, move |id| ids.get(id).cloned())
         .accepts_drops([DRAG_FILES, DragItem::FILES])
         .drop_on(move |id| rows.folders.contains_key(id))
         .drops_into_list()
+        .drop_destination(named)
+        .drop_action(move |_, on| drop_does(does.of(on)?))
         .refuses_drops(move |item, on| refused.of(on).is_none_or(|dest| refuses(item, dest)))
         .on_drop_files(move |e, files, window, cx| {
-            if let Some(dest) = dests.of(e.key.as_ref()) {
-                DropOnto::send(files, e.modifiers, dest.clone(), window, cx);
+            let dest = match &e.key {
+                Some(row) => dests.folders.get(row).cloned(),
+                None => e.destination.as_deref().map(place_named),
+            };
+            if let Some(dest) = dest {
+                DropOnto::send(files, (e.action, e.modifiers), dest, window, cx);
             }
         })
         .on_spring_load(on_spring)
@@ -2253,12 +2367,18 @@ pub(crate) fn drags_files(
 
 /// An element that stands for `dir`: files dropped on it go there.
 pub(crate) fn takes_files(element: Div, dir: PathBuf) -> Div {
-    let dest = dir.clone();
+    let does = drop_does(&dir);
     element
         .accepts_drops([DRAG_FILES, DragItem::FILES])
         .outline_drops()
+        .drop_destination(drop_name(&dir))
+        .drop_action(move |_| does)
         .refuses_drops(move |item| refuses(item, &dir))
-        .on_drop_files(move |e, files, window, cx| DropOnto::send(files, e.modifiers, dest.clone(), window, cx))
+        .on_drop_files(|e, files, window, cx| {
+            if let Some(dest) = e.destination.as_deref().map(place_named) {
+                DropOnto::send(files, (e.action, e.modifiers), dest, window, cx);
+            }
+        })
 }
 
 /// Rows dragged out of the window carry their files to the app they land on, where the platform

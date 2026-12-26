@@ -19,7 +19,7 @@ use nd::core::{NodeId, Point, WindowId};
 use nd::prelude::*;
 use nd::test::{Size, TestApp, by_test_id};
 use trove::actions::*;
-use trove::{Location, Root, Tab};
+use trove::{Location, Root, Tab, View};
 use trove_ops::{Resolution, ResolutionChoice};
 
 #[derive(Default)]
@@ -506,6 +506,56 @@ fn a_drop_on_a_tab_goes_to_the_tab_it_names_wherever_that_is_by_now() {
     trove::ops::run_deferred(&mut h.cx);
     h.settle();
     assert!(h.work().join("two/a.txt").exists(), "a tab that is gone takes nothing");
+}
+
+/// The name a drop comes with is the folder the screen showed, and decides whatever the view is on.
+#[test]
+fn a_drop_goes_to_the_folder_it_names_in_every_view() {
+    let mut h = Harness::new(&["a.txt", "one/two/three/", "named/"]);
+    let named = h.work().join("named");
+    h.go(&h.work().join("one/two"));
+    let mut dropped = 0;
+    let mut drop_on = |h: &mut Harness, target: &str| {
+        dropped += 1;
+        let file = h.work().join(format!("{dropped}.txt"));
+        std::fs::write(&file, "x").unwrap();
+        let drop = Dropped {
+            item: DragItem::new(DRAG_FILES, file.display().to_string()),
+            position: Point::default(),
+            local: Point::default(),
+            source_window: h.window.id(),
+            slot: None,
+            destination: Some(named.display().to_string().into()),
+            action: None,
+            modifiers: KeyModifiers::default(),
+        };
+        let node = h.node(target);
+        h.cx.emit(node, drop);
+        h.cx.run_until_idle();
+        trove::ops::run_deferred(&mut h.cx);
+        let landed = named.join(file.file_name().unwrap());
+        h.eventually(target, |_| landed.exists());
+    };
+    for (view, list) in [(View::List, "files-table"), (View::Grid, "files-grid"), (View::Columns, "files-columns")] {
+        h.tab().update(&mut h.cx, |t, cx| {
+            t.set_view(view, cx);
+            t.select_names(&["three"], cx);
+        });
+        h.settle();
+        drop_on(&mut h, list);
+        if view == View::Columns {
+            drop_on(&mut h, "column-next");
+            drop_on(&mut h, "column-0");
+            drop_on(&mut h, "column-box-0");
+        } else {
+            drop_on(&mut h, "files-body");
+        }
+    }
+    let crumb = (0..20).map(|i| format!("crumb-drop-{i}")).rfind(|id| {
+        let window = h.window.id();
+        by_test_id(&mut h.cx, window, id).is_some()
+    });
+    drop_on(&mut h, &crumb.expect("the folders above"));
 }
 
 #[test]

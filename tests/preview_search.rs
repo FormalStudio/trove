@@ -286,6 +286,44 @@ fn a_film_plays_in_the_pane_and_the_column_and_only_when_asked() {
     }
 }
 
+/// The card in `window` once the player gave up on a film, or without one where none came.
+fn card(h: &mut Harness, window: nd::core::WindowId) -> String {
+    if let Some(player) = by_test_id(&mut h.cx, window, "nd-preview-video") {
+        h.cx.emit(player.id, nd::components::VideoFailed { error: "no decoder".into() });
+        h.settle();
+    }
+    assert!(by_test_id(&mut h.cx, window, "nd-preview-plain").is_some(), "the card");
+    nd::test::text(&mut h.cx, window)
+}
+
+#[test]
+fn a_film_that_cannot_play_says_why() {
+    const WHY: &str = "This kind of file isn\u{2019}t supported";
+    let dir = home().join("films");
+    fs::create_dir_all(&dir).unwrap();
+    // One the player gives up on, and one that does not start like a film at all.
+    let films = [("cut.mp4", &b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom"[..]), ("junk.mp4", &b"\0\x01\x02\x03junk\xff"[..])];
+    for (name, bytes) in films {
+        fs::write(dir.join(name), bytes).unwrap();
+    }
+    for (name, _) in films {
+        let mut h = Harness::at(dir.clone());
+        let main = h.window.id();
+        h.act(TogglePreview);
+        h.select(&[name]);
+        assert_eq!(card(&mut h, main).matches(WHY).count(), 1, "{name} in the pane\n{}", h.snapshot());
+        h.act(QuickLook);
+        let panel = h.panel();
+        assert_eq!(card(&mut h, panel).matches(WHY).count(), 1, "{name} in Quick Look");
+        // In a window whose pane never showed.
+        let mut h = Harness::at(dir.clone());
+        let main = h.window.id();
+        h.act(ColumnsView);
+        h.select(&[name]);
+        assert_eq!(card(&mut h, main).matches(WHY).count(), 1, "{name} in the column\n{}", h.snapshot());
+    }
+}
+
 /// New window, as the window the keys are in opens it.
 fn new_window(h: &mut Harness) -> nd::core::WindowId {
     let before: Vec<_> = h.cx.window_ids().collect();

@@ -47,7 +47,7 @@ impl Rig {
                 let backend = app.backend_as::<GpuiBackend>().cloned().unwrap();
                 app.set_global(Chrome(GpuiChrome::new(backend)));
                 trove::init(app);
-                let options = WindowOptions::main("main").size(size(px(WIDTH), px(700.)));
+                let options = WindowOptions::main("main").size(size(px(WIDTH), px(700.))).takes_file_moves();
                 let handle =
                     app.open_window(options, |window, cx| cx.new(|cx| Root::new(Start::Path(start), window, cx)));
                 opened = Some((handle.id(), handle.root().clone()));
@@ -679,6 +679,13 @@ impl Rig {
     }
 }
 
+/// Runs `run` inside one GPUI update: in test mode GPUI draws every changed window as the outermost
+/// update ends, which an app does not.
+fn undrawn<R>(cx: &mut HeadlessAppContext, run: impl FnOnce(&mut gpui::App) -> R) -> R {
+    use gpui::AppContext as _;
+    cx.update(|cx| cx.new(|_| ()).update(cx, |_, cx| run(cx)))
+}
+
 fn point_at((x, y): (f32, f32)) -> gpui::Point<gpui::Pixels> {
     gpui::point(gpui::px(x), gpui::px(y))
 }
@@ -716,10 +723,12 @@ fn a_resting_drag_opens_the_way_to_a_folder() {
     for name in ["Album", "One", "Deep", "Deeper", "Deepest"] {
         let list = if name == "Album" { "files-columns" } else { "column-next" };
         let position = point_at(rig.row(list, name));
+        // A hand moves in more than one step.
+        let near = point_at((f32::from(position.x) - 40., position.y.into()));
+        rig.file_drop(gpui::FileDropEvent::Pending { position: near });
         rig.file_drop(gpui::FileDropEvent::Pending { position });
-        let opened = rig.selected();
         if name != "Deepest" {
-            rig.until("the folder opens", |r| r.selected() == [name] && r.selected() != opened);
+            rig.until("the folder opens", |r| r.selected() == [name]);
         }
     }
     let position = point_at(rig.row("column-next", "Deepest"));
@@ -771,7 +780,7 @@ fn nested(library: &Path) {
 }
 
 /// The first folder a drag rests on opens, and none under it until the pointer has moved on. Let go
-/// there, the files land in the folder now under the pointer, as in Files.
+/// there, however long after, the files land in the folder that opened.
 #[test]
 fn a_drag_at_rest_opens_one_folder() {
     let mut rig = Rig::library(nested);
@@ -791,9 +800,12 @@ fn a_drag_at_rest_opens_one_folder() {
         rig.rest();
         assert_eq!(rig.location(), alpha, "moved by {shift}");
     }
+    rig.with_tab(|t, cx| t.reload(cx));
+    rig.settle();
+    assert_eq!(rig.mark(), Some(("drop-in-opened".to_owned(), None)));
     rig.file_drop(gpui::FileDropEvent::Submit { position });
-    let landed = library.join("Alpha/A1/far.txt");
-    rig.until("lands in the row under the pointer", |_| landed.exists());
+    let landed = library.join("Alpha/far.txt");
+    rig.until("lands in the folder that opened", |_| landed.exists());
 }
 
 /// Let go in the very moment the window goes to another folder, before that shows, the files stay
@@ -832,6 +844,325 @@ fn a_drop_as_a_folder_opens_copies_with_control() {
     let landed = library.join("Album/far.txt");
     rig.until("lands in the folder opened", |_| landed.exists());
     assert!(from.exists(), "a copy leaves the other app's file");
+}
+
+/// What a drag carries, and when it is let go after the folder under it sprang open.
+#[derive(Clone, Copy, Debug)]
+struct Release {
+    /// A folder of the library's own, else another app's file.
+    own: bool,
+    /// What the folder holds has been read.
+    listed: bool,
+    /// Draws in between.
+    draws: usize,
+    /// The view has changed again since the last of them.
+    changed: bool,
+}
+
+const RELEASES: [Release; 5] = [
+    Release { own: false, listed: false, draws: 0, changed: false },
+    Release { own: false, listed: true, draws: 0, changed: false },
+    Release { own: true, listed: true, draws: 2, changed: false },
+    Release { own: false, listed: true, draws: 8, changed: false },
+    Release { own: false, listed: false, draws: 2, changed: true },
+];
+
+impl Rig {
+    fn dispatch(&mut self, events: impl IntoIterator<Item = PlatformInput>) {
+        let handle = self.host.window_handle(self.window).unwrap();
+        self.cx.update(|cx| {
+            for event in events {
+                let _ = handle.update(cx, |_, window, cx| window.dispatch_event(event, cx));
+            }
+        });
+    }
+
+    /// Drags the folder `Aster` of `list`, or a file of another app's, onto its folder `Aria`, rests
+    /// there until that opens, moves on to `then`, and lets go. The name of what was dragged.
+    fn drop_as_it_opens(&mut self, list: &str, release: Release, then: Option<(f32, f32)>) -> &'static str {
+        let button = gpui::MouseButton::Left;
+        let over = |own: bool, at| match own {
+            true => PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: point_at(at),
+                pressed_button: Some(button),
+                ..Default::default()
+            }),
+            false => PlatformInput::FileDrop(gpui::FileDropEvent::Pending { position: point_at(at) }),
+        };
+        let at = self.row(list, "Aria");
+        if release.own {
+            let from = self.row(list, "Aster");
+            let position = point_at(from);
+            let down = gpui::MouseDownEvent { button, position, click_count: 1, ..Default::default() };
+            self.input(PlatformInput::MouseDown(down));
+            self.drag_to((from.0 + 12., from.1));
+            self.dispatch([over(true, at)]);
+        } else {
+            let entered = gpui::FileDropEvent::Entered { position: point_at(at), paths: self.stray("far.txt") };
+            self.dispatch([PlatformInput::FileDrop(entered), over(false, at)]);
+        }
+        let shown = |host: &GpuiHost, root: &Entity<Root>| {
+            host.read(|app| {
+                let tab = root.read(app).active_tab().read(app);
+                (tab.location().clone(), tab.selected_names())
+            })
+        };
+        let before = shown(&self.host, &self.root);
+        let deadline = std::time::Instant::now() + WAIT;
+        while shown(&self.host, &self.root) == before {
+            assert!(std::time::Instant::now() < deadline, "Aria opens");
+            // The pump that opens it is not followed by a draw.
+            let (host, root) = (&self.host, &self.root);
+            self.cx.update(|cx| {
+                host.pump(cx);
+                if shown(host, root) == before {
+                    host.draw(cx);
+                }
+            });
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        let (host, root) = (&self.host, &self.root);
+        self.cx.update(|cx| {
+            if release.listed {
+                host.update(cx, |app| {
+                    let tab = root.read(app).active_tab().clone();
+                    tab.update(app, |t, cx| {
+                        t.drain(WAIT, cx);
+                        t.drain_extras(WAIT, cx);
+                    });
+                });
+            }
+            for _ in 0..release.draws {
+                host.draw(cx);
+                host.pump(cx);
+            }
+        });
+        if let Some(to) = then {
+            self.dispatch([over(release.own, to)]);
+            self.frames(4);
+        }
+        let position = point_at(then.unwrap_or(at));
+        let let_go = match release.own {
+            true => {
+                PlatformInput::MouseUp(gpui::MouseUpEvent { button, position, click_count: 1, ..Default::default() })
+            }
+            false => PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position }),
+        };
+        let (host, root) = (&self.host, &self.root);
+        let handle = host.window_handle(self.window).unwrap();
+        undrawn(&mut self.cx, |cx| {
+            if release.changed {
+                host.update(cx, |app| {
+                    let tab = root.read(app).active_tab().clone();
+                    tab.update(app, |t, cx| {
+                        t.drain(WAIT, cx);
+                        t.drain_extras(WAIT, cx);
+                        cx.notify();
+                    });
+                });
+            }
+            let _ = handle.update(cx, |_, window, cx| window.dispatch_event(let_go, cx));
+        });
+        self.frames(3);
+        if release.own { "Aster" } else { "far.txt" }
+    }
+}
+
+fn spring_folders(dir: &Path) {
+    for n in 0..12 {
+        fs::create_dir_all(dir.join(format!("Aria/Sub {n:02}"))).unwrap();
+    }
+    fs::create_dir_all(dir.join("Album/Inner")).unwrap();
+    fs::create_dir_all(dir.join("Aster")).unwrap();
+}
+
+/// A folder that springs open puts another one under a pointer that has not moved. The one opened
+/// is what takes the drop.
+fn lands_in_what_opened(releases: &[Release], under: &str, open: impl Fn(&mut Rig, &Path) -> String) {
+    for release in releases {
+        let mut rig = Rig::library(|library| spring_folders(&library.join(under)));
+        let dir = rig.home.join("Library").join(under);
+        let list = open(&mut rig, &dir);
+        let name = rig.drop_as_it_opens(&list, *release, None);
+        rig.until(&format!("{release:?}"), |_| dir.join("Aria").join(name).exists());
+    }
+}
+
+#[test]
+fn a_drop_as_a_folder_opens_in_the_list_lands_in_it() {
+    lands_in_what_opened(&RELEASES, "", |rig, _| {
+        rig.with_tab(|t, cx| t.set_view(View::List, cx));
+        "files-table".into()
+    });
+}
+
+#[test]
+fn a_drop_as_a_folder_opens_in_the_grid_lands_in_it() {
+    lands_in_what_opened(&RELEASES, "", |rig, _| {
+        rig.with_tab(|t, cx| t.set_view(View::Grid, cx));
+        "files-grid".into()
+    });
+}
+
+/// The row scrolls to the column that opens.
+#[test]
+fn a_drop_as_the_last_columns_folder_opens_lands_in_it() {
+    lands_in_what_opened(&RELEASES[2..], "A/B/C/D/E", |rig, dir| {
+        rig.go_to(dir);
+        "files-columns".into()
+    });
+}
+
+#[test]
+fn a_drop_as_the_next_columns_folder_opens_lands_in_it() {
+    lands_in_what_opened(&RELEASES[2..], "A/B/C/D/E", |rig, dir| {
+        rig.go_to(dir.parent().unwrap());
+        rig.with_tab(|t, cx| t.select_names(&["E"], cx));
+        "column-next".into()
+    });
+}
+
+/// Opening a folder of an earlier column takes the later ones away.
+#[test]
+fn a_drop_as_an_earlier_columns_folder_opens_lands_in_it() {
+    lands_in_what_opened(&RELEASES[2..], "A/B/C/D/E", |rig, dir| {
+        rig.go_to(dir);
+        rig.with_tab(|t, cx| t.select_names(&["Album"], cx));
+        rig.key("right");
+        rig.with_tab(|t, cx| t.select_names(&["Inner"], cx));
+        format!("column-{}", rig.tab(|t| t.column_view().ancestors().len()) - 1)
+    });
+}
+
+fn a_result_opens(view: View) {
+    let releases = [RELEASES[1], RELEASES[3]];
+    lands_in_what_opened(&releases, "", |rig, _| {
+        rig.with_tab(|t, cx| t.set_view(view, cx));
+        rig.search("Aria");
+        "results-table".into()
+    });
+}
+
+#[test]
+fn a_drop_as_a_search_result_opens_in_the_columns_lands_in_it() {
+    a_result_opens(View::Columns);
+}
+
+#[test]
+fn a_drop_as_a_search_result_opens_in_the_list_lands_in_it() {
+    a_result_opens(View::List);
+}
+
+/// Lets another app's file go over `row` at every half frame from before its folder opens until after
+/// it did: once a frame is built and not drawn, and once it is.
+fn lands_at_every_step(under: &str, open: impl Fn(&mut Rig, &Path) -> String) {
+    let mut rig = Rig::library(|library| spring_folders(&library.join(under)));
+    let dir = rig.home.join("Library").join(under);
+    let landed = dir.join("Aria/far.txt");
+    for steps in 0..10 {
+        rig.go_to(&dir);
+        let list = open(&mut rig, &dir);
+        let at = rig.row(&list, "Aria");
+        let stray = rig.stray("far.txt").paths().to_vec();
+        rig.files_over(stray, at);
+        let handle = rig.host.window_handle(rig.window).unwrap();
+        let (host, root, window) = (rig.host.clone(), rig.root.clone(), rig.window);
+        let shown = move |host: &GpuiHost| {
+            host.read(|app| {
+                let tab = root.read(app).active_tab().read(app);
+                let target = format!("{:?}", app.semantic_window(window)).contains("drop-in-opened");
+                (tab.location().clone(), tab.selected_names(), target)
+            })
+        };
+        let before = shown(&host);
+        let deadline = std::time::Instant::now() + WAIT;
+        while !undrawn(&mut rig.cx, |cx| {
+            host.pump(cx);
+            if shown(&host) == before {
+                host.draw(cx);
+                return false;
+            }
+            for step in 0..steps {
+                if step % 2 == 0 { host.draw(cx) } else { host.pump(cx) }
+            }
+            let let_go = PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position: point_at(at) });
+            let _ = handle.update(cx, |_, window, cx| window.dispatch_event(let_go, cx));
+            true
+        }) {
+            assert!(std::time::Instant::now() < deadline, "Aria opens");
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        rig.frames(3);
+        rig.until(&format!("lands {steps} steps on"), |_| landed.exists());
+        rig.settle();
+        fs::remove_file(&landed).unwrap();
+    }
+}
+
+#[test]
+fn a_drop_at_any_step_of_a_folder_opening_in_the_list_lands_in_it() {
+    lands_at_every_step("", |rig, _| {
+        rig.with_tab(|t, cx| t.set_view(View::List, cx));
+        "files-table".into()
+    });
+}
+
+#[test]
+fn a_drop_at_any_step_of_a_folder_opening_in_the_grid_lands_in_it() {
+    lands_at_every_step("", |rig, _| {
+        rig.with_tab(|t, cx| t.set_view(View::Grid, cx));
+        "files-grid".into()
+    });
+}
+
+#[test]
+fn a_drop_at_any_step_of_a_folder_opening_in_the_columns_lands_in_it() {
+    lands_at_every_step("A/B/C/D/E", |rig, dir| {
+        rig.go_to(dir);
+        "files-columns".into()
+    });
+}
+
+#[test]
+fn a_drop_at_any_step_of_a_search_result_opening_lands_in_it() {
+    lands_at_every_step("", |rig, _| {
+        rig.with_tab(|t, cx| t.set_view(View::List, cx));
+        rig.search("Aria");
+        "results-table".into()
+    });
+}
+
+/// A folder of the path opens, and the bar shows other folders of the path in its place.
+#[test]
+fn a_drop_as_a_folder_in_the_path_opens_lands_in_it() {
+    let mut rig = Rig::library(|library| fs::create_dir_all(library.join("A/B/C/D/E/F")).unwrap());
+    let library = rig.home.join("Library");
+    rig.with_tab(|t, cx| t.set_view(View::List, cx));
+    rig.go_to(&library.join("A/B/C/D/E/F"));
+    let crumb = (0..12).rev().map(|i| format!("crumb-drop-{i}")).find(|id| rig.node(id).is_some()).unwrap();
+    let at = rig.middle(&crumb);
+    let stray = rig.stray("far.txt").paths().to_vec();
+    rig.files_over(stray, at);
+    let opened = library.join("A/B/C/D/E");
+    rig.until("E opens", |r| r.location() == Location::Dir(opened.clone()));
+    rig.settle();
+    rig.rest();
+    assert_eq!(rig.mark(), Some(("drop-in-opened".to_owned(), None)));
+    rig.let_go(at);
+    rig.until("lands in E", |_| opened.join("far.txt").exists());
+}
+
+#[test]
+fn a_drag_that_moves_on_after_a_folder_opened_drops_in_one_of_its_own() {
+    let mut rig = Rig::library(spring_folders);
+    let aria = rig.home.join("Library/Aria");
+    rig.with_tab(|t, cx| t.set_view(View::List, cx));
+    rig.go_to(&aria);
+    let sub = rig.row("files-table", "Sub 07");
+    rig.go_to(aria.parent().unwrap());
+    let release = Release { own: true, listed: true, draws: 2, changed: false };
+    let name = rig.drop_as_it_opens("files-table", release, Some(sub));
+    rig.until("lands in the folder it moved to", |_| aria.join("Sub 07").join(name).exists());
 }
 
 /// A folder dragged a little and let go where it was, or on another of the folders dragged with it,
@@ -894,6 +1225,15 @@ fn a_drop_that_comes_to_nothing_says_so() {
 }
 
 impl Rig {
+    fn search(&mut self, name: &str) {
+        let window = self.window;
+        self.with_app(|app| app.dispatch_action(window, &trove::actions::FocusSearch));
+        let search = self.node("search").expect("a search field").id;
+        let typed = nd::components::TextChanged { text: name.into() };
+        self.with_app(|app| app.events().emitter(search).emit(typed));
+        self.until("the results show", |r| r.tab(|t| t.showing_results() && !t.results().names().is_empty()));
+    }
+
     /// What is outlined under the drag: an element or a list as a whole, or an item in one.
     fn mark(&self) -> Option<(String, Option<usize>)> {
         let (node, item) = self.host.backend().drop_mark()?;
@@ -904,10 +1244,13 @@ impl Rig {
 
     fn files_over(&mut self, paths: Vec<PathBuf>, to: (f32, f32)) {
         let (position, paths) = (point_at(to), gpui::ExternalPaths(paths.into()));
-        self.file_drop(gpui::FileDropEvent::Exited);
-        self.file_drop(gpui::FileDropEvent::Entered { position, paths });
-        self.file_drop(gpui::FileDropEvent::Pending { position });
-        self.frames(3);
+        let [exited, entered, pending] = [
+            gpui::FileDropEvent::Exited,
+            gpui::FileDropEvent::Entered { position, paths },
+            gpui::FileDropEvent::Pending { position },
+        ];
+        // One frame only: on a slow machine the second can come after the rest that opens a folder.
+        self.inputs([exited, entered, pending].map(PlatformInput::FileDrop));
     }
 
     fn let_go(&mut self, at: (f32, f32)) {
@@ -1109,12 +1452,7 @@ fn the_space_beside_search_results_takes_nothing() {
     let mut rig = Rig::library(folders);
     let library = rig.home.join("Library");
     let from = rig.stray("far.txt").paths()[0].clone();
-    let window = rig.window;
-    rig.with_app(|app| app.dispatch_action(window, &trove::actions::FocusSearch));
-    let search = rig.node("search").expect("a search field").id;
-    let typed = nd::components::TextChanged { text: "Zine".into() };
-    rig.with_app(|app| app.events().emitter(search).emit(typed));
-    rig.until("the results show", |r| r.tab(|t| t.showing_results() && !t.results().names().is_empty()));
+    rig.search("Zine");
     let table = rig.foot("results-table");
     rig.files_over(vec![from.clone()], table);
     assert_eq!(rig.mark(), None);
@@ -1256,4 +1594,118 @@ fn a_drop_says_how_many_it_left_out() {
     rig.let_go(at);
     rig.until("a drop of nothing else says so too", |r| r.notices().len() == 3);
     assert_eq!(rig.notices()[2], "2 items were left out of the drop");
+}
+
+/// Two folders alike down to the names in them, for a window that goes from one to the other.
+fn twins(library: &Path) {
+    for twin in ["Left", "Right"] {
+        fs::create_dir_all(library.join(twin).join("Mid/Deep/End")).unwrap();
+    }
+}
+
+/// A file let go on a row in the moment the tab goes from a folder of the one twin to the same of the
+/// other, while the screen still shows the first, never lands in the second's row of that name.
+fn stays_out_of_its_namesake(view: View, row: impl Fn(&mut Rig) -> (f32, f32)) {
+    let mut rig = Rig::library(twins);
+    let library = rig.home.join("Library");
+    rig.with_tab(|t, cx| t.set_view(view, cx));
+    rig.go_to(&library.join("Left/Mid"));
+    rig.with_tab(|t, cx| t.select_names(&["Deep"], cx));
+    let at = row(&mut rig);
+    let from = rig.stray("far.txt").paths()[0].clone();
+    rig.files_over(vec![from.clone()], at);
+    assert!(matches!(rig.mark(), Some((_, Some(_)))), "{view:?}: a row is outlined at {at:?}");
+    let to = library.join("Right/Mid");
+    let (host, root, window) = (&rig.host, &rig.root, rig.window);
+    let handle = host.window_handle(window).unwrap();
+    undrawn(&mut rig.cx, |cx| {
+        host.update(cx, |app| {
+            app.dispatch_action(window, &GoTo(to.clone()));
+            app.frame();
+            let tab = root.read(app).active_tab().clone();
+            assert_eq!(tab.read(app).location(), &Location::Dir(to));
+            tab.update(app, |t, cx| {
+                t.select_names(&["Deep"], cx);
+                t.drain(WAIT, cx);
+                t.drain_extras(WAIT, cx);
+            });
+            app.frame();
+        });
+        let release = PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position: point_at(at) });
+        let _ = handle.update(cx, |_, window, cx| window.dispatch_event(release, cx));
+    });
+    rig.frames(3);
+    rig.with_app(trove::ops::run_deferred);
+    rig.settle();
+    let stray = |dir: &Path| fs::read_dir(dir).unwrap().any(|e| e.unwrap().file_name() == "far.txt");
+    let right = ["Right", "Right/Mid", "Right/Mid/Deep", "Right/Mid/Deep/End"].map(|dir| library.join(dir));
+    assert!(!right.iter().any(|dir| stray(dir)), "{view:?}: dropped at {at:?} on the folder that came");
+}
+
+#[test]
+fn a_drop_on_a_row_of_the_list_never_goes_to_its_namesake() {
+    stays_out_of_its_namesake(View::List, |rig| rig.row("files-table", "Deep"));
+}
+
+#[test]
+fn a_drop_on_a_tile_never_goes_to_its_namesake() {
+    stays_out_of_its_namesake(View::Grid, |rig| rig.row("files-grid", "Deep"));
+}
+
+#[test]
+fn a_drop_on_a_row_of_the_column_never_goes_to_its_namesake() {
+    stays_out_of_its_namesake(View::Columns, |rig| rig.row("files-columns", "Deep"));
+}
+
+#[test]
+fn a_drop_on_a_row_of_the_next_column_never_goes_to_its_namesake() {
+    stays_out_of_its_namesake(View::Columns, |rig| rig.row("column-next", "End"));
+}
+
+#[test]
+fn a_drop_on_a_row_of_an_earlier_column_never_goes_to_its_namesake() {
+    stays_out_of_its_namesake(View::Columns, |rig| {
+        let before = rig.tab(|t| t.column_view().ancestors().len()) - 1;
+        rig.row(&format!("column-{before}"), "Mid")
+    });
+}
+
+/// Control over a trash moves all the same, and what the other app lets only be copied stays.
+#[test]
+fn a_trash_moves_with_control_held_and_leaves_what_may_only_be_copied() {
+    let mut rig = Rig::library(folders);
+    let trash = rig.home.join(".local/share/Trash");
+    fs::create_dir_all(trash.join("files")).unwrap();
+    fs::create_dir_all(trash.join("info")).unwrap();
+    rig.with_tab(|t, cx| t.set_view(View::List, cx));
+    let own = rig.home.join("Library/own.txt");
+    fs::write(&own, "own").unwrap();
+    rig.with_tab(|t, cx| t.reload(cx));
+    let old = trash.join("files/old.txt");
+    let (all, others) = (rig.places_for(&rig.home.join("todo.txt")), rig.places_for(&old));
+    let bin = all.iter().find(|(row, _)| !others.contains_key(row)).map(|(_, at)| *at).expect("the Trash");
+    // On a slow machine one of those drags rests on a place, which opens it.
+    rig.go_to(own.parent().unwrap());
+    let from = rig.row("files-table", "own.txt");
+    let control = gpui::Modifiers::control();
+    let button = gpui::MouseButton::Left;
+    let down = gpui::MouseDownEvent { button, position: point_at(from), click_count: 1, ..Default::default() };
+    rig.input(PlatformInput::MouseDown(down));
+    rig.drag_to((from.0 + 12., from.1));
+    let position = point_at(bin);
+    let over = gpui::MouseMoveEvent { position, pressed_button: Some(button), modifiers: control };
+    let up = gpui::MouseUpEvent { button, position, click_count: 1, modifiers: control };
+    rig.inputs([PlatformInput::MouseMove(over), PlatformInput::MouseUp(up)]);
+    rig.until("trashed", |_| !own.exists() && trash.join("files/own.txt").exists());
+
+    let far = rig.stray("far.txt").paths()[0].clone();
+    rig.files_over(vec![far.clone()], bin);
+    rig.file_drop(gpui::FileDropEvent::Modifiers(control));
+    rig.let_go(bin);
+    rig.frames(3);
+    rig.with_app(trove::ops::run_deferred);
+    rig.settle();
+    assert!(far.exists() && !trash.join("files/far.txt").exists());
+    let said = rig.notices();
+    assert!(said.iter().any(|n| n.contains("only lets these files be copied")), "{said:?}");
 }

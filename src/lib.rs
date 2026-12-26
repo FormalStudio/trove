@@ -350,8 +350,10 @@ pub(crate) fn start_for(items: bool, paths: Vec<PathBuf>) -> Start {
 }
 
 pub fn run() -> nd::Result<()> {
+    // In a helper process this does not return.
+    let app = app();
     match std::env::args_os().nth(1).as_deref().and_then(|a| a.to_str()) {
-        Some("--pick") => return run_picker(),
+        Some("--pick") => return run_picker(app),
         // nd-allow(cfg-target-os): see the portal module.
         #[cfg(target_os = "linux")]
         Some("--portal") => {
@@ -370,7 +372,7 @@ pub fn run() -> nd::Result<()> {
             args.retain(|a| a != "--dev");
             let root = args.into_iter().next().map_or_else(|| env::get().home.clone(), arg_path);
             let root = std::path::absolute(&root).unwrap_or(root);
-            return app().run(move |cx| {
+            return app.run(move |cx| {
                 let window = usage::open(cx, root.clone());
                 if dev {
                     window.root().clone().update(cx, |v, cx| v.set_developer(true, cx));
@@ -382,7 +384,7 @@ pub fn run() -> nd::Result<()> {
         Some("--file-manager") => {
             trace::init();
             pump::set_live();
-            return app().run(|cx| {
+            return app.run(|cx| {
                 init(cx);
                 file_manager::start(cx, true);
             });
@@ -392,7 +394,7 @@ pub fn run() -> nd::Result<()> {
         Some("--preview") => {
             trace::init();
             pump::set_live();
-            return app().run(|cx| {
+            return app.run(|cx| {
                 init(cx);
                 viewer::start(cx);
             });
@@ -402,7 +404,7 @@ pub fn run() -> nd::Result<()> {
     trace::init();
     pump::set_live();
     let (start, properties) = start_from(std::env::args_os().skip(1).collect());
-    app().run(move |cx| {
+    app.run(move |cx| {
         let window = open(cx, start.clone());
         if !properties.is_empty() {
             properties::open(cx, window.id(), properties.clone());
@@ -414,7 +416,7 @@ pub fn run() -> nd::Result<()> {
 }
 
 /// `trove --pick`: the request as JSON on stdin, the outcome as one JSON line on stdout.
-fn run_picker() -> nd::Result<()> {
+fn run_picker(app: Application) -> nd::Result<()> {
     use std::io::{Read, Write};
     let mut input = Vec::new();
     let request = std::io::stdin()
@@ -430,7 +432,7 @@ fn run_picker() -> nd::Result<()> {
     };
     trace::init();
     pump::set_live();
-    app().run(move |cx| {
+    app.run(move |cx| {
         let window = std::rc::Rc::new(std::cell::Cell::new(None));
         let id = window.clone();
         let handle = open_picker(cx, request, move |outcome, cx| {

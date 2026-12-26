@@ -698,8 +698,8 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
             let _ = act.update(cx, |t, cx| t.activate(e.key, window, cx));
         })
         .empty(empty);
-    let table = crate::tab::drags_files(table, ids, tab.drop_dests(&r.list), move |id, window, cx| {
-        let _ = spring.update(cx, |t, cx| t.spring_open(*id, window, cx));
+    let table = crate::tab::drags_files(table, ids, tab.drop_dests(&r.list), move |id, _, cx| {
+        let _ = spring.update(cx, |t, cx| t.spring_open(*id, cx));
     });
     v_flex()
         .id("results")
