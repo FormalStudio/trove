@@ -167,6 +167,10 @@ fn is_no_recording(path: &Path, mime: &str) -> bool {
     if !matches!(kind_of(&name, mime, &[]), Kind::Video | Kind::Audio) {
         return false;
     }
+    // Opening a pipe waits for its writer, and opening a device can set it going.
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
     let mut head = Vec::new();
     let read = std::fs::File::open(path).and_then(|file| file.take(HEAD).read_to_end(&mut head));
     read.is_ok() && kind_of(&name, mime, &head) == Kind::Other
@@ -715,4 +719,25 @@ pub fn info_section(item: &Item, loaded: &Loaded, today: &Today, theme: &Theme) 
                 )
                 .into_any_element()
         }))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pipe_named_like_a_film_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let (pipe, junk) = (dir.path().join("pipe.mp4"), dir.path().join("junk.mp4"));
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        std::fs::write(&junk, b"\0\x01\x02\x03junk\xff").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for path in [pipe, junk] {
+                let _ = tx.send(is_no_recording(&path, "video/mp4"));
+            }
+        });
+        let next = || rx.recv_timeout(Duration::from_secs(10));
+        assert_eq!((next(), next()), (Ok(false), Ok(true)));
+    }
 }
