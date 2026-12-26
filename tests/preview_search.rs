@@ -810,3 +810,89 @@ fn leave_to_read_a_large_file_is_not_for_another_in_its_place() {
     go(&mut h, 1);
     assert!(!is_read(&h), "nobody asked for this one");
 }
+
+/// Shows `paths` in a window on another app's files, with `index` on screen and nothing read yet
+/// that the last look said.
+fn shows_files(h: &mut Harness, paths: &[PathBuf], index: usize) {
+    h.quicklook().update(&mut h.cx, |q, cx| q.show_files(paths.to_vec(), index, None, None, false, cx));
+    h.settle();
+}
+
+#[test]
+fn a_large_file_put_in_the_place_of_the_one_asked_for_is_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let large = |name: &str| {
+        let path = dir.path().join(name);
+        fs::write(&path, b"\x89PNG\r\n\x1a\n").unwrap();
+        fs::File::options().write(true).open(&path).unwrap().set_len(210 << 20).unwrap();
+        path
+    };
+    let path = large("large.png");
+    let mut h = Harness::at(look());
+    shows_files(&mut h, std::slice::from_ref(&path), 0);
+    trove::ops::run_deferred(&mut h.cx);
+    h.settle();
+    let panel = h.panel();
+    click(&mut h.cx, panel, "nd-preview-load");
+    h.cx.run_until_idle();
+    // The view lets the list rest before it reads.
+    fs::rename(large("other.png"), &path).unwrap();
+    h.settle();
+    assert!(!h.shows("nd-preview-picture-"), "nobody asked for this one");
+    trove::ops::run_deferred(&mut h.cx);
+    h.settle();
+    assert!(!h.shows("nd-preview-picture-"));
+    click(&mut h.cx, panel, "nd-preview-load");
+    h.settle();
+    assert!(h.shows("nd-preview-picture-"));
+}
+
+#[test]
+fn a_look_that_is_back_after_a_step_past_the_file_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["a.txt", "b.txt"].map(|name| dir.path().join(name));
+    fs::write(&paths[0], "alpha").unwrap();
+    fs::write(&paths[1], "beta, the first").unwrap();
+    let mut h = Harness::at(look());
+    shows_files(&mut h, &paths, 0);
+    trove::ops::run_deferred(&mut h.cx);
+    h.settle();
+    fs::write(&paths[1], "beta, the second").unwrap();
+    // The look is taken with the step, and what it found comes after the step back.
+    shows_files(&mut h, &paths, 1);
+    shows_files(&mut h, &paths, 0);
+    trove::ops::run_deferred(&mut h.cx);
+    h.settle();
+    shows_files(&mut h, &paths, 1);
+    let tree = h.snapshot();
+    assert!(tree.contains("beta, the second") && !tree.contains("beta, the first"), "{tree}");
+}
+
+#[test]
+fn a_folder_put_in_the_place_of_another_has_its_own_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = |name: &str, length: u64| {
+        let path = dir.path().join(name);
+        fs::create_dir(&path).unwrap();
+        fs::File::create(path.join("file")).unwrap().set_len(length).unwrap();
+        path
+    };
+    let (shown, other) = (folder("shown", 1000), folder("other", 5000));
+    let mut h = Harness::at(look());
+    let has = |h: &mut Harness, bytes: u64| {
+        for _ in 0..100 {
+            trove::ops::run_deferred(&mut h.cx);
+            h.settle();
+            if h.quicklook().read(&h.cx).loaded().total.is_some_and(|total| total / 1000 == bytes) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{:?} instead of {bytes} kB", h.quicklook().read(&h.cx).loaded().total);
+    };
+    shows_files(&mut h, std::slice::from_ref(&shown), 0);
+    has(&mut h, 1);
+    fs::rename(&shown, dir.path().join("away")).unwrap();
+    fs::rename(&other, &shown).unwrap();
+    has(&mut h, 5);
+}

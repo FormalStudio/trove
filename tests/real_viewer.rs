@@ -820,20 +820,19 @@ impl Beside {
     }
 }
 
+/// The look is taken away from the UI, so it can be back before the step back as well. The order is
+/// held in `a_look_that_is_back_after_a_step_past_the_file_counts`. This shows that the picture on
+/// the screen is the new one either way.
 #[test]
 fn real_viewer_shows_a_file_as_it_is_after_a_step_past_it() {
     if !real_allowed() {
         return;
     }
     let mut it = Beside::start();
-    // A look can be back before the second step.
-    for (now, was) in [(BLUE, RED), (RED, BLUE), (BLUE, RED), (RED, BLUE), (BLUE, RED), (RED, BLUE)] {
-        std::fs::rename(it.desktop.picture("new.png", (300, 300), now), &it.next).unwrap();
-        it.step_past();
-        until("the new picture", || it.desktop.shows(now));
-        assert!(!it.desktop.shows(was));
-        it.leave();
-    }
+    std::fs::rename(it.desktop.picture("new.png", (300, 300), BLUE), &it.next).unwrap();
+    it.step_past();
+    until("the new picture", || it.desktop.shows(BLUE));
+    assert!(!it.desktop.shows(RED));
 }
 
 #[test]
@@ -912,6 +911,9 @@ fn real_viewer_closes_on_a_file_whose_folder_goes() {
     }
 }
 
+/// The watch can see the file between the write and the time put back, and then the time alone tells
+/// the two apart. That a stamp does without is nd's to test. This shows that the picture on the
+/// screen is the new one either way.
 #[test]
 fn real_viewer_sees_a_file_rewritten_with_its_length_and_time_kept() {
     if !real_allowed() {
@@ -922,20 +924,50 @@ fn real_viewer_sees_a_file_rewritten_with_its_length_and_time_kept() {
     let shown = desktop.picture("beside/a.png", (300, 300), RED);
     let other = desktop.picture("other.png", (300, 300), BLUE);
     make_alike(&[&shown, &other]);
-    let (red, blue) = (std::fs::read(&shown).unwrap(), std::fs::read(&other).unwrap());
+    let blue = std::fs::read(&other).unwrap();
     let written = std::fs::metadata(&shown).unwrap().modified().unwrap();
     let app = desktop.caller();
     app.show(&[&shown], 0);
     until("the picture", || desktop.shows(RED));
     let pid = desktop.viewer().unwrap();
     let file = std::fs::File::options().write(true).open(&shown).unwrap();
-    // The watch can be as fast as to see the file between the two calls.
-    for (bytes, color) in [(&blue, BLUE), (&red, RED)].into_iter().cycle().take(6) {
-        assert!(desktop.follows(pid, &folder));
-        file.write_all_at(bytes, 0).unwrap();
-        file.set_modified(written).unwrap();
-        until("the new picture", || desktop.shows(color));
+    assert!(desktop.follows(pid, &folder));
+    file.write_all_at(&blue, 0).unwrap();
+    file.set_modified(written).unwrap();
+    until("the new picture", || desktop.shows(BLUE));
+}
+
+#[test]
+fn real_viewer_shows_a_picture_that_changes_faster_than_it_is_read() {
+    if !real_allowed() {
+        return;
     }
+    let desktop = Desktop::start("Dwerg", true);
+    let folder = desktop.folder("beside");
+    let shown = desktop.picture("beside/a.png", (300, 300), RED);
+    let large = desktop.picture("large.png", (4000, 3000), BLUE);
+    let app = desktop.caller();
+    app.show(&[&shown], 0);
+    until("the picture", || desktop.shows(RED));
+    assert!(desktop.follows(desktop.viewer().unwrap(), &folder));
+    let is_over = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let new = folder.join("new.png");
+            while !is_over.load(std::sync::atomic::Ordering::Relaxed) {
+                std::fs::copy(&large, &new).unwrap();
+                std::fs::rename(&new, &shown).unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        });
+        let end = Instant::now() + Duration::from_secs(40);
+        let mut comes = false;
+        while !comes && Instant::now() < end {
+            comes = desktop.shows(BLUE);
+        }
+        is_over.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(comes, "it never shows what is written all the time");
+    });
 }
 
 #[test]

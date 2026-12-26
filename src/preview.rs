@@ -268,6 +268,13 @@ impl Loaded {
         self.watch.as_ref().is_some_and(|w| parts.iter().any(|p| matches!(p, Part::Removed(g) if *g == w.0)))
     }
 
+    /// Somebody found the file, there and now.
+    pub fn found(&self) {
+        if let Some((_, watch)) = &self.watch {
+            watch.found();
+        }
+    }
+
     /// Why the file does not play, where nd says nothing of it: in the words nd has for a film that
     /// its player gave up on.
     fn trouble(&self) -> Option<&'static str> {

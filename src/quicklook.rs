@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use nd::core::WindowId;
 use nd::prelude::*;
-use nd::preview::{Arrow, Content, Event, Form, ItemAction, OPEN, Preview as View};
+use nd::preview::{Arrow, Content, Data, Event, Form, ItemAction, OPEN, Preview as View};
 use trove_fs::EntryId;
 
 use crate::actions::GoTo;
@@ -91,6 +91,7 @@ pub struct QuickLook {
     turn: u64,
     /// The file that is being opened.
     opening: Option<PathBuf>,
+    /// Stops what measures the folder on screen, in the state it was in when that began.
     walk: Option<Arc<AtomicBool>>,
     /// The items stepped through when several were selected; empty to step through the folder.
     picked: Vec<Item>,
@@ -363,9 +364,7 @@ impl QuickLook {
         if self.item == item {
             return;
         }
-        if let Some(stop) = self.walk.take() {
-            stop.store(true, Ordering::Relaxed);
-        }
+        self.forget_size();
         self.loaded = Loaded::default();
         match &item {
             Some(i) => {
@@ -384,7 +383,7 @@ impl QuickLook {
         self.item = item;
         self.refresh(cx);
         // What was read ahead can be old by now. The loader's answer brings another look.
-        if let Some(path) = self.item.as_ref().map(|i| i.path.clone()).filter(|p| self.files.version(p).is_some()) {
+        if let Some(path) = self.item.as_ref().map(|i| i.path.clone()).filter(|p| self.files.state(p).is_some()) {
             let look = self.files.look(path, true);
             self.take_look(look, cx);
         }
@@ -400,6 +399,13 @@ impl QuickLook {
                     self.files.want(path);
                 }
                 self.refresh(cx);
+            }
+            // It was in another state than the look found by the time it was read.
+            Event::Changed(id) => {
+                if let Some(path) = self.around.iter().map(|i| &i.path).find(|p| preview::id_of(p) == **id) {
+                    let look = self.files.look(path.clone(), true);
+                    self.take_look(look, cx);
+                }
             }
             Event::Arrow(arrow) => self.tell(Told::Arrow(*arrow), cx),
             Event::Close if self.closing > 0 => self.closing -= 1,
@@ -477,13 +483,11 @@ impl QuickLook {
                 let loaded = if *i == item { &self.loaded } else { &Loaded::default() };
                 let mut out = preview::view_item(i, loaded, picture).facts(preview::facts(i, loaded, &today));
                 if matches!(self.source, Some(Source::App { .. })) {
-                    match self.files.version(&i.path) {
-                        Some(version) => out.version = version,
-                        None => out.content = Content::Loading(None),
-                    }
-                    if self.files.is_held_back(&i.path) {
-                        out.content = Content::Absent;
-                    }
+                    out.content = match self.files.state(&i.path) {
+                        _ if self.files.is_held_back(&i.path) => Content::Absent,
+                        Some(state) => Content::Ready(Data::File { path: i.path.clone(), state }),
+                        None => Content::Loading(None),
+                    };
                 }
                 out
             })
@@ -524,8 +528,12 @@ impl QuickLook {
     fn saw(&mut self, look: &FileLook, seen: Seen, cx: &mut Context<Self>) {
         let verdict = self.files.saw(look, seen);
         let is_current = self.item.as_ref().is_some_and(|i| i.path == look.path);
+        if is_current && seen.is_there() {
+            self.loaded.found();
+        }
         match verdict {
-            Verdict::Holds => return,
+            // The view may have given up what it was to read, and tries again now.
+            Verdict::Holds => return self.refresh(cx),
             Verdict::Gone if is_current => return self.tell(Told::Gone, cx),
             Verdict::First | Verdict::Other | Verdict::Gone => {}
         }
@@ -533,6 +541,12 @@ impl QuickLook {
             let changed = |i: &&mut Item| i.path == look.path && i.is_dir != seen.is_dir;
             let changed = self.picked.iter_mut().chain(&mut self.item).filter(changed);
             changed.for_each(|i| *i = Item::of(look.path.clone(), seen.is_dir, None));
+        }
+        if is_current && verdict == Verdict::Other {
+            self.forget_size();
+            if seen.is_dir && self.loaded.info.is_some() {
+                self.measure_folder(cx);
+            }
         }
         self.refresh(cx);
         // The size of a picture comes with its information.
@@ -555,7 +569,9 @@ impl QuickLook {
         {
             self.loader.request(Job::One { path, app: self.loaded.app.is_none(), watch: false });
             is_told = true;
+            // The look says it of another app's file.
             if !is_apps {
+                self.forget_size();
                 self.view.update(cx, |v, cx| v.reload(cx));
             }
         }
@@ -578,21 +594,29 @@ impl QuickLook {
             self.present(cx);
         }
         if self.walk.is_none() && self.loaded.info.as_ref().is_some_and(|i| i.is_dir) {
-            self.measure_folder(current, cx);
+            self.measure_folder(cx);
         }
         cx.notify();
     }
 
-    fn measure_folder(&mut self, generation: u64, cx: &mut Context<Self>) {
+    fn forget_size(&mut self) {
+        if let Some(stop) = self.walk.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        self.loaded.total = None;
+    }
+
+    fn measure_folder(&mut self, cx: &mut Context<Self>) {
         let Some(item) = &self.item else { return };
         let path = item.path.clone();
         let stop = Arc::new(AtomicBool::new(false));
         self.walk = Some(stop.clone());
+        let walk = stop.clone();
         crate::ops::background(
             cx.weak_entity(),
             move || trove_ops::props::usage(&[path], &stop),
             move |this, usage, cx| {
-                if this.loader.current() == generation {
+                if this.walk.as_ref().is_some_and(|w| Arc::ptr_eq(w, &walk)) {
                     this.loaded.total = Some(usage.bytes);
                     this.refresh(cx);
                 }
