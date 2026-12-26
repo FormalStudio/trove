@@ -492,7 +492,9 @@ fn a_drop_on_a_tab_goes_to_the_tab_it_names_wherever_that_is_by_now() {
         local: Point::default(),
         source_window: h.window.id(),
         slot: Some(DropSlot { parent: None, index, on: Some(format!("tab-{tab}").into()) }),
+        destination: None,
         modifiers: KeyModifiers::default(),
+        action: None,
     };
     let (moved, gone) = (drop(ids[1], 0, h.work().join("a.txt")), drop(99, 0, h.work().join("two/a.txt")));
     h.cx.emit(strip, moved);

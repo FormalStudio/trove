@@ -147,6 +147,12 @@ impl Desktop {
         Caller { signals: rule(DWERG), nautilus: rule(NAUTILUS), conn }
     }
 
+    /// A mouse and keyboard. Made before the window: the first key of a new one can come before the
+    /// window knows that there is a keyboard.
+    fn input(&self) -> VirtualInput {
+        VirtualInput::connect_socket(&self.labwc.wayland_socket(), (1280, 720)).unwrap()
+    }
+
     fn titles(&self) -> Vec<String> {
         window_parents(&self.labwc.wayland_socket()).unwrap().into_iter().map(|(title, _)| title).collect()
     }
@@ -237,11 +243,11 @@ fn real_viewer_shows_steps_and_closes() {
         return;
     }
     let desktop = Desktop::start("Dwerg", true);
+    let mut input = desktop.input();
     let (a, b) = (desktop.write("a.txt", b"one"), desktop.write("b c.txt", b"two"));
     let mut app = desktop.caller();
     app.show(&[&a, &b], 0);
     desktop.wait_title("a.txt");
-    let mut input = VirtualInput::connect_socket(&desktop.labwc.wayland_socket(), (1280, 720)).unwrap();
     input.key(RIGHT, &[]).unwrap();
     assert_eq!(app.hears(), "Moved 1");
     desktop.wait_title("b c.txt");
@@ -389,6 +395,7 @@ fn real_viewer_speaks_nautilus_in_dwerg_alone() {
     }
     {
         let desktop = Desktop::start("Dwerg", true);
+        let mut input = desktop.input();
         let (a, b) = (desktop.write("a.txt", b"one"), desktop.write("b.txt", b"two"));
         let mut app = desktop.caller();
         let show = |app: &Caller, path: &Path, switch: bool| {
@@ -405,7 +412,6 @@ fn real_viewer_speaks_nautilus_in_dwerg_alone() {
         show(&app, &a, false);
         desktop.wait_title("a.txt");
         until("it says that it is there", || visible(&app));
-        let mut input = VirtualInput::connect_socket(&desktop.labwc.wayland_socket(), (1280, 720)).unwrap();
         input.key(RIGHT, &[]).unwrap();
         let step = Caller::next(&mut app.nautilus, Duration::from_secs(10)).expect("the arrow");
         assert_eq!(step.header().member().unwrap().as_str(), "SelectionEvent");
@@ -489,6 +495,7 @@ fn real_app_and_viewer_are_two_processes() {
         return;
     }
     let desktop = Desktop::start("Dwerg", true);
+    let mut input = desktop.input();
     let (a, b) = (desktop.write("a.txt", b"one"), desktop.write("b.txt", b"two"));
     let (app, lines) = desktop.app(&[&a, &b]);
     says(&lines, "shown true true");
@@ -499,7 +506,6 @@ fn real_app_and_viewer_are_two_processes() {
     assert_ne!(desktop.viewer(), Some(app.0.id()));
 
     // The keys go to the preview: the focus came with the call.
-    let mut input = VirtualInput::connect_socket(&desktop.labwc.wayland_socket(), (1280, 720)).unwrap();
     input.key(RIGHT, &[]).unwrap();
     says(&lines, "event Moved");
     desktop.wait_title("b.txt");
@@ -526,6 +532,19 @@ fn resident_mb(pid: u32) -> u64 {
     line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() / 1024
 }
 
+/// Of all its threads. Says more than the clock on a busy machine.
+fn processor_time(pid: u32) -> Duration {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let (_, fields) = stat.rsplit_once(')').unwrap();
+    let ticks: u64 = fields.split_whitespace().skip(11).take(2).map(|t| t.parse::<u64>().unwrap()).sum();
+    Duration::from_millis(ticks * 10)
+}
+
+/// An ended one that nobody waited for is still listed.
+fn is_running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/status")).is_ok_and(|s| !s.contains("State:\tZ"))
+}
+
 /// Prints the time from the call to the picture on screen with the viewer to be started and with it
 /// there, and its memory. Waits out the 30 s after which nothing of it runs.
 #[test]
@@ -541,9 +560,12 @@ fn real_viewer_time_and_memory() {
         let start = Instant::now();
         app.show(&[&picture], 0);
         let answered = start.elapsed();
+        desktop.wait_title("picture.png");
+        let there = start.elapsed();
         until("the picture", || desktop.shows_red());
-        println!("{state}: answered after {answered:?}, picture after {:?}", start.elapsed());
-        println!("{state}: {} MB resident", resident_mb(desktop.viewer().unwrap()));
+        println!("{state}: answered after {answered:?}, window after {there:?}, picture after {:?}", start.elapsed());
+        let pid = desktop.viewer().unwrap();
+        println!("{state}: {:?} of processor time so far, {} MB resident", processor_time(pid), resident_mb(pid));
         app.close();
         desktop.wait_no_window();
     }
@@ -552,7 +574,7 @@ fn real_viewer_time_and_memory() {
     let closed = Instant::now();
     std::thread::sleep(Duration::from_secs(25));
     assert_eq!(desktop.viewer(), Some(pid), "it left early");
-    until("it ends", || !Path::new(&format!("/proc/{pid}")).exists());
+    until("it ends", || !is_running(pid));
     println!("ended {:?} after it was closed", closed.elapsed());
     assert_eq!(desktop.viewer(), None);
     app.show(&[&picture], 0);

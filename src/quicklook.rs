@@ -61,9 +61,11 @@ const FIRST_LOOK: Duration = Duration::from_millis(150);
 /// The action on a heavy file.
 const LOAD: &str = "load";
 
+type OnTold = Rc<dyn Fn(Told, &mut App)>;
+
 pub struct QuickLook {
     source: Option<Source>,
-    on_told: Option<Rc<dyn Fn(Told, &mut App)>>,
+    on_told: Option<OnTold>,
     /// The other app's files as far as they were looked at.
     seen: HashMap<PathBuf, Seen>,
     /// [`Event::Close`]s still to come of windows closed here.
