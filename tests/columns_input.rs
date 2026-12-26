@@ -20,7 +20,8 @@ use trove::actions::{GoTo, OpenPlaceInNewTab};
 use trove::{Location, Root, Start, Tab, View};
 
 const WIDTH: f32 = 1200.;
-const WAIT: Duration = Duration::from_secs(5);
+/// Long enough for a machine with far more to do than it has processors.
+const WAIT: Duration = Duration::from_secs(30);
 
 struct Rig {
     cx: HeadlessAppContext,
@@ -686,6 +687,13 @@ fn undrawn<R>(cx: &mut HeadlessAppContext, run: impl FnOnce(&mut gpui::App) -> R
     cx.update(|cx| cx.new(|_| ()).update(cx, |_, cx| run(cx)))
 }
 
+/// Another app's files come over `to`, as a drag of their own.
+fn over(paths: Vec<PathBuf>, to: (f32, f32)) -> [PlatformInput; 3] {
+    let (position, paths) = (point_at(to), gpui::ExternalPaths(paths.into()));
+    let entered = gpui::FileDropEvent::Entered { position, paths };
+    [gpui::FileDropEvent::Exited, entered, gpui::FileDropEvent::Pending { position }].map(PlatformInput::FileDrop)
+}
+
 fn point_at((x, y): (f32, f32)) -> gpui::Point<gpui::Pixels> {
     gpui::point(gpui::px(x), gpui::px(y))
 }
@@ -1243,14 +1251,8 @@ impl Rig {
     }
 
     fn files_over(&mut self, paths: Vec<PathBuf>, to: (f32, f32)) {
-        let (position, paths) = (point_at(to), gpui::ExternalPaths(paths.into()));
-        let [exited, entered, pending] = [
-            gpui::FileDropEvent::Exited,
-            gpui::FileDropEvent::Entered { position, paths },
-            gpui::FileDropEvent::Pending { position },
-        ];
         // One frame only: on a slow machine the second can come after the rest that opens a folder.
-        self.inputs([exited, entered, pending].map(PlatformInput::FileDrop));
+        self.inputs(over(paths, to));
     }
 
     fn let_go(&mut self, at: (f32, f32)) {
@@ -1469,18 +1471,27 @@ fn the_space_beside_search_results_takes_nothing() {
 impl Rig {
     /// The middle of each row of the sidebar that is outlined for `carried`, by its place there.
     fn places_for(&mut self, carried: &Path) -> std::collections::BTreeMap<usize, (f32, f32)> {
-        let at = self.bounds("places");
-        let x = at.origin.x + at.size.width / 2.;
-        let mut rows = std::collections::BTreeMap::<usize, Vec<f32>>::new();
-        // Not down to where a drag scrolls the rows.
-        for y in (1..(at.size.height / 4.) as usize - 20).map(|i| at.origin.y + 4. * i as f32) {
-            self.files_over(vec![carried.to_path_buf()], (x, y));
-            if let Some((_, Some(row))) = self.mark() {
-                rows.entry(row).or_default().push(y);
+        let places = self.node("places").expect("the sidebar");
+        let rows = places.children.iter().flat_map(SemanticNode::iter).filter_map(|n| n.bounds);
+        let rows: Vec<_> =
+            rows.map(|at| (at.origin.x + at.size.width / 2., at.origin.y + at.size.height / 2.)).collect();
+        let (host, handle) = (&self.host, self.host.window_handle(self.window).unwrap());
+        let mut outlined = std::collections::BTreeMap::new();
+        // One frame for each, and no other: on a slow machine a second is a rest, which opens the place.
+        undrawn(&mut self.cx, |cx| {
+            for at in rows {
+                for event in over(vec![carried.to_path_buf()], at) {
+                    let _ = handle.update(cx, |_, window, cx| window.dispatch_event(event, cx));
+                }
+                host.pump(cx);
+                host.draw(cx);
+                if let Some((_, Some(row))) = host.backend().drop_mark() {
+                    outlined.insert(row, at);
+                }
             }
-        }
+        });
         self.file_drop(gpui::FileDropEvent::Exited);
-        rows.into_iter().map(|(row, y)| (row, (x, (y[0] + y[y.len() - 1]) / 2.))).collect()
+        outlined
     }
 
     fn bookmarks(&self) -> Vec<String> {
@@ -1684,8 +1695,6 @@ fn a_trash_moves_with_control_held_and_leaves_what_may_only_be_copied() {
     let old = trash.join("files/old.txt");
     let (all, others) = (rig.places_for(&rig.home.join("todo.txt")), rig.places_for(&old));
     let bin = all.iter().find(|(row, _)| !others.contains_key(row)).map(|(_, at)| *at).expect("the Trash");
-    // On a slow machine one of those drags rests on a place, which opens it.
-    rig.go_to(own.parent().unwrap());
     let from = rig.row("files-table", "own.txt");
     let control = gpui::Modifiers::control();
     let button = gpui::MouseButton::Left;
