@@ -47,7 +47,7 @@ impl Rig {
                 let backend = app.backend_as::<GpuiBackend>().cloned().unwrap();
                 app.set_global(Chrome(GpuiChrome::new(backend)));
                 trove::init(app);
-                let options = WindowOptions::main("main").size(size(px(WIDTH), px(700.)));
+                let options = WindowOptions::main("main").size(size(px(WIDTH), px(700.))).takes_file_moves();
                 let handle =
                     app.open_window(options, |window, cx| cx.new(|cx| Root::new(Start::Path(start), window, cx)));
                 opened = Some((handle.id(), handle.root().clone()));
@@ -679,6 +679,13 @@ impl Rig {
     }
 }
 
+/// Runs `run` inside one GPUI update: in test mode GPUI draws every changed window as the outermost
+/// update ends, which an app does not.
+fn undrawn<R>(cx: &mut HeadlessAppContext, run: impl FnOnce(&mut gpui::App) -> R) -> R {
+    use gpui::AppContext as _;
+    cx.update(|cx| cx.new(|_| ()).update(cx, |_, cx| run(cx)))
+}
+
 fn point_at((x, y): (f32, f32)) -> gpui::Point<gpui::Pixels> {
     gpui::point(gpui::px(x), gpui::px(y))
 }
@@ -795,7 +802,7 @@ fn a_drag_at_rest_opens_one_folder() {
     }
     rig.with_tab(|t, cx| t.reload(cx));
     rig.settle();
-    assert_eq!(rig.mark(), Some(("files-body".to_owned(), None)));
+    assert_eq!(rig.mark(), Some(("drop-in-opened".to_owned(), None)));
     rig.file_drop(gpui::FileDropEvent::Submit { position });
     let landed = library.join("Alpha/far.txt");
     rig.until("lands in the folder that opened", |_| landed.exists());
@@ -848,13 +855,16 @@ struct Release {
     listed: bool,
     /// Draws in between.
     draws: usize,
+    /// The view has changed again since the last of them.
+    changed: bool,
 }
 
-const RELEASES: [Release; 4] = [
-    Release { own: false, listed: false, draws: 0 },
-    Release { own: false, listed: true, draws: 0 },
-    Release { own: true, listed: true, draws: 2 },
-    Release { own: false, listed: true, draws: 8 },
+const RELEASES: [Release; 5] = [
+    Release { own: false, listed: false, draws: 0, changed: false },
+    Release { own: false, listed: true, draws: 0, changed: false },
+    Release { own: true, listed: true, draws: 2, changed: false },
+    Release { own: false, listed: true, draws: 8, changed: false },
+    Release { own: false, listed: false, draws: 2, changed: true },
 ];
 
 impl Rig {
@@ -932,12 +942,27 @@ impl Rig {
             self.frames(4);
         }
         let position = point_at(then.unwrap_or(at));
-        self.dispatch([match release.own {
+        let let_go = match release.own {
             true => {
                 PlatformInput::MouseUp(gpui::MouseUpEvent { button, position, click_count: 1, ..Default::default() })
             }
             false => PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position }),
-        }]);
+        };
+        let (host, root) = (&self.host, &self.root);
+        let handle = host.window_handle(self.window).unwrap();
+        undrawn(&mut self.cx, |cx| {
+            if release.changed {
+                host.update(cx, |app| {
+                    let tab = root.read(app).active_tab().clone();
+                    tab.update(app, |t, cx| {
+                        t.drain(WAIT, cx);
+                        t.drain_extras(WAIT, cx);
+                        cx.notify();
+                    });
+                });
+            }
+            let _ = handle.update(cx, |_, window, cx| window.dispatch_event(let_go, cx));
+        });
         self.frames(3);
         if release.own { "Aster" } else { "far.txt" }
     }
@@ -1028,6 +1053,85 @@ fn a_drop_as_a_search_result_opens_in_the_list_lands_in_it() {
     a_result_opens(View::List);
 }
 
+/// Lets another app's file go over `row` at every half frame from before its folder opens until after
+/// it did: once a frame is built and not drawn, and once it is.
+fn lands_at_every_step(under: &str, open: impl Fn(&mut Rig, &Path) -> String) {
+    let mut rig = Rig::library(|library| spring_folders(&library.join(under)));
+    let dir = rig.home.join("Library").join(under);
+    let landed = dir.join("Aria/far.txt");
+    for steps in 0..10 {
+        rig.go_to(&dir);
+        let list = open(&mut rig, &dir);
+        let at = rig.row(&list, "Aria");
+        let stray = rig.stray("far.txt").paths().to_vec();
+        rig.files_over(stray, at);
+        let handle = rig.host.window_handle(rig.window).unwrap();
+        let (host, root, window) = (rig.host.clone(), rig.root.clone(), rig.window);
+        let shown = move |host: &GpuiHost| {
+            host.read(|app| {
+                let tab = root.read(app).active_tab().read(app);
+                let target = format!("{:?}", app.semantic_window(window)).contains("drop-in-opened");
+                (tab.location().clone(), tab.selected_names(), target)
+            })
+        };
+        let before = shown(&host);
+        let deadline = std::time::Instant::now() + WAIT;
+        while !undrawn(&mut rig.cx, |cx| {
+            host.pump(cx);
+            if shown(&host) == before {
+                host.draw(cx);
+                return false;
+            }
+            for step in 0..steps {
+                if step % 2 == 0 { host.draw(cx) } else { host.pump(cx) }
+            }
+            let let_go = PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position: point_at(at) });
+            let _ = handle.update(cx, |_, window, cx| window.dispatch_event(let_go, cx));
+            true
+        }) {
+            assert!(std::time::Instant::now() < deadline, "Aria opens");
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        rig.frames(3);
+        rig.until(&format!("lands {steps} steps on"), |_| landed.exists());
+        rig.settle();
+        fs::remove_file(&landed).unwrap();
+    }
+}
+
+#[test]
+fn a_drop_at_any_step_of_a_folder_opening_in_the_list_lands_in_it() {
+    lands_at_every_step("", |rig, _| {
+        rig.with_tab(|t, cx| t.set_view(View::List, cx));
+        "files-table".into()
+    });
+}
+
+#[test]
+fn a_drop_at_any_step_of_a_folder_opening_in_the_grid_lands_in_it() {
+    lands_at_every_step("", |rig, _| {
+        rig.with_tab(|t, cx| t.set_view(View::Grid, cx));
+        "files-grid".into()
+    });
+}
+
+#[test]
+fn a_drop_at_any_step_of_a_folder_opening_in_the_columns_lands_in_it() {
+    lands_at_every_step("A/B/C/D/E", |rig, dir| {
+        rig.go_to(dir);
+        "files-columns".into()
+    });
+}
+
+#[test]
+fn a_drop_at_any_step_of_a_search_result_opening_lands_in_it() {
+    lands_at_every_step("", |rig, _| {
+        rig.with_tab(|t, cx| t.set_view(View::List, cx));
+        rig.search("Aria");
+        "results-table".into()
+    });
+}
+
 /// A folder of the path opens, and the bar shows other folders of the path in its place.
 #[test]
 fn a_drop_as_a_folder_in_the_path_opens_lands_in_it() {
@@ -1043,7 +1147,7 @@ fn a_drop_as_a_folder_in_the_path_opens_lands_in_it() {
     rig.until("E opens", |r| r.location() == Location::Dir(opened.clone()));
     rig.settle();
     rig.rest();
-    assert_eq!(rig.mark(), Some(("pathbar".to_owned(), None)));
+    assert_eq!(rig.mark(), Some(("drop-in-opened".to_owned(), None)));
     rig.let_go(at);
     rig.until("lands in E", |_| opened.join("far.txt").exists());
 }
@@ -1056,7 +1160,7 @@ fn a_drag_that_moves_on_after_a_folder_opened_drops_in_one_of_its_own() {
     rig.go_to(&aria);
     let sub = rig.row("files-table", "Sub 07");
     rig.go_to(aria.parent().unwrap());
-    let release = Release { own: true, listed: true, draws: 2 };
+    let release = Release { own: true, listed: true, draws: 2, changed: false };
     let name = rig.drop_as_it_opens("files-table", release, Some(sub));
     rig.until("lands in the folder it moved to", |_| aria.join("Sub 07").join(name).exists());
 }
@@ -1490,4 +1594,118 @@ fn a_drop_says_how_many_it_left_out() {
     rig.let_go(at);
     rig.until("a drop of nothing else says so too", |r| r.notices().len() == 3);
     assert_eq!(rig.notices()[2], "2 items were left out of the drop");
+}
+
+/// Two folders alike down to the names in them, for a window that goes from one to the other.
+fn twins(library: &Path) {
+    for twin in ["Left", "Right"] {
+        fs::create_dir_all(library.join(twin).join("Mid/Deep/End")).unwrap();
+    }
+}
+
+/// A file let go on a row in the moment the tab goes from a folder of the one twin to the same of the
+/// other, while the screen still shows the first, never lands in the second's row of that name.
+fn stays_out_of_its_namesake(view: View, row: impl Fn(&mut Rig) -> (f32, f32)) {
+    let mut rig = Rig::library(twins);
+    let library = rig.home.join("Library");
+    rig.with_tab(|t, cx| t.set_view(view, cx));
+    rig.go_to(&library.join("Left/Mid"));
+    rig.with_tab(|t, cx| t.select_names(&["Deep"], cx));
+    let at = row(&mut rig);
+    let from = rig.stray("far.txt").paths()[0].clone();
+    rig.files_over(vec![from.clone()], at);
+    assert!(matches!(rig.mark(), Some((_, Some(_)))), "{view:?}: a row is outlined at {at:?}");
+    let to = library.join("Right/Mid");
+    let (host, root, window) = (&rig.host, &rig.root, rig.window);
+    let handle = host.window_handle(window).unwrap();
+    undrawn(&mut rig.cx, |cx| {
+        host.update(cx, |app| {
+            app.dispatch_action(window, &GoTo(to.clone()));
+            app.frame();
+            let tab = root.read(app).active_tab().clone();
+            assert_eq!(tab.read(app).location(), &Location::Dir(to));
+            tab.update(app, |t, cx| {
+                t.select_names(&["Deep"], cx);
+                t.drain(WAIT, cx);
+                t.drain_extras(WAIT, cx);
+            });
+            app.frame();
+        });
+        let release = PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position: point_at(at) });
+        let _ = handle.update(cx, |_, window, cx| window.dispatch_event(release, cx));
+    });
+    rig.frames(3);
+    rig.with_app(trove::ops::run_deferred);
+    rig.settle();
+    let stray = |dir: &Path| fs::read_dir(dir).unwrap().any(|e| e.unwrap().file_name() == "far.txt");
+    let right = ["Right", "Right/Mid", "Right/Mid/Deep", "Right/Mid/Deep/End"].map(|dir| library.join(dir));
+    assert!(!right.iter().any(|dir| stray(dir)), "{view:?}: dropped at {at:?} on the folder that came");
+}
+
+#[test]
+fn a_drop_on_a_row_of_the_list_never_goes_to_its_namesake() {
+    stays_out_of_its_namesake(View::List, |rig| rig.row("files-table", "Deep"));
+}
+
+#[test]
+fn a_drop_on_a_tile_never_goes_to_its_namesake() {
+    stays_out_of_its_namesake(View::Grid, |rig| rig.row("files-grid", "Deep"));
+}
+
+#[test]
+fn a_drop_on_a_row_of_the_column_never_goes_to_its_namesake() {
+    stays_out_of_its_namesake(View::Columns, |rig| rig.row("files-columns", "Deep"));
+}
+
+#[test]
+fn a_drop_on_a_row_of_the_next_column_never_goes_to_its_namesake() {
+    stays_out_of_its_namesake(View::Columns, |rig| rig.row("column-next", "End"));
+}
+
+#[test]
+fn a_drop_on_a_row_of_an_earlier_column_never_goes_to_its_namesake() {
+    stays_out_of_its_namesake(View::Columns, |rig| {
+        let before = rig.tab(|t| t.column_view().ancestors().len()) - 1;
+        rig.row(&format!("column-{before}"), "Mid")
+    });
+}
+
+/// Control over a trash moves all the same, and what the other app lets only be copied stays.
+#[test]
+fn a_trash_moves_with_control_held_and_leaves_what_may_only_be_copied() {
+    let mut rig = Rig::library(folders);
+    let trash = rig.home.join(".local/share/Trash");
+    fs::create_dir_all(trash.join("files")).unwrap();
+    fs::create_dir_all(trash.join("info")).unwrap();
+    rig.with_tab(|t, cx| t.set_view(View::List, cx));
+    let own = rig.home.join("Library/own.txt");
+    fs::write(&own, "own").unwrap();
+    rig.with_tab(|t, cx| t.reload(cx));
+    let old = trash.join("files/old.txt");
+    let (all, others) = (rig.places_for(&rig.home.join("todo.txt")), rig.places_for(&old));
+    let bin = all.iter().find(|(row, _)| !others.contains_key(row)).map(|(_, at)| *at).expect("the Trash");
+    // On a slow machine one of those drags rests on a place, which opens it.
+    rig.go_to(own.parent().unwrap());
+    let from = rig.row("files-table", "own.txt");
+    let control = gpui::Modifiers::control();
+    let button = gpui::MouseButton::Left;
+    let down = gpui::MouseDownEvent { button, position: point_at(from), click_count: 1, ..Default::default() };
+    rig.input(PlatformInput::MouseDown(down));
+    rig.drag_to((from.0 + 12., from.1));
+    let position = point_at(bin);
+    let over = gpui::MouseMoveEvent { position, pressed_button: Some(button), modifiers: control };
+    let up = gpui::MouseUpEvent { button, position, click_count: 1, modifiers: control };
+    rig.inputs([PlatformInput::MouseMove(over), PlatformInput::MouseUp(up)]);
+    rig.until("trashed", |_| !own.exists() && trash.join("files/own.txt").exists());
+
+    let far = rig.stray("far.txt").paths()[0].clone();
+    rig.files_over(vec![far.clone()], bin);
+    rig.file_drop(gpui::FileDropEvent::Modifiers(control));
+    rig.let_go(bin);
+    rig.frames(3);
+    rig.with_app(trove::ops::run_deferred);
+    rig.settle();
+    assert!(far.exists() && !trash.join("files/far.txt").exists());
+    let said = rig.notices();
+    assert!(said.iter().any(|n| n.contains("only lets these files be copied")), "{said:?}");
 }

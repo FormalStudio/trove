@@ -567,7 +567,6 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     }
     let resized_row = me.clone();
     let separator = crate::theme::on_view(cx).separator;
-    let has_sprung = tab.has_sprung();
     let column = |index: usize, dir: Option<&Path>, content: AnyElement| {
         let column = div()
             .id(format!("column-box-{index}"))
@@ -575,11 +574,17 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
             .w(px(COLUMN_W))
             .h_full()
             .border_r_1()
-            .border_color(separator)
-            .child(content);
+            .border_color(separator);
+        // Every list numbers its rows from nothing, and a drop finds its row by the element and that
+        // number: another folder's list has to be another element.
+        let column = match dir {
+            Some(dir) => column
+                .child(div().id(format!("column-of-{}", crate::actions::drop_name(dir))).size_full().child(content)),
+            None => column.child(content),
+        };
         match dir {
-            Some(dir) if !has_sprung => crate::tab::takes_files(column, dir.to_path_buf()),
-            _ => column,
+            Some(dir) => crate::tab::takes_files(column, dir.to_path_buf()),
+            None => column,
         }
     };
     let beside = |index: usize, level: &Level, content: AnyElement| {
@@ -622,10 +627,10 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
                     }
                 });
             });
-        let list = crate::tab::drags_files(list, Rc::new(ids), dests, move |id, _, cx| {
+        crate::tab::drags_files(list, Rc::new(ids), dests, move |id, _, cx| {
             let _ = spring.update(cx, |t, cx| t.spring_open_in(&sprung, *id, cx));
-        });
-        if has_sprung { list.accepts_drops([""; 0]) } else { list }.into_any_element()
+        })
+        .into_any_element()
     };
 
     let mut row_items: Vec<AnyElement> = Vec::new();

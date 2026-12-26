@@ -14,7 +14,7 @@ use crate::actions::{FocusFiles, GoTo, OpenPlaceInNewTab, PATH_EDIT};
 use crate::icons;
 use crate::location::Location;
 use crate::pump::pump;
-use crate::tab::{Sprung, takes_files};
+use crate::tab::{Opening, Sprung, takes_files};
 
 type OnGo = Rc<dyn Fn(Location, &mut Window, &mut App)>;
 
@@ -61,7 +61,7 @@ pub struct PathBar {
     crumbs: Vec<Option<f32>>,
     more: Option<f32>,
     metrics: Option<(u64, f32)>,
-    /// The folder a drag at rest on its crumb opened: the crumbs are other ones now, and the bar
+    /// The folder a drag at rest on its crumb opens: the crumbs are other ones then, and the bar
     /// takes the drop as a whole.
     sprung: Option<Sprung>,
 }
@@ -515,6 +515,7 @@ impl Render for PathBar {
                     .px(theme.spacing.sm)
             })
             .min_w(px(120.))
+            .relative()
             .flex_1()
             .overflow_hidden()
             .items_center()
@@ -522,17 +523,24 @@ impl Render for PathBar {
             .on_resize(move |e, _, cx| {
                 let _ = resized.update(cx, |this, cx| this.set_width(e.width, cx));
             });
-        if let Some(sprung) = &self.sprung {
-            let moved = cx.weak_entity();
-            row = takes_files(row, sprung.dir.clone()).on_drag_over(move |e: &DragOver, _, cx| {
-                let _ = moved.update(cx, |this, cx| {
-                    if this.sprung.as_mut().is_some_and(|s| s.left(e)) {
-                        this.sprung = None;
+        let opened = self.sprung.as_ref().map(|sprung| {
+            let (over, bar) = (cx.weak_entity(), cx.weak_entity());
+            let (on_go, to) = (self.on_go.clone(), Location::Dir(sprung.dir.clone()));
+            sprung.over(
+                move |e, cx| {
+                    let _ = over.update(cx, |this, cx| {
+                        Sprung::dragged(&mut this.sprung, e);
                         cx.notify();
+                    });
+                },
+                move |window, cx| {
+                    let opens = bar.update(cx, |this, _| this.sprung.as_mut().and_then(Sprung::open).is_some());
+                    if opens == Some(true) {
+                        on_go(to.clone(), window, cx);
                     }
-                });
-            });
-        }
+                },
+            )
+        });
         row = row.children(measuring);
         let mut previous: Option<usize> = None;
         for (n, (i, seg)) in shown.iter().enumerate() {
@@ -565,8 +573,8 @@ impl Render for PathBar {
                 );
             } else {
                 let on_go = self.on_go.clone();
-                let (to, target) = (seg.location.clone(), seg.location.clone());
-                let (on_spring, bar) = (on_go.clone(), cx.weak_entity());
+                let target = seg.location.clone();
+                let bar = cx.weak_entity();
                 let b = seg
                     .button(format!("crumb-{i}"))
                     .on_click(move |_: &ClickEvent, window, cx| on_go(target.clone(), window, cx));
@@ -575,16 +583,14 @@ impl Render for PathBar {
                     Some(dest) => {
                         let tab_dest = dest.clone();
                         let opened = dest.clone();
-                        let crumb = if self.sprung.is_none() { takes_files(crumb, dest.clone()) } else { crumb };
-                        crumb
+                        takes_files(crumb, dest.clone())
                             .context_menu(crumb_menu(cx.weak_entity(), dest.clone()))
                             .on_middle_click(move |_: &MiddleClickEvent, window, cx| {
                                 cx.dispatch_action(window.id(), &OpenPlaceInNewTab(Location::Dir(tab_dest.clone())));
                             })
-                            .on_spring_load(move |_: &SpringLoaded, window, cx| {
-                                on_spring(to.clone(), window, cx);
+                            .on_spring_load(move |_: &SpringLoaded, _, cx| {
                                 let _ = bar.update(cx, |this, cx| {
-                                    this.sprung = Some(Sprung::new(opened.clone()));
+                                    this.sprung = Some(Sprung::new(opened.clone(), Opening::Here));
                                     cx.notify();
                                 });
                             })
@@ -597,6 +603,7 @@ impl Render for PathBar {
         row.child(div().id("pathbar-end").flex_1().h(theme.control.regular).on_tap(move |_: &TapEvent, window, cx| {
             let _ = edit.update(cx, |this, cx| this.edit(window, cx));
         }))
+        .children(opened)
         .into_any_element()
     }
 }

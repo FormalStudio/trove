@@ -187,17 +187,43 @@ pub fn trash_refuses<'a>(files: &mut impl Iterator<Item = &'a Path>, place: &Pat
     }
 }
 
+/// What a drop on `place` does whatever keys are held: a trash moves.
+pub fn drop_does(place: &Path) -> Option<DropAction> {
+    crate::trash::is_trash_files(place, &crate::env::get().trash).then_some(DropAction::Move)
+}
+
+/// The name of `place` as a drop's destination, which [`place_named`] reads back. A path that is not
+/// text goes by its URI.
+pub fn drop_name(place: &Path) -> String {
+    place.to_str().map_or_else(|| trove_fs::file_uri(place), str::to_owned)
+}
+
+pub fn place_named(name: &str) -> PathBuf {
+    trove_fs::uri_path(name).unwrap_or_else(|| PathBuf::from(name))
+}
+
 impl DropOnto {
     /// Puts `files` in `dest` once they are known. `dest` is what they were dropped on, whatever the
-    /// window shows by then.
-    pub fn send(files: &DropFiles, modifiers: KeyModifiers, dest: PathBuf, window: &mut Window, cx: &mut App) {
+    /// window shows by then. `agreed` and `keys` are the drop's own.
+    pub fn send(
+        files: &DropFiles,
+        (agreed, keys): (Option<DropAction>, KeyModifiers),
+        dest: PathBuf,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if agreed == Some(DropAction::Copy) && drop_does(&dest) == Some(DropAction::Move) {
+            let why = "The other app only lets these files be copied, so they were not moved to Trash";
+            crate::ops::notify(cx, window.id(), why.to_owned());
+            return;
+        }
         files.if_lost(|window, cx| {
             crate::ops::notify(cx, window.id(), "The other app did not say which files were dropped".to_owned());
         });
         files.then(window, cx, move |item, answer, window, cx| {
             crate::ops::notify_left_out(cx, window.id(), item.left_out);
             let paths = item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
-            let mode = Transfer::from_modifiers(modifiers);
+            let mode = Transfer::of_drop(agreed, keys);
             let offer = crate::ops::offer(cx, answer);
             if !cx.dispatch_action(window.id(), &Self { paths, dest, mode, offer }) {
                 crate::ops::take_offer(cx, offer);

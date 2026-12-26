@@ -679,7 +679,7 @@ impl Root {
         let (select, close, add) = (self.me(), self.me(), self.me());
         let shown = |(id, tab): &(u64, Entity<Tab>)| Some((*id, tab.read(cx).location().dir()?.to_path_buf()));
         let folders: Rc<HashMap<u64, PathBuf>> = Rc::new(self.tabs.iter().filter_map(shown).collect());
-        let refused = folders.clone();
+        let (refused, does) = (folders.clone(), folders.clone());
         let count = self.tabs.len();
         tab_strip("tabs")
             .presentation(TabStyle::Strip)
@@ -719,10 +719,11 @@ impl Root {
                 let tab = slot.and_then(|s| refused.get(&tab_id(s.on.as_ref()?)?));
                 tab.is_none_or(|dir| crate::actions::refuses(item, dir))
             })
+            .drop_action(move |_, slot| crate::actions::drop_does(does.get(&tab_id(slot?.on.as_ref()?)?)?))
             .on_drop_files(move |e, files, window, cx| {
                 let tab = e.slot.as_ref().and_then(|s| folders.get(&tab_id(s.on.as_ref()?)?).cloned());
                 if let Some(dest) = tab {
-                    DropOnto::send(files, e.modifiers, dest, window, cx);
+                    DropOnto::send(files, (e.action, e.modifiers), dest, window, cx);
                 }
             })
     }

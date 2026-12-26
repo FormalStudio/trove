@@ -383,14 +383,17 @@ pub enum Transfer {
 }
 
 impl Transfer {
-    /// Control (or Alt) copies and Shift moves, whatever the file systems.
-    pub fn from_modifiers(m: KeyModifiers) -> Self {
-        if m.control || m.alt {
-            Self::Copy
-        } else if m.shift {
-            Self::Move
-        } else {
-            Self::Auto
+    /// What a drop does: what the app the files come from `agreed` to, and for a drag of this app's
+    /// own what the keys ask, Control or Alt a copy. Shift moves whatever the file systems.
+    pub fn of_drop(agreed: Option<DropAction>, keys: KeyModifiers) -> Self {
+        let copies = match agreed {
+            Some(agreed) => agreed == DropAction::Copy,
+            None => keys.control || keys.alt,
+        };
+        match copies {
+            true => Self::Copy,
+            false if keys.shift => Self::Move,
+            false => Self::Auto,
         }
     }
 }
