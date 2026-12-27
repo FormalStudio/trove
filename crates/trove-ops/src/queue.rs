@@ -254,8 +254,16 @@ fn execute(ctx: &mut Ctx, job: &Job) -> R<()> {
     };
     match job {
         Job::Pairs { pairs, infos } => fsops::move_exact(ctx, pairs, infos),
-        Job::Exchange { restore, trash } => {
+        Job::Exchange { restore, trash, expected } => {
+            let check = || {
+                if archive::item_version(trash)? != *expected {
+                    return Err(Stop::Failed(format!("{} changed and was left in place", name_of(trash))));
+                }
+                Ok(())
+            };
+            check()?;
             trash::restore_paths(ctx, std::slice::from_ref(restore))?;
+            check()?;
             trash::trash_paths(ctx, std::slice::from_ref(trash))
         }
         Job::Op(op) => match op {
@@ -328,11 +336,32 @@ fn inverse_of(job: &Job, ctx: &Ctx) -> Option<Job> {
     }
 }
 
-// If only the first step succeeded, undo just that step.
+// Recycling can succeed without a restore ID. Never offer an inverse that
+// removes the remaining copy unless it can first restore its counterpart.
 fn exchange(ctx: &Ctx) -> Option<Job> {
-    let created = ctx.created.first()?.clone();
-    Some(match ctx.trashed.first() {
-        Some((_, restore)) => Job::Exchange { restore: restore.clone(), trash: created },
-        None => Job::Op(Op::Trash { paths: vec![created] }),
-    })
+    let (_, restore) = ctx.trashed.first()?;
+    let trash = ctx.created.first()?.clone();
+    let expected = archive::item_version(&trash).ok()?;
+    Some(Job::Exchange { restore: restore.clone(), trash, expected })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_without_a_restore_id_does_not_offer_to_trash_the_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = Ctx::new(
+            JobId(1),
+            flume::unbounded().0,
+            flume::unbounded().1,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(TrashConfig::from_env()),
+        );
+        let out = dir.path().join("notes");
+        std::fs::create_dir(&out).unwrap();
+        ctx.created.push(out);
+        assert!(exchange(&ctx).is_none());
+    }
 }

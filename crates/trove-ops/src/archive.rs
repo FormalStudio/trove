@@ -134,8 +134,8 @@ pub(crate) fn find_in_path(tool: &str) -> Option<PathBuf> {
 }
 
 /// File identity and version before and after the (possibly long) extraction.
-#[derive(PartialEq)]
-struct Version {
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Version {
     id: (u64, u64),
     size: u64,
     modified: std::time::SystemTime,
@@ -146,7 +146,15 @@ fn version(path: &Path) -> R<Version> {
     if !m.is_file() {
         return fail("Choose a regular archive file");
     }
-    let Some(id) = sys::identity(&m, path) else { return fail("Cannot identify the archive") };
+    metadata_version(path, &m)
+}
+
+pub(crate) fn item_version(path: &Path) -> R<Version> {
+    metadata_version(path, &fs::symlink_metadata(path).at(path)?)
+}
+
+fn metadata_version(path: &Path, m: &fs::Metadata) -> R<Version> {
+    let Some(id) = sys::identity(m, path) else { return fail("Cannot identify the archive") };
     Ok(Version { id, size: m.len(), modified: m.modified().at(path)? })
 }
 
@@ -213,6 +221,9 @@ fn extract_into(ctx: &mut Ctx, archive: &Path, name: &str, staging: &Path) -> R<
 }
 
 fn run_tool(ctx: &mut Ctx, cmd: &mut Command) -> R<()> {
+    // Keep UTF-8 filenames and avoid startup warnings when a remote locale is unavailable.
+    #[cfg(target_os = "linux")]
+    cmd.env("LC_ALL", "C.UTF-8");
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -263,6 +274,10 @@ fn run_tool(ctx: &mut Ctx, cmd: &mut Command) -> R<()> {
 fn extract_zip(ctx: &mut Ctx, archive: &Path, staging: &Path) -> R<()> {
     let file = File::open(archive).at(archive)?;
     let mut zip = ZipArchive::new(file).map_err(zip_err)?;
+    // Indexed iteration keeps only the last entry for each name.
+    if zip.has_duplicate_names() {
+        ctx.skipped += 1;
+    }
     ctx.total_files = zip.len() as u64;
     for i in 0..zip.len() {
         ctx.check_cancel()?;

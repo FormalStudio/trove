@@ -931,3 +931,36 @@ fn extract_and_trash_of_a_real_7z_with_bsdtar() {
     assert!(!archive.exists());
     assert_eq!(r.undo().created(), [archive]);
 }
+
+#[test]
+fn extract_and_trash_leaves_duplicate_zip_members_recoverable() {
+    let r = rig();
+    let paths = vec![r.write("src/aaa.txt", "first"), r.write("src/bbb.txt", "second")];
+    let archive = r.p("notes.zip");
+    r.run(Op::Compress { paths, dest: archive.clone() }).created();
+    let mut bytes = fs::read(&archive).unwrap();
+    // Rename both the local header and central directory entry.
+    for i in 0..=bytes.len() - 7 {
+        if &bytes[i..i + 7] == b"bbb.txt" {
+            bytes[i..i + 7].copy_from_slice(b"aaa.txt");
+        }
+    }
+    fs::write(&archive, &bytes).unwrap();
+    assert!(r.run(Op::ExtractAndTrash { archive: archive.clone() }).error().contains("incomplete"));
+    assert_eq!(fs::read(archive).unwrap(), bytes);
+}
+
+#[test]
+fn extract_and_trash_redo_leaves_a_replaced_archive_in_place() {
+    let r = rig();
+    let source = r.write("src/note.txt", "hello");
+    let archive = r.p("notes.zip");
+    r.run(Op::Compress { paths: vec![source], dest: archive.clone() }).created();
+    r.run(Op::ExtractAndTrash { archive: archive.clone() }).created();
+    r.undo().created();
+    fs::rename(&archive, r.p("saved.zip")).unwrap();
+    r.write("notes.zip", "new");
+    assert!(r.redo().error().contains("changed"));
+    assert_eq!(read(&archive), "new");
+    assert!(!r.p("note.txt").exists());
+}

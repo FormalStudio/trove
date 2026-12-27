@@ -17,6 +17,7 @@ pub(crate) enum Job {
     Exchange {
         restore: PathBuf,
         trash: PathBuf,
+        expected: crate::archive::Version,
     },
     Pairs {
         pairs: Vec<(PathBuf, PathBuf)>,
