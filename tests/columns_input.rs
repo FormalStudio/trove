@@ -389,6 +389,52 @@ fn deep_file() -> Rig {
     rig
 }
 
+/// Page navigation lives outside the column scroller. Measure absolute positions while
+/// fingers are down, since a whole pane moving together leaves relative positions unchanged.
+#[test]
+fn swiping_across_trash_keeps_the_pane_still_and_navigates_on_release() {
+    use gpui::TouchPhase::{Ended, Moved, Started};
+
+    let mut rig = Rig::library(|library| {
+        let trash = library.join("../.local/share/Trash");
+        fs::create_dir_all(trash.join("files")).unwrap();
+        fs::create_dir_all(trash.join("info")).unwrap();
+        fs::write(trash.join("files/disk.iso"), "image").unwrap();
+    });
+    let trash = rig.home.join(".local/share/Trash/files");
+    rig.go_to(&trash);
+    let at = point_at(rig.middle("columns"));
+    let swipe = |dx, touch_phase| {
+        PlatformInput::Scroll(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(point_at((dx, 0.))),
+            touch_phase,
+            source: gpui::ScrollSource::TrackpadWithLift,
+            ..Default::default()
+        })
+    };
+    let positions = |rig: &Rig| ["column-box-0", "trash-banner", "status"].map(|id| rig.bounds(id).origin.x);
+    let resting = positions(&rig);
+    // No forward history. Then drag back over half a pane with a destination.
+    for dx in [-320., 320.] {
+        rig.input(swipe(0., Started));
+        for _ in 0..2 {
+            rig.input(swipe(dx, Moved));
+            rig.frames(2);
+            assert_eq!(rig.location(), Location::Dir(trash.clone()));
+            assert_eq!(positions(&rig), resting);
+        }
+        rig.input(swipe(0., Ended));
+        rig.settle();
+    }
+    assert_eq!(rig.location(), Location::Dir(rig.home.join("Library")));
+    rig.input(swipe(0., Started));
+    rig.input(swipe(-640., Moved));
+    rig.input(swipe(0., Ended));
+    rig.settle();
+    assert_eq!(rig.location(), Location::Dir(trash));
+}
+
 #[test]
 fn a_short_row_does_not_follow_a_sideways_gesture() {
     let mut rig = deep_file();

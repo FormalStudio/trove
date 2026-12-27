@@ -404,6 +404,6 @@ impl Render for Sidebar {
                     on_open(location, window, cx);
                 }
             });
-        div().id("places-menu").size_full().on_navigate(crate::root::history).child(tree)
+        crate::root::history_pane(div().id("places-menu").size_full()).child(tree)
     }
 }

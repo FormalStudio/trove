@@ -1031,12 +1031,25 @@ impl Root {
     }
 }
 
-pub fn history(e: &NavigateEvent, window: &mut Window, cx: &mut App) {
-    let action: &dyn Action = match e.direction {
-        SwipeDirection::Back => &Back,
-        SwipeDirection::Forward => &Forward,
-    };
-    cx.dispatch_action(window.id(), action);
+/// Keep the pane in place during a trackpad swipe. On Linux the default navigation
+/// gesture translates all its children, including the status bar and Trash banner.
+/// Track the page gesture explicitly and keep side buttons on the normal navigation path.
+pub(crate) fn history_pane(pane: Div) -> Div {
+    fn navigate(direction: SwipeDirection, window: &mut Window, cx: &mut App) {
+        let action: &dyn Action = match direction {
+            SwipeDirection::Back => &Back,
+            SwipeDirection::Forward => &Forward,
+        };
+        cx.dispatch_action(window.id(), action);
+    }
+
+    pane.on_navigate(|e, window, cx| navigate(e.direction, window, cx)).on_linux(|pane| {
+        pane.on_swipe_page(|e, window, cx| {
+            if e.end == Some(SwipeEnd::Committed) {
+                navigate(e.direction, window, cx);
+            }
+        })
+    })
 }
 
 impl Render for Root {
@@ -1072,9 +1085,7 @@ impl Render for Root {
                     .child(self.pathbar.clone()),
             )
         });
-        let content = v_flex()
-            .size_full()
-            .on_navigate(history)
+        let content = history_pane(v_flex().size_full())
             .children(crate::presses::watch())
             .children(tabs)
             .child(div().flex_1().min_h_0().child(self.active_tab().clone()))
