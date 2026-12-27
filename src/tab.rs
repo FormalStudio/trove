@@ -1772,7 +1772,14 @@ impl Tab {
         let archive = matches!(selected.as_slice(), [one] if self.entry(one).is_some_and(|e| e.file_kind == trove_fs::FileKind::Archive));
         let paths = self.selected_paths();
         let in_trash = self.trash_selection(&paths);
-        menus::Target { paths, folders, archive, in_trash, recent: self.location == Location::Recent }
+        menus::Target {
+            paths,
+            folders,
+            archive,
+            in_trash,
+            searching: self.extras.results.shown(),
+            recent: self.location == Location::Recent,
+        }
     }
 
     /// What a command on the selection acts on.

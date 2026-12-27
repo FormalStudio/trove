@@ -25,6 +25,8 @@ pub struct Target {
     pub in_trash: bool,
     /// The listing is Recent, which has no folder to paste into.
     pub recent: bool,
+    /// Search rows have no inline rename editor.
+    pub searching: bool,
 }
 
 impl Target {
@@ -60,7 +62,7 @@ pub fn files(menu: ContextMenu, t: &Target) -> ContextMenu {
         menu = menu.item("Paste into folder", PasteInto);
     }
     menu = menu.item("Duplicate", Duplicate).item("Make link", MakeLink);
-    if t.paths.len() == 1 {
+    if t.paths.len() == 1 && !t.searching {
         menu = menu.item("Rename\u{2026}", Rename);
     } else if t.paths.len() > 1 {
         menu = menu.item(format!("Rename {} items\u{2026}", t.paths.len()), BatchRename);

@@ -748,6 +748,7 @@ fn a_home_search_from_trash_keeps_ordinary_files_restorable() {
         let items = t.items(cx);
         assert_eq!(items.paths, [home().join("report-home.txt")]);
         assert!(!items.in_trash);
-        assert!(!t.menu_target(t.selected()[0], cx).in_trash);
+        let menu = t.menu_target(t.selected()[0], cx);
+        assert!(!menu.in_trash && menu.searching);
     });
 }
