@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use nd::core::WindowId;
+use nd::platform::Target;
 use nd::prelude::*;
 use nd::preview::{Event, Form, ItemAction, OPEN, Preview as View};
 use nd::system::PreviewItem;
@@ -92,7 +93,9 @@ impl QuickLook {
         }
         let items: Vec<PreviewItem> =
             preview::selection(tab.read(cx)).into_iter().map(|i| PreviewItem { path: i.path, source: None }).collect();
-        if items.is_empty() || nd::system::quick_look(window.id(), items, 0, cx) {
+        // On Linux `quick_look` takes only a list of files, and could not follow the selection.
+        let has_panel = nd::platform::target() == Target::MacOs;
+        if items.is_empty() || has_panel && nd::system::quick_look(window.id(), items, 0, cx) {
             return;
         }
         self.show(tab, cx);
