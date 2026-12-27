@@ -133,6 +133,41 @@ pub(crate) fn find_in_path(tool: &str) -> Option<PathBuf> {
     std::env::split_paths(&path).map(|d| d.join(&*file)).find(|p| p.is_file())
 }
 
+/// File identity and version before and after the (possibly long) extraction.
+#[derive(PartialEq)]
+struct Version {
+    id: (u64, u64),
+    size: u64,
+    modified: std::time::SystemTime,
+}
+
+fn version(path: &Path) -> R<Version> {
+    let m = fs::symlink_metadata(path).at(path)?;
+    if !m.is_file() {
+        return fail("Choose a regular archive file");
+    }
+    let Some(id) = sys::identity(&m, path) else { return fail("Cannot identify the archive") };
+    Ok(Version { id, size: m.len(), modified: m.modified().at(path)? })
+}
+
+pub(crate) fn extract_and_trash(ctx: &mut Ctx, archive: &Path) -> R<()> {
+    let Some(parent) = archive.parent() else { return fail("Invalid archive location") };
+    let before = version(archive)?;
+    extract(ctx, archive, parent)?;
+    trash_if_complete(ctx, archive, before)
+}
+
+fn trash_if_complete(ctx: &mut Ctx, archive: &Path, before: Version) -> R<()> {
+    ctx.check_cancel()?;
+    if ctx.created.is_empty() || ctx.skipped > 0 {
+        return fail("Extraction was incomplete. The archive was left in place");
+    }
+    if version(archive)? != before {
+        return fail("The archive changed during extraction and was left in place");
+    }
+    crate::trash::trash_paths(ctx, &[archive.to_path_buf()])
+}
+
 pub(crate) fn extract(ctx: &mut Ctx, archive: &Path, dest_dir: &Path) -> R<()> {
     let name = name_of(archive);
     fs::metadata(archive).at(archive)?;
@@ -184,6 +219,15 @@ fn run_tool(ctx: &mut Ctx, cmd: &mut Command) -> R<()> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| Stop::Failed(io_message(&e)))?;
+    // Drain while the tool runs so a long list of warnings cannot fill the pipe.
+    // Even a zero exit with warnings is insufficient to discard the original.
+    let mut stderr = child.stderr.take().ok_or_else(|| Stop::Failed("Cannot read extraction warnings".into()))?;
+    let warnings = std::thread::spawn(move || {
+        let mut first = Vec::new();
+        stderr.by_ref().take(4096).read_to_end(&mut first)?;
+        io::copy(&mut stderr, &mut io::sink())?;
+        io::Result::Ok(first)
+    });
     loop {
         if ctx.cancel.load(std::sync::atomic::Ordering::Relaxed) {
             let _ = child.kill();
@@ -192,13 +236,18 @@ fn run_tool(ctx: &mut Ctx, cmd: &mut Command) -> R<()> {
         }
         match child.try_wait() {
             Ok(Some(status)) => {
+                let bytes = warnings
+                    .join()
+                    .ok()
+                    .and_then(Result::ok)
+                    .ok_or_else(|| Stop::Failed("Cannot read extraction warnings".into()))?;
                 if status.success() {
+                    if !bytes.is_empty() {
+                        ctx.skipped += 1;
+                    }
                     return Ok(());
                 }
-                let mut err = String::new();
-                if let Some(mut s) = child.stderr.take() {
-                    let _ = s.read_to_string(&mut err);
-                }
+                let err = String::from_utf8_lossy(&bytes);
                 let line = err.lines().next().unwrap_or("the archive could not be read");
                 return fail(format!("Extract failed: {line}"));
             }
@@ -275,7 +324,7 @@ fn through_symlink(staging: &Path, rel: &Path) -> bool {
 /// named after the archive.
 fn place_extracted(ctx: &mut Ctx, staging: &Path, dest_dir: &Path, stem: &str) -> R<()> {
     let mut entries: Vec<PathBuf> =
-        fs::read_dir(staging).at(staging)?.filter_map(Result::ok).map(|e| e.path()).collect();
+        fs::read_dir(staging).at(staging)?.map(|e| e.map(|e| e.path())).collect::<io::Result<_>>().at(staging)?;
     if entries.is_empty() {
         return fail("The archive is empty");
     }
@@ -288,7 +337,59 @@ fn place_extracted(ctx: &mut Ctx, staging: &Path, dest_dir: &Path, stem: &str) -
     };
     let is_dir = fs::symlink_metadata(&from).at(&from)?.is_dir();
     let dest = dest_dir.join(free_name(dest_dir, &name, is_dir));
+    ctx.check_cancel()?;
     fs::rename(&from, &dest).at(&dest)?;
     ctx.created.push(dest);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{JobId, TrashConfig};
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    fn context(dir: &Path) -> Ctx {
+        let trash = TrashConfig { data_home: dir.join("share"), uid: 0, mounts: Some(Vec::new()), native: false };
+        Ctx::new(
+            JobId(1),
+            flume::unbounded().0,
+            flume::unbounded().1,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(trash),
+        )
+    }
+
+    #[test]
+    fn extract_and_trash_cancelled_during_the_last_file_leaves_the_archive_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("notes.zip");
+        let mut zip = ZipWriter::new(File::create(&archive).unwrap());
+        zip.start_file("note.txt", SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"hello").unwrap();
+        zip.finish().unwrap();
+        let mut ctx = context(dir.path());
+        ctx.cancel_after_bytes = Some(1);
+        assert!(matches!(extract_and_trash(&mut ctx, &archive), Err(Stop::Cancelled)));
+        assert!(archive.is_file());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn extract_and_trash_does_not_trash_a_replacement_or_a_partial_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("notes.zip");
+        fs::write(&archive, b"old").unwrap();
+        let mut ctx = context(dir.path());
+        ctx.created.push(dir.path().join("note.txt"));
+        ctx.skipped = 1;
+        assert!(trash_if_complete(&mut ctx, &archive, version(&archive).unwrap()).is_err());
+        let before = version(&archive).unwrap();
+        fs::rename(&archive, dir.path().join("old.zip")).unwrap();
+        fs::write(&archive, b"new").unwrap();
+        ctx.skipped = 0;
+        assert!(trash_if_complete(&mut ctx, &archive, before).is_err());
+        assert_eq!(fs::read(&archive).unwrap(), b"new");
+        assert!(ctx.trashed.is_empty());
+    }
 }

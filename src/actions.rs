@@ -51,6 +51,8 @@ actions!(
         MakeLink,
         Compress,
         ExtractHere,
+        ExtractAndTrash,
+        ExtractTo,
         CopyPath,
         AddBookmark,
         Restore,

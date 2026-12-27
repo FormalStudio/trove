@@ -69,7 +69,11 @@ pub fn files(menu: ContextMenu, t: &Target) -> ContextMenu {
     }
     menu = menu.separator().item("Compress", Compress);
     if t.archive {
-        menu = menu.item("Extract here", ExtractHere);
+        let extract = Menu::new("Extract")
+            .item(MenuItem::action("Extract here", ExtractHere))
+            .item(MenuItem::action("Extract and trash archive", ExtractAndTrash))
+            .item(MenuItem::action("Extract to…", ExtractTo));
+        menu = menu.submenu(extract);
     }
     menu = menu.item("Copy path", CopyPath);
     if one_folder {

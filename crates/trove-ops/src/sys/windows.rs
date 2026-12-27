@@ -36,6 +36,11 @@ pub(crate) fn dev(m: &Metadata, path: &Path) -> Option<u64> {
     info(m, path).map(|i| u64::from(i.dwVolumeSerialNumber))
 }
 
+pub(crate) fn identity(m: &Metadata, path: &Path) -> Option<(u64, u64)> {
+    let i = info(m, path)?;
+    Some((u64::from(i.dwVolumeSerialNumber), (u64::from(i.nFileIndexHigh) << 32) | u64::from(i.nFileIndexLow)))
+}
+
 pub(crate) fn same_file(a: &Metadata, a_path: &Path, b: &Metadata, b_path: &Path) -> bool {
     let id = |i: BY_HANDLE_FILE_INFORMATION| (i.dwVolumeSerialNumber, i.nFileIndexHigh, i.nFileIndexLow);
     match (info(a, a_path), info(b, b_path)) {

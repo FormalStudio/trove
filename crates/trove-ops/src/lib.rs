@@ -83,6 +83,10 @@ pub enum Op {
         archive: PathBuf,
         dest_dir: PathBuf,
     },
+    /// Extract beside the original, then move the archive to Trash on success only.
+    ExtractAndTrash {
+        archive: PathBuf,
+    },
     /// Each path's permission bits (the low 12 bits of its mode) set to the value beside it.
     /// A link is followed, as chmod(1) does.
     SetPermissions {

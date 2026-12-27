@@ -28,6 +28,8 @@ struct Platform {
     /// The last menu shown and where in its node.
     last: RefCell<Option<(f32, f32, ContextMenu)>>,
     alerts: RefCell<Vec<String>>,
+    destination: RefCell<Option<PathBuf>>,
+    pickers: RefCell<Vec<OpenDialog>>,
 }
 
 fn labels(items: &[MenuItem]) -> Vec<String> {
@@ -59,8 +61,9 @@ impl ChromeServices for Platform {
         }
         done(AlertResponse::Button(destructive.unwrap_or(0)), cx);
     }
-    fn open_dialog(&self, cx: &mut App, _: WindowId, _: OpenDialog, done: OpenCallback) {
-        done(None, cx);
+    fn open_dialog(&self, cx: &mut App, _: WindowId, dialog: OpenDialog, done: OpenCallback) {
+        self.pickers.borrow_mut().push(dialog);
+        done(self.destination.take().map(|dir| vec![dir]), cx);
     }
     fn save_dialog(&self, cx: &mut App, _: WindowId, _: SaveDialog, done: SaveCallback) {
         done(None, cx);
@@ -785,4 +788,56 @@ fn files_deleted_together_leave_the_others_listed() {
     }
     h.eventually("the deleted files go", |h| h.names().len() == 2);
     assert_eq!(h.names(), ["c.txt", "e.txt"]);
+}
+
+#[test]
+fn the_extract_submenu_uses_its_archive_and_the_folder_that_was_picked() {
+    let mut h = Harness::new(&["note.txt", "out/"]);
+    h.select(&["note.txt"]);
+    h.act(Compress);
+    h.eventually("the zip is listed", |h| h.names().contains(&"note.txt.zip".to_owned()));
+    h.menu_on(&trove::row_id("note.txt.zip"));
+    let commands = {
+        let last = h.platform.last.borrow();
+        let extract = last
+            .as_ref()
+            .unwrap()
+            .2
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Submenu(menu) if &*menu.title == "Extract" => Some(menu),
+                _ => None,
+            })
+            .expect("Extract submenu");
+        assert_eq!(labels(&extract.items), ["Extract here", "Extract and trash archive", "Extract to…"]);
+        extract
+            .items
+            .iter()
+            .map(|item| match item {
+                MenuItem::Action { action, .. } => action.boxed_clone(),
+                _ => panic!("expected an action"),
+            })
+            .collect::<Vec<_>>()
+    };
+    h.select(&["note.txt"]);
+    let run = |h: &mut Harness, index: usize| {
+        h.cx.dispatch_action(h.window.id(), &*commands[index]);
+        h.settle();
+    };
+    // Cancel first.
+    run(&mut h, 2);
+    assert_eq!(h.on_disk(), ["note.txt", "note.txt.zip", "out"]);
+    let picker = h.platform.pickers.borrow_mut().pop().unwrap();
+    assert!(picker.directories && !picker.files && !picker.multiple);
+    assert_eq!(picker.directory, Some(h.work()));
+    *h.platform.destination.borrow_mut() = Some(h.work().join("out"));
+    run(&mut h, 2);
+    assert_eq!(fs::read_to_string(h.work().join("out/note.txt")).unwrap(), "note.txt");
+    run(&mut h, 0);
+    assert_eq!(h.on_disk(), ["note 2.txt", "note.txt", "note.txt.zip", "out"]);
+    run(&mut h, 1);
+    assert_eq!(h.on_disk(), ["note 2.txt", "note 3.txt", "note.txt", "out"]);
+    h.act(Undo);
+    assert_eq!(h.on_disk(), ["note 2.txt", "note.txt", "note.txt.zip", "out"]);
 }

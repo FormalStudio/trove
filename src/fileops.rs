@@ -35,6 +35,8 @@ pub fn register(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
     let root = on_selection::<MakeLink>(root, cx);
     let root = on_selection::<Compress>(root, cx);
     let root = on_selection::<ExtractHere>(root, cx);
+    let root = on_selection::<ExtractAndTrash>(root, cx);
+    let root = on_selection::<ExtractTo>(root, cx);
     let root = on_selection::<CopyPath>(root, cx);
     let root = on_selection::<AddBookmark>(root, cx);
     let root = on_selection::<DiskUsage>(root, cx);
@@ -215,12 +217,9 @@ fn run_on_paths(
         nd::clipboard::write_text(cx, text.join("\n"));
     } else if action.is::<DeletePermanently>() || in_trash && action.is::<Trash>() {
         delete(paths, origin, cx);
-    } else if action.is::<ExtractHere>() {
-        if let [archive] = paths.as_slice()
-            && let Some(dest_dir) = archive.parent()
-        {
-            let op = Op::Extract { archive: archive.clone(), dest_dir: dest_dir.to_path_buf() };
-            ops::submit(cx, origin, op);
+    } else if action.is::<ExtractHere>() || action.is::<ExtractAndTrash>() || action.is::<ExtractTo>() {
+        if !in_trash && let [archive] = paths.as_slice() {
+            extract(action, archive, origin, cx);
         }
     } else if let Some(OpenWith(id)) = action.downcast_ref() {
         open_with(r, id, paths, cx);
@@ -245,6 +244,33 @@ fn run_on_paths(
         if let Some(dest) = paths[0].parent().map(Path::to_path_buf) {
             ops::submit(cx, origin, Op::Compress { paths, dest });
         }
+    }
+}
+
+/// A picker may remain open while the selection changes. Keep the menu's archive.
+fn extract(action: &dyn std::any::Any, path: &Path, origin: Origin, cx: &mut App) {
+    let Some(parent) = path.parent() else { return };
+    let archive = path.to_path_buf();
+    if action.is::<ExtractTo>() {
+        let dialog = OpenDialog::directory().title("Extract to").prompt("Extract").starting_in(parent);
+        nd::chrome::open_dialog(cx, origin.window, dialog, move |chosen, cx| {
+            if let Some([dest_dir]) = chosen.as_deref() {
+                ops::submit(cx, origin, Op::Extract { archive, dest_dir: dest_dir.clone() });
+            }
+        });
+    } else if action.is::<ExtractAndTrash>() {
+        let window = origin.window;
+        let submit = move |cx: &mut App| {
+            ops::submit(cx, origin, Op::ExtractAndTrash { archive });
+        };
+        if crate::settings::get(cx).confirm_trash {
+            let title = format!("Move {} to the Trash after extracting it?", describe(&[path.to_path_buf()]));
+            ops::confirm(cx, window, title, None, "Extract and Trash", submit);
+        } else {
+            submit(cx);
+        }
+    } else {
+        ops::submit(cx, origin, Op::Extract { archive, dest_dir: parent.to_path_buf() });
     }
 }
 

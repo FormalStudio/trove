@@ -878,3 +878,56 @@ fn the_macos_trash_records_where_items_came_from() {
     let e = r.run(Op::Restore { trashed: vec![stray] }).error();
     assert_eq!(e, "\"stray.txt\" has no original location recorded");
 }
+
+#[test]
+fn extract_and_trash_is_one_undoable_operation() {
+    let r = rig();
+    let source = r.write("src/note.txt", "hello");
+    let archive = r.p("notes.zip");
+    r.run(Op::Compress { paths: vec![source], dest: archive.clone() }).created();
+    let bytes = fs::read(&archive).unwrap();
+    let out = r.p("note.txt");
+    assert_eq!(r.run(Op::ExtractAndTrash { archive: archive.clone() }).created(), std::slice::from_ref(&out));
+    assert_eq!(read(&out), "hello");
+    assert!(!archive.exists());
+    assert_eq!(fs::read(r.data_home.join("Trash/files/notes.zip")).unwrap(), bytes);
+    assert_eq!(r.undo().created(), std::slice::from_ref(&archive));
+    assert_eq!(fs::read(&archive).unwrap(), bytes);
+    assert!(!out.exists());
+    assert_eq!(r.redo().created(), std::slice::from_ref(&out));
+    assert_eq!(read(&out), "hello");
+    assert!(!archive.exists());
+}
+
+#[test]
+fn extract_and_trash_keeps_a_failed_archive() {
+    let r = rig();
+    let archive = r.write("notes.zip", "incomplete");
+    r.run(Op::ExtractAndTrash { archive: archive.clone() }).error();
+    assert_eq!(read(&archive), "incomplete");
+    assert_eq!(names(r.work.path()), ["notes.zip"]);
+    assert!(r.ops.undo().is_none());
+}
+
+#[test]
+fn extract_and_trash_of_a_real_7z_with_bsdtar() {
+    let r = rig();
+    let archive = r.p("notes.7z");
+    r.write("src/note.txt", "hello");
+    let tool = if cfg!(windows) { "bsdtar.exe" } else { "bsdtar" };
+    if std::env::var_os("PATH").is_none_or(|p| !std::env::split_paths(&p).any(|d| d.join(tool).is_file())) {
+        return;
+    }
+    let status = std::process::Command::new(tool)
+        .current_dir(r.p("src"))
+        .args(["--format=7zip", "-cf"])
+        .arg(&archive)
+        .arg("note.txt")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(r.run(Op::ExtractAndTrash { archive: archive.clone() }).created(), [r.p("note.txt")]);
+    assert_eq!(read(&r.p("note.txt")), "hello");
+    assert!(!archive.exists());
+    assert_eq!(r.undo().created(), [archive]);
+}

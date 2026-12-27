@@ -214,6 +214,7 @@ fn title_of(job: &Job, origin: Origin) -> String {
         Origin::Redo => "Redo: ",
     };
     let body = match job {
+        Job::Exchange { restore, .. } => format!("Restoring {}", name_of(restore)),
         Job::Pairs { pairs: p, .. } => {
             format!("Moving {}", count_label(p.len(), &p.first().map(|(f, _)| name_of(f)).unwrap_or_default()))
         }
@@ -231,7 +232,9 @@ fn title_of(job: &Job, origin: Origin) -> String {
             Op::Duplicate { paths } => format!("Duplicating {}", count_label(paths.len(), &first_name(paths))),
             Op::MakeLink { paths } => format!("Linking {}", count_label(paths.len(), &first_name(paths))),
             Op::Compress { paths, .. } => format!("Compressing {}", count_label(paths.len(), &first_name(paths))),
-            Op::Extract { archive, .. } => format!("Extracting \"{}\"", name_of(archive)),
+            Op::Extract { archive, .. } | Op::ExtractAndTrash { archive } => {
+                format!("Extracting \"{}\"", name_of(archive))
+            }
             Op::SetPermissions { modes } => {
                 let paths: Vec<PathBuf> = modes.iter().map(|(p, _)| p.clone()).collect();
                 format!("Changing permissions of {}", count_label(paths.len(), &first_name(&paths)))
@@ -251,6 +254,10 @@ fn execute(ctx: &mut Ctx, job: &Job) -> R<()> {
     };
     match job {
         Job::Pairs { pairs, infos } => fsops::move_exact(ctx, pairs, infos),
+        Job::Exchange { restore, trash } => {
+            trash::restore_paths(ctx, std::slice::from_ref(restore))?;
+            trash::trash_paths(ctx, std::slice::from_ref(trash))
+        }
         Job::Op(op) => match op {
             Op::Copy { sources, dest_dir } => fsops::transfer(ctx, Mode::Copy, &pair_up(sources, dest_dir)),
             Op::Move { sources, dest_dir } => fsops::transfer(ctx, Mode::Move, &pair_up(sources, dest_dir)),
@@ -272,6 +279,7 @@ fn execute(ctx: &mut Ctx, job: &Job) -> R<()> {
             Op::EmptyTrash => trash::empty_trash(ctx),
             Op::Compress { paths, dest } => archive::compress(ctx, paths, dest),
             Op::Extract { archive, dest_dir } => archive::extract(ctx, archive, dest_dir),
+            Op::ExtractAndTrash { archive } => archive::extract_and_trash(ctx, archive),
             Op::SetPermissions { modes } => fsops::set_modes(ctx, modes),
             Op::RenameMany { renames } => fsops::rename_many(ctx, renames),
         },
@@ -293,8 +301,10 @@ fn inverse_of(job: &Job, ctx: &Ctx) -> Option<Job> {
     let trash_of = |paths: &[PathBuf]| (!paths.is_empty()).then(|| Job::Op(Op::Trash { paths: paths.to_vec() }));
     match job {
         Job::Pairs { .. } => reverse(&ctx.pairs),
+        Job::Exchange { .. } => exchange(ctx),
         Job::Op(op) => match op {
             Op::Move { .. } | Op::Rename { .. } | Op::RenameMany { .. } => reverse(&ctx.pairs),
+            Op::ExtractAndTrash { .. } => exchange(ctx),
             Op::SetPermissions { .. } => (!ctx.modes.is_empty())
                 .then(|| Job::Op(Op::SetPermissions { modes: ctx.modes.iter().rev().cloned().collect() })),
             Op::Copy { .. }
@@ -316,4 +326,13 @@ fn inverse_of(job: &Job, ctx: &Ctx) -> Option<Job> {
             Op::Delete { .. } | Op::EmptyTrash => None,
         },
     }
+}
+
+// If only the first step succeeded, undo just that step.
+fn exchange(ctx: &Ctx) -> Option<Job> {
+    let created = ctx.created.first()?.clone();
+    Some(match ctx.trashed.first() {
+        Some((_, restore)) => Job::Exchange { restore: restore.clone(), trash: created },
+        None => Job::Op(Op::Trash { paths: vec![created] }),
+    })
 }

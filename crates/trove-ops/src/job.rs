@@ -13,7 +13,15 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(50);
 #[derive(Clone, Debug)]
 pub(crate) enum Job {
     Op(Op),
-    Pairs { pairs: Vec<(PathBuf, PathBuf)>, infos: Vec<TrashInfoFile> },
+    /// Undo or redo extraction and trash together, restoring first.
+    Exchange {
+        restore: PathBuf,
+        trash: PathBuf,
+    },
+    Pairs {
+        pairs: Vec<(PathBuf, PathBuf)>,
+        infos: Vec<TrashInfoFile>,
+    },
 }
 
 /// A `.trashinfo` a move out of the trash removed, for the undo that puts its item back.

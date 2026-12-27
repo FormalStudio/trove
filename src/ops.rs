@@ -474,6 +474,7 @@ fn verb(op: &Op) -> &'static str {
         Op::EmptyTrash => "Could not empty the Trash",
         Op::Compress { .. } => "Could not compress",
         Op::Extract { .. } => "Could not extract",
+        Op::ExtractAndTrash { .. } => "Could not finish extracting and moving to Trash",
     }
 }
 

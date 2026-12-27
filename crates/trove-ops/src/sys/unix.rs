@@ -19,6 +19,10 @@ pub(crate) fn dev(m: &Metadata, _path: &Path) -> Option<u64> {
     Some(m.dev())
 }
 
+pub(crate) fn identity(m: &Metadata, _: &Path) -> Option<(u64, u64)> {
+    Some((m.dev(), m.ino()))
+}
+
 pub(crate) fn same_file(a: &Metadata, _: &Path, b: &Metadata, _: &Path) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
 }
