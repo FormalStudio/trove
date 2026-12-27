@@ -1771,17 +1771,28 @@ impl Tab {
         let folders = selected.iter().filter(|id| self.is_folder(id)).count();
         let archive = matches!(selected.as_slice(), [one] if self.entry(one).is_some_and(|e| e.file_kind == trove_fs::FileKind::Archive));
         let paths = self.selected_paths();
-        menus::Target { paths, folders, archive, in_trash: self.in_trash, recent: self.location == Location::Recent }
+        let in_trash = self.trash_selection(&paths);
+        menus::Target { paths, folders, archive, in_trash, recent: self.location == Location::Recent }
     }
 
     /// What a command on the selection acts on.
     pub fn items(&self, cx: &Context<Self>) -> Items {
+        let paths = self.selected_paths();
         Items {
             tab: cx.entity_id(),
-            paths: self.selected_paths(),
+            in_trash: self.trash_selection(&paths),
+            paths,
             target: self.target().and_then(|id| self.item(id)),
             folder: self.selected_folder(),
-            in_trash: self.in_trash,
+        }
+    }
+
+    /// A Home search can reach ordinary files even when started from Trash.
+    fn trash_selection(&self, paths: &[PathBuf]) -> bool {
+        if self.extras.results.shown() {
+            !paths.is_empty() && paths.iter().all(|path| trove_fs::is_trashed(path, &self.trash))
+        } else {
+            self.in_trash
         }
     }
 

@@ -735,3 +735,19 @@ fn a_folder_left_for_one_of_its_matches_shows_whole_in_its_column() {
     let handle = props.downcast_ref::<nd::virtual_list::ListProps>().unwrap().handle.clone();
     assert_eq!(handle.0.borrow().ids().len(), all);
 }
+
+#[test]
+fn a_home_search_from_trash_keeps_ordinary_files_restorable() {
+    let mut h = Harness::at(home().join(".local/share/Trash/files"));
+    assert!(h.tab().read(&h.cx).is_trash());
+    h.search("report-home");
+    h.tab().update(&mut h.cx, |t, cx| t.set_search_scope(Scope::Home, cx));
+    h.settle();
+    h.act(FocusResults);
+    h.tab().update(&mut h.cx, |t, cx| {
+        let items = t.items(cx);
+        assert_eq!(items.paths, [home().join("report-home.txt")]);
+        assert!(!items.in_trash);
+        assert!(!t.menu_target(t.selected()[0], cx).in_trash);
+    });
+}

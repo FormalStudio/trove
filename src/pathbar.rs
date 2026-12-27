@@ -268,9 +268,25 @@ fn resolve(typed: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     } else if typed.starts_with('/') {
         PathBuf::from(typed)
     } else {
-        cwd?.join(typed)
+        relative_path(cwd?, typed, &crate::env::get().trash)
     };
     Some(path)
+}
+
+// Relative paths cannot climb from Trash into its bookkeeping directories.
+fn relative_path(base: &Path, typed: &str, trash: &Path) -> PathBuf {
+    let Some(root) = trove_fs::trash_root(base, trash) else { return base.join(typed) };
+    let mut at = base.to_owned();
+    for part in Path::new(typed).components() {
+        match part {
+            std::path::Component::ParentDir if at != root => {
+                at.pop();
+            }
+            std::path::Component::Normal(name) => at.push(name),
+            _ => {}
+        }
+    }
+    at
 }
 
 fn with_slash(p: &Path) -> String {
@@ -582,6 +598,14 @@ impl Render for PathBar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_paths_stop_at_the_trash_root() {
+        let root = Path::new("/home/test/.local/share/Trash/files");
+        assert_eq!(relative_path(root, "../info", root), root.join("info"));
+        assert_eq!(relative_path(&root.join("a/b"), "../c", root), root.join("a/c"));
+        assert_eq!(relative_path(root, "a/../../..", root), root);
+    }
 
     #[test]
     fn common_prefixes() {
