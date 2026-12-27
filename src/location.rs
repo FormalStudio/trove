@@ -21,7 +21,7 @@ impl Location {
         match self {
             Self::Recent => "Recent".to_owned(),
             Self::Dir(p) if p == home => "Home".to_owned(),
-            Self::Dir(p) if p == trash => "Trash".to_owned(),
+            Self::Dir(p) if crate::trash::is_trash_files(p, trash) => "Trash".to_owned(),
             Self::Dir(p) => match p.file_name() {
                 Some(name) => name.to_string_lossy().into_owned(),
                 None => "Computer".to_owned(),
@@ -30,7 +30,11 @@ impl Location {
     }
 
     pub fn parent(&self) -> Option<Location> {
-        self.dir()?.parent().map(|p| Location::Dir(p.to_path_buf()))
+        let dir = self.dir()?;
+        if crate::trash::is_trash_files(dir, &crate::env::get().trash) {
+            return None;
+        }
+        dir.parent().map(|p| Location::Dir(p.to_path_buf()))
     }
 }
 

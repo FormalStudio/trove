@@ -14,15 +14,25 @@ pub enum TrashPlace {
 
 /// Where `path` is in a trash, if it is in one. `home_files` is the home trash's folder of items.
 pub fn trash_place(path: &Path, home_files: &Path) -> Option<TrashPlace> {
+    let files = files_of_trash(path, home_files)?;
+    Some(if path == files { TrashPlace::Files } else { TrashPlace::Inside })
+}
+
+/// The root for browsing deleted items, including folders inside them. A trash's own
+/// bookkeeping directories are outside this tree.
+pub fn trash_root(path: &Path, home_files: &Path) -> Option<PathBuf> {
+    files_of_trash(path, home_files).filter(|files| path.starts_with(files))
+}
+
+fn files_of_trash(path: &Path, home_files: &Path) -> Option<PathBuf> {
     // The macOS Trash has its items at the top.
     let home = home_files.parent().filter(|_| home_files.ends_with("Trash/files")).unwrap_or(home_files);
-    let files = if path.starts_with(home) {
-        home_files.to_path_buf()
+    if path.starts_with(home) {
+        Some(home_files.to_path_buf())
     } else {
         // The outermost, as a trashed folder can hold a trash of its own.
-        path.ancestors().filter(|p| is_volume_trash(p)).last()?.join("files")
-    };
-    Some(if path == files { TrashPlace::Files } else { TrashPlace::Inside })
+        Some(path.ancestors().filter(|p| is_volume_trash(p)).last()?.join("files"))
+    }
 }
 
 fn is_volume_trash(dir: &Path) -> bool {
@@ -72,10 +82,22 @@ mod tests {
     }
 
     #[test]
+    fn browsing_starts_at_the_outer_items_folder_and_excludes_its_siblings() {
+        let home = Path::new(HOME);
+        for trash in ["/h/.local/share/Trash", "/run/media/u/USB/.Trash-1000", "/mnt/.Trash/1000"] {
+            let trash = Path::new(trash);
+            let files = trash.join("files");
+            assert_eq!(trash_root(&trash.join("info"), home), None);
+            assert_eq!(trash_root(&files.join("Old/.Trash-1000/files"), home), Some(files));
+        }
+    }
+
+    #[test]
     fn a_trash_with_its_items_at_the_top() {
         let home = Path::new("/Users/u/.Trash");
         assert_eq!(trash_place(home, home), Some(TrashPlace::Files));
         assert_eq!(trash_place(&home.join("Old"), home), Some(TrashPlace::Inside));
+        assert_eq!(trash_root(&home.join("Old"), home).as_deref(), Some(home));
         assert_eq!(trash_place(Path::new("/Users/u/Documents"), home), None);
     }
 

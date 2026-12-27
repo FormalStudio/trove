@@ -452,6 +452,34 @@ fn trash_and_undo_and_the_trash_view() {
 }
 
 #[test]
+fn returning_to_the_trash_column_restores_or_deletes_only_the_selected_item() {
+    let mut h = Harness::new(&["Old/", "Old/inside.txt", "gone.txt"]);
+    h.select(&["Old", "gone.txt"]);
+    h.act(Trash);
+    let trash = h.home.join(".local/share/Trash");
+    h.go(&trash.join("files"));
+    h.act(trove::keys::ColumnsView);
+    h.select(&["Old"]);
+    h.act(MoveRight);
+    h.select(&["inside.txt"]);
+    h.act(Restore);
+    assert!(trash.join("files/Old/inside.txt").is_file());
+    h.act(MoveLeft);
+    assert_eq!(h.selected(), ["Old"]);
+    h.act(Restore);
+    h.eventually("the folder was restored", |h| h.work().join("Old/inside.txt").is_file());
+    assert!(trash.join("info/gone.txt.trashinfo").exists());
+
+    h.select(&["gone.txt"]);
+    h.act(Trash);
+    assert_eq!(h.platform.alerts.borrow().as_slice(), ["Delete \u{201c}gone.txt\u{201d} permanently?"]);
+    h.eventually("the deleted item and its record are gone", |_| {
+        !trash.join("files/gone.txt").exists() && !trash.join("info/gone.txt.trashinfo").exists()
+    });
+    assert!(h.work().join("Old/inside.txt").is_file());
+}
+
+#[test]
 fn delete_permanently_asks_first() {
     let mut h = Harness::new(&["gone.txt", "keep.txt"]);
     h.select(&["gone.txt"]);

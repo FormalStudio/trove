@@ -1,4 +1,4 @@
-//! Finder's columns: one list per folder from Home (or the root) down to the tab's folder,
+//! Finder's columns: one list per folder from the starting place down to the tab's folder,
 //! then the folder under the cursor, or the preview of the file under it. The tab's folder is
 //! the tab's own listing; the folders above it are listed once and kept while the tab moves
 //! among them, the one under the cursor is listed as the cursor reaches it. A move between
@@ -330,10 +330,13 @@ fn id_of(name: &std::ffi::OsStr) -> EntryId {
     EntryId::of(name)
 }
 
-/// Where the columns start for `dir`: the volume it is on, Home when it is inside Home, else
-/// the root.
-fn origin(dir: &Path, home: &Path) -> PathBuf {
-    if let Some(v) = crate::location::volume_above(dir, home, &crate::env::volumes()) {
+/// The first column is the place that owns the path, as in the path bar.
+fn origin(dir: &Path) -> PathBuf {
+    let env = crate::env::get();
+    let home = &env.home;
+    if let Some(files) = trove_fs::trash_root(dir, &env.trash) {
+        files
+    } else if let Some(v) = crate::location::volume_above(dir, home, &crate::env::volumes()) {
         v.mount_point.clone()
     } else if dir.starts_with(home) {
         home.to_path_buf()
@@ -350,8 +353,7 @@ fn sync(tab: &mut Tab, cx: &mut Context<Tab>) {
         tab.extras.columns.child = None;
         return;
     };
-    let home = crate::env::get().home.clone();
-    let start = origin(&dir, &home);
+    let start = origin(&dir);
     let mut chain: Vec<PathBuf> =
         dir.ancestors().skip(1).take_while(|a| a.starts_with(&start)).map(Path::to_path_buf).collect();
     chain.reverse();
@@ -399,8 +401,7 @@ pub fn step(tab: &mut Tab, by: isize, cx: &mut Context<Tab>) {
     }
     let Location::Dir(dir) = tab.location().clone() else { return };
     if by < 0 {
-        let home = crate::env::get().home.clone();
-        let Some(parent) = dir.parent().filter(|p| p.starts_with(origin(&dir, &home))) else { return };
+        let Some(parent) = dir.parent().filter(|p| p.starts_with(origin(&dir))) else { return };
         let select = dir.file_name().map(id_of);
         tab.retarget(Location::Dir(parent.to_path_buf()), select, cx);
     } else if let Some(id) = tab.cursor().filter(|id| tab.is_folder(id))
@@ -640,8 +641,13 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     if let Some(child) = &tab.extras.columns.child {
         row_items.push(beside(depth + 1, child, level_list(child, NEXT, me.clone(), cx)));
     }
+    // A gesture begun on a longer path can keep moving a scroll view after its content
+    // shrinks. Only give the row a horizontal scroller while a column needs it.
+    let room = tab.extras.columns.room;
+    let mut needed = row_items.len() as f32 * COLUMN_W;
     if let Some(preview) = preview {
-        let least = PREVIEW_MIN.min(tab.extras.columns.room - COLUMN_W);
+        let least = PREVIEW_MIN.min(room - COLUMN_W);
+        needed += least;
         row_items.push(preview_column(&preview).flex_1().min_w(px(least)).into_any_element());
     }
     h_flex()
@@ -658,8 +664,10 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         })
         .when(tab.renaming().is_none(), |d| d.key_context(COLUMNS))
         .size_full()
+        .min_w_0()
+        .overflow_hidden()
         // nd-allow(scroll-list): one column per folder from the start folder down, a handful
-        .overflow_x_scroll()
+        .when(needed > room, |row| row.overflow_x_scroll())
         .children(row_items)
         .into_any_element()
 }

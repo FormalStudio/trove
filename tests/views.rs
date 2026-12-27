@@ -528,3 +528,40 @@ fn a_trashed_folder_left_in_the_columns_keeps_the_trash_details() {
     h.act(ListView);
     assert!(known(&h), "the listing kept by its column has its details read again");
 }
+
+#[test]
+fn trash_is_a_root_with_navigable_folders() {
+    let roots = [".local/share/Trash/files", "Drive/.Trash-1000/files", "Drive/.Trash/1000/files"];
+    let mut h = Harness::with(|home| {
+        for root in roots {
+            fs::create_dir_all(home.join(root).join("Old/Inside")).unwrap();
+        }
+    });
+    h.act(ColumnsView);
+    for root in roots {
+        let files = h.home.join(root);
+        h.go(root);
+        assert!(h.tab().read(&h.cx).column_view().ancestors().is_empty());
+        assert_eq!(h.tab().read(&h.cx).title(), "Trash");
+        h.act(MoveLeft);
+        h.act(Parent);
+        assert_eq!(h.location(), Location::Dir(files.clone()));
+        h.select(&["Old"]);
+        h.act(MoveRight);
+        h.select(&["Inside"]);
+        h.act(MoveRight);
+        assert_eq!(h.location(), Location::Dir(files.join("Old/Inside")));
+        assert!(!h.tab().read(&h.cx).is_trash());
+        assert_eq!(h.tab().read(&h.cx).column_view().ancestors(), [files.clone(), files.join("Old")]);
+        let bar = h.root().read(&h.cx).pathbar().read(&h.cx);
+        let labels: Vec<_> = bar.segments().into_iter().map(|s| s.label).collect();
+        assert_eq!(labels, ["Trash", "Old", "Inside"]);
+        assert!(bar.siblings(&files).is_none());
+        h.act(MoveLeft);
+        assert_eq!(h.tab().read(&h.cx).selected_names(), ["Inside"]);
+        h.act(Parent);
+        assert_eq!(h.location(), Location::Dir(files));
+        assert_eq!(h.tab().read(&h.cx).selected_names(), ["Old"]);
+        assert!(h.tab().read(&h.cx).is_trash());
+    }
+}

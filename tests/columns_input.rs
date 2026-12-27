@@ -178,11 +178,15 @@ impl Rig {
     }
 
     fn wheel(&mut self, id: &str, dy: f32) {
+        self.scroll(id, 0., dy);
+    }
+
+    fn scroll(&mut self, id: &str, dx: f32, dy: f32) {
         let at = self.bounds(id);
         let position =
             gpui::point(gpui::px(at.origin.x + at.size.width / 2.), gpui::px(at.origin.y + at.size.height / 2.));
         // A notched wheel, so each call is a gesture of its own.
-        let delta = gpui::ScrollDelta::Lines(gpui::point(0., dy));
+        let delta = gpui::ScrollDelta::Lines(gpui::point(dx, dy));
         let handle = self.host.window_handle(self.window).unwrap();
         self.cx.update(|cx| {
             let event = gpui::ScrollEvent { position, delta, ..Default::default() };
@@ -383,6 +387,52 @@ fn deep_file() -> Rig {
     }
     rig.with_tab(|t, cx| t.select_names(&["notes.txt"], cx));
     rig
+}
+
+#[test]
+fn a_short_row_does_not_follow_a_sideways_gesture() {
+    let mut rig = deep_file();
+    let at = point_at(rig.middle("files-columns"));
+    let swipe = |dx, touch_phase| {
+        PlatformInput::Scroll(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(point_at((dx, 0.))),
+            touch_phase,
+            source: gpui::ScrollSource::TrackpadWithLift,
+            ..Default::default()
+        })
+    };
+    rig.input(swipe(120., gpui::TouchPhase::Started));
+    let library = rig.home.join("Library");
+    rig.go_to(&library);
+    assert_eq!(rig.left("column-box-0"), 0.);
+    rig.input(swipe(-400., gpui::TouchPhase::Moved));
+    assert_eq!(rig.left("column-box-0"), 0.);
+    rig.input(swipe(0., gpui::TouchPhase::Ended));
+    assert_eq!(rig.left("column-box-0"), 0.);
+}
+
+#[test]
+fn horizontal_scroll_stops_at_the_last_column() {
+    let mut rig = deep_file();
+    let check = |rig: &mut Rig, last: &str| {
+        let width = rig.bounds("columns").size.width;
+        rig.scroll("columns", 5000., 0.);
+        assert_eq!(rig.left("column-box-0"), 0.);
+        let expected = (rig.left(last) + rig.bounds(last).size.width).min(width);
+        rig.scroll("columns", -5000., 0.);
+        rig.scroll("columns", -5000., 0.);
+        let right = rig.left(last) + rig.bounds(last).size.width;
+        assert!((right - expected).abs() < 1., "{last} ends at {right}, expected {expected} in {width}");
+    };
+    check(&mut rig, "column-preview");
+    rig.toggle_preview();
+    check(&mut rig, "column-box-5");
+    rig.resize(950.);
+    check(&mut rig, "column-box-5");
+    let library = rig.home.join("Library");
+    rig.go_to(&library);
+    check(&mut rig, "column-box-1");
 }
 
 #[test]

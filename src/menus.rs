@@ -229,6 +229,9 @@ pub fn crumb(menu: ContextMenu, path: &Path, siblings: Option<&[String]>) -> Con
         .item("Open in new tab", OpenPlaceInNewTab(Location::Dir(dir.clone())))
         .item("Open in terminal", OpenTerminalAt(dir.clone()))
         .item("Copy path", CopyPathOf(dir));
+    if crate::trash::is_trash_files(path, &crate::env::get().trash) {
+        return menu;
+    }
     let Some(parent) = path.parent() else { return menu };
     let own = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut beside = Menu::new("Folders beside it");

@@ -209,7 +209,13 @@ impl PathBar {
         }
         self.siblings_of = Some(self.location.clone());
         let Some(dir) = self.location.dir() else { return };
-        let parents: Vec<PathBuf> = dir.ancestors().skip(1).map(Path::to_path_buf).collect();
+        let root = trove_fs::trash_root(dir, &crate::env::get().trash);
+        let parents: Vec<PathBuf> = dir
+            .ancestors()
+            .skip(1)
+            .take_while(|p| root.as_ref().is_none_or(|root| p.starts_with(root)))
+            .map(Path::to_path_buf)
+            .collect();
         let current = dir.to_path_buf();
         let asked = self.location.clone();
         crate::ops::background(
@@ -308,8 +314,8 @@ pub fn segments(location: &Location, volumes: &[Volume]) -> Vec<Segment> {
     };
     let env = crate::env::get();
     let mount = crate::location::volume_above(path, &env.home, volumes);
-    let (base, label, icon) = if path.starts_with(&env.trash) {
-        (env.trash.clone(), "Trash".to_owned(), Icon::Trash)
+    let (base, label, icon) = if let Some(files) = trove_fs::trash_root(path, &env.trash) {
+        (files, "Trash".to_owned(), Icon::Trash)
     } else if let Some(v) = mount {
         let label = if v.label.is_empty() {
             v.mount_point.file_name().map_or_else(|| "Volume".to_owned(), |n| n.to_string_lossy().into_owned())
