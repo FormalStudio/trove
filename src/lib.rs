@@ -30,6 +30,8 @@ mod presses;
 mod preview;
 pub mod properties;
 mod pump;
+#[cfg(target_os = "linux")]
+mod html;
 mod quicklook;
 mod results;
 mod root;

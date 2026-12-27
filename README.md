@@ -79,6 +79,12 @@ minute, focused or behind another window.
 
 ### Linux
 
+In Quick Look, choose **Rendered** for a static, paginated HTML preview or **Source**
+to see the markup. Rendering uses Python 3, PyGObject and WebKitGTK 4.1
+(`python-gobject` and `webkit2gtk-4.1` on Arch). Scripts and external resources
+are disabled. Open the file in your browser for interactive pages. Video thumbnails
+can use FFmpeg with the `fd` input protocol when no desktop thumbnailer succeeds.
+
 Needs Rust 1.98 (pinned by `rust-toolchain.toml`) and, to build, `libxkbcommon`, `wayland`,
 `vulkan-loader`, `fontconfig`, `freetype`, `alsa-lib`.
 

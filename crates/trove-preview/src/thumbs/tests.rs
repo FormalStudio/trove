@@ -290,7 +290,7 @@ fn a_hung_thumbnailer_is_killed() {
 #[test]
 fn no_thumbnailer_for_the_mime_is_none_without_a_record() {
     let r = rig();
-    let src = r.dir.join("movie.mkv");
+    let src = r.dir.join("unsupported.unknown");
     fs::write(&src, "x").unwrap();
     assert_eq!(r.engine.thumbnail(&src, mtime_of(&src), ThumbSize::Large), None);
     assert!(!r.engine.config.thumbnails_dir.join("fail").exists());
@@ -459,4 +459,51 @@ fn bench_cold_and_warm() {
     }
     let wall = t.elapsed().as_secs_f64();
     println!("cold, 2 threads, Normal: {:.2} s for {COUNT} ({:.1} ms/image wall)", wall, wall * 1e3 / COUNT as f64);
+}
+
+#[cfg(unix)]
+#[test]
+fn heic_can_use_a_registered_heif_thumbnailer() {
+    let r = rig();
+    let log = install_thumbnailer(&r, "0", &copy_body(&r));
+    let entry = log.with_file_name("fake.thumbnailer");
+    fs::write(&entry, fs::read_to_string(&entry).unwrap().replace("video/mp4", "image/heif")).unwrap();
+    let src = fake_video(&r, "IMG_0416.HEIC");
+    let t = r.engine.thumbnail(&src, mtime_of(&src), ThumbSize::Normal).unwrap();
+    assert_eq!(decode_dims(&t), (10, 10));
+}
+
+#[test]
+fn ffmpeg_makes_cached_movie_and_photo_thumbnails_without_a_registry() {
+    use std::process::Command;
+    // Older builds may lack seekable descriptor input. Do not exercise the optional decoder there.
+    let Ok(protocols) = Command::new("ffmpeg").args(["-hide_banner", "-protocols"]).output() else { return };
+    if !String::from_utf8_lossy(&protocols.stdout).lines().any(|p| p.trim() == "fd") {
+        return;
+    }
+    let r = rig();
+    let still = r.dir.join("source.png");
+    fs::write(&still, png_of(480, 320)).unwrap();
+    for ext in ["mp4", "MOV"] {
+        let src = r.dir.join(format!("generation (1).{ext}"));
+        assert!(
+            Command::new("ffmpeg")
+                .args(["-loglevel", "error", "-i"])
+                .arg(&still)
+                .args(["-c:v", "mpeg4"])
+                .arg(&src)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let t = r.engine.thumbnail(&src, mtime_of(&src), ThumbSize::Normal).unwrap();
+        assert_eq!(decode_dims(&t), (128, 85));
+        assert_eq!(pngmeta::read_meta(&t).unwrap().uri.as_deref(), Some(uri::file_uri(&src).as_str()));
+    }
+    let src = r.dir.join("photo.heic");
+    fs::write(&src, include_bytes!("../../tests/fixtures/tiny.heic")).unwrap();
+    let dest = r.dir.join("tiny.png");
+    let mut command = thumbnailer::media(&src, "heic", 128).unwrap();
+    assert!(thumbnailer::run_command(command.arg(&dest), Duration::from_secs(10)));
+    assert_eq!(decode_dims(&dest), (64, 48));
 }

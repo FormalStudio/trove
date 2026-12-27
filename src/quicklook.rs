@@ -32,6 +32,9 @@ pub struct QuickLook {
     item: Option<Item>,
     loader: Loader,
     loaded: Loaded,
+    #[cfg(target_os = "linux")]
+    html: crate::html::Mode,
+    render_id: u64,
     view: Entity<View>,
     _icons: Option<Subscription>,
 }
@@ -61,6 +64,9 @@ impl QuickLook {
             item: None,
             loader,
             loaded: Loaded::default(),
+            #[cfg(target_os = "linux")]
+            html: Default::default(),
+            render_id: 0,
             view,
             _icons: icons,
         }
@@ -160,6 +166,7 @@ impl QuickLook {
         if let Some(stop) = self.walk.take() {
             stop.store(true, Ordering::Relaxed);
         }
+        self.reset_render();
         self.loaded = Loaded::default();
         match &item {
             Some(i) => {
@@ -174,10 +181,65 @@ impl QuickLook {
         cx.notify();
     }
 
+    fn reset_render(&mut self) {
+        self.render_id = self.render_id.wrapping_add(1);
+        #[cfg(target_os = "linux")]
+        {
+            self.html = Default::default();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn toggle_html(&mut self, id: &str, cx: &mut Context<Self>) {
+        use crate::html::Mode;
+        let Some(item) = self
+            .item
+            .as_ref()
+            .filter(|i| !i.is_dir && crate::html::supports(&i.path) && i.path.to_string_lossy() == id)
+        else {
+            return;
+        };
+        let path = item.path.clone();
+        if matches!(self.html, Mode::Unavailable) {
+            return;
+        }
+        let start = matches!(self.html, Mode::Source | Mode::Failed);
+        self.reset_render();
+        if start {
+            self.html = Mode::Loading(Arc::new(()));
+            let Mode::Loading(token) = &self.html else { return };
+            let active = Arc::downgrade(token);
+            let request = self.render_id;
+            crate::ops::background(
+                cx.weak_entity(),
+                move || crate::html::render(&path, active),
+                move |this, result, cx| {
+                    if request == this.render_id {
+                        if matches!(result, Mode::Rendered(_)) {
+                            this.view.update(cx, |v, cx| v.confirm(crate::html::TOGGLE, "Source", cx));
+                        }
+                        this.html = result;
+                        if let Some(message) = match this.html {
+                            Mode::Unavailable => Some("Install WebKitGTK 4.1 and Python GObject to render HTML."),
+                            Mode::Failed => Some("Couldn’t render this page. Source is still available."),
+                            _ => None,
+                        } {
+                            this.view.update(cx, |v, cx| v.fail(crate::html::TOGGLE, message, cx));
+                        }
+                        this.refresh(cx);
+                    }
+                },
+            );
+        }
+        self.refresh(cx);
+    }
+
     fn heard(&mut self, event: &Event, cx: &mut Context<Self>) {
         match event {
             Event::Current(id) => self.stepped(id, cx),
             Event::Action { action, .. } if action == OPEN => self.open_item(cx),
+            #[cfg(target_os = "linux")]
+            Event::Action { item, action } if action == crate::html::TOGGLE => self.toggle_html(item, cx),
             Event::Close => self.dismiss(cx),
             _ => {}
         }
@@ -245,7 +307,14 @@ impl QuickLook {
                     .and_then(|look| crate::sysicons::icon_in(&i.path, i.is_dir, i.kind, 128., look, cx))
                     .map(|p| p.source());
                 let loaded = if *i == item { &self.loaded } else { &Loaded::default() };
-                preview::view_item(i, loaded, picture).facts(preview::facts(i, loaded, &today))
+                let entry = preview::view_item(i, loaded, picture).facts(preview::facts(i, loaded, &today));
+                #[cfg(target_os = "linux")]
+                if *i == item {
+                    let mut entry = entry;
+                    self.html.apply(&mut entry);
+                    return entry;
+                }
+                entry
             })
             .collect();
         let app = self.loaded.app.clone().flatten().filter(|_| !item.is_dir);
@@ -253,7 +322,14 @@ impl QuickLook {
             v.set_items(items, cx);
             v.show(&item.path.to_string_lossy(), cx);
             v.set_place(place, cx);
-            v.set_actions([ItemAction::open(app.as_deref())], cx);
+            let open = ItemAction::open(app.as_deref());
+            #[cfg(target_os = "linux")]
+            if !item.is_dir && crate::html::supports(&item.path) && !matches!(self.html, crate::html::Mode::Unavailable)
+            {
+                v.set_actions([self.html.action(), open], cx);
+                return;
+            }
+            v.set_actions([open], cx);
         });
     }
 
@@ -262,6 +338,8 @@ impl QuickLook {
             && self.loaded.changed(&parts)
         {
             self.loader.request(Job::One { path: item.path.clone(), app: self.loaded.app.is_none(), watch: false });
+            self.reset_render();
+            self.refresh(cx);
             self.view.update(cx, |v, cx| v.reload(cx));
         }
         let current = self.loader.current();

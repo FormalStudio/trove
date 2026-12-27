@@ -295,9 +295,58 @@ pub(crate) fn run(t: &Thumbnailer, input: &Path, uri: &str, output: &Path, size:
     let cmd = t.command_line(input, uri, output, size);
     let Some((program, args)) = cmd.argv.split_first() else { return false };
     let mut command = Command::new(program);
-    command.args(args).envs(cmd.env.iter().cloned()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    command.args(args).envs(cmd.env.iter().cloned()).stdin(Stdio::null());
+    run_command(&mut command, timeout)
+}
+
+/// Give the decoder only a seekable descriptor. Playlists, URLs and references to other
+/// local files must never be followed just because a folder was opened.
+pub(super) fn media(input: &Path, ext: &str, edge: u32) -> Option<Command> {
+    let formats = match ext {
+        "mp4" | "mov" | "m4v" | "3gp" | "heic" | "heif" | "avif" => "mov",
+        "webm" | "mkv" => "matroska",
+        "avi" => "avi",
+        "wmv" => "asf",
+        "flv" => "flv",
+        "mpg" | "mpeg" => "mpeg",
+        "ogv" => "ogg",
+        "jxl" => "jpegxl_pipe",
+        _ => return None,
+    };
+    static DECODER: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    let program = DECODER
+        .get_or_init(|| {
+            let path = which("ffmpeg")?;
+            let mut probe = Command::new(&path);
+            probe
+                .args(["-hide_banner", "-protocols"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .stdout(Stdio::piped());
+            #[cfg(unix)]
+            std::os::unix::process::CommandExt::process_group(&mut probe, 0);
+            let mut child = probe.spawn().ok()?;
+            if !wait_or_kill(&mut child, Duration::from_secs(3)) {
+                return None;
+            }
+            let protocols = child.wait_with_output().ok()?;
+            String::from_utf8_lossy(&protocols.stdout).lines().any(|p| p.trim() == "fd").then_some(path)
+        })
+        .as_ref()?;
+    let mut command = Command::new(program);
+    let scale = format!("scale='min({edge},iw)':'min({edge},ih)':force_original_aspect_ratio=decrease");
+    command
+        .stdin(std::fs::File::open(input).ok()?)
+        .args(["-nostdin", "-loglevel", "error", "-max_alloc", "134217728", "-filter_threads", "1"])
+        .args(["-protocol_whitelist", "fd", "-format_whitelist", formats, "-threads", "1", "-fd", "0", "-i", "fd:"])
+        .args(["-map", "0:V:0", "-frames:v", "1", "-vf", &scale, "-threads", "1", "-c:v", "png", "-f", "image2pipe"]);
+    Some(command)
+}
+
+pub(super) fn run_command(command: &mut Command, timeout: Duration) -> bool {
+    command.stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    std::os::unix::process::CommandExt::process_group(command, 0);
     let spawned = command.spawn();
     let Ok(mut child) = spawned else { return false };
     wait_or_kill(&mut child, timeout)

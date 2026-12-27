@@ -55,7 +55,7 @@ fn fail_path(engine: &Engine, key: &str) -> PathBuf {
         .config
         .thumbnails_dir
         .join("fail")
-        .join(concat!("trove-", env!("CARGO_PKG_VERSION")))
+        .join(concat!("trove-", env!("CARGO_PKG_VERSION"), "-media2"))
         .join(format!("{key}.png"))
 }
 
@@ -117,12 +117,24 @@ pub(crate) fn thumbnail(engine: &Engine, path: &Path, mtime: SystemTime, size: T
     }
 
     let mime = mime::mime_of(&abs, false);
-    let candidates = engine.registry().for_mime(&mime);
-    if candidates.is_empty() && !imagegen::decodable(&ext) {
-        return None;
+    let registry = engine.registry();
+    let candidates = registry.for_mime(&mime);
+    // Shared MIME Info registers HEIC under HEIF, while mime_guess returns image/heic.
+    let aliases = if mime == "image/heic" { registry.for_mime("image/heif") } else { &[] };
+    let timeout = cfg.thumbnailer_timeout;
+    for t in candidates.iter().chain(aliases.iter().filter(|a| !candidates.iter().any(|c| Arc::ptr_eq(a, c)))) {
+        if let Some(done) = external(&target, &meta, |tmp| thumbnailer::run(t, &abs, &uri, tmp, size.pixels(), timeout))
+        {
+            return Some(done);
+        }
     }
-    if let Some(done) = candidates.iter().find_map(|t| external(engine, t, &abs, &uri, &target, size, &meta)) {
-        return Some(done);
+    // Many desktops install FFmpeg without registering a video thumbnailer.
+    if let Some(mut command) = thumbnailer::media(&abs, &ext, size.pixels()) {
+        if let Some(done) = external(&target, &meta, |tmp| thumbnailer::run_command(command.arg(tmp), timeout)) {
+            return Some(done);
+        }
+    } else if candidates.is_empty() && aliases.is_empty() && !imagegen::decodable(&ext) {
+        return None;
     }
     // A thumbnailer ran and failed, or the decoder rejected the file: do not try again until it changes.
     if let Ok(png) = pngmeta::encode_empty(&meta) {
@@ -131,19 +143,11 @@ pub(crate) fn thumbnail(engine: &Engine, path: &Path, mtime: SystemTime, size: T
     None
 }
 
-fn external(
-    engine: &Engine,
-    t: &thumbnailer::Thumbnailer,
-    input: &Path,
-    uri: &str,
-    target: &Path,
-    size: ThumbSize,
-    meta: &ThumbMeta,
-) -> Option<PathBuf> {
+fn external(target: &Path, meta: &ThumbMeta, render: impl FnOnce(&Path) -> bool) -> Option<PathBuf> {
     let dir = target.parent()?;
     make_dir(dir).ok()?;
     let tmp = temp_name(dir);
-    let ok = thumbnailer::run(t, input, uri, &tmp, size.pixels(), engine.config.thumbnailer_timeout);
+    let ok = render(&tmp);
     let finished = ok.then(|| fs::read(&tmp).ok()).flatten().and_then(|bytes| pngmeta::splice_meta(&bytes, meta));
     let Some(bytes) = finished else {
         let _ = fs::remove_file(&tmp);
