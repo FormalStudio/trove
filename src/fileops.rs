@@ -107,6 +107,7 @@ pub fn register(root: Scaffold, cx: &mut Context<Root>, split: bool) -> Scaffold
             let mut sort = t.sort();
             sort.folders_first = !sort.folders_first;
             t.set_sort(sort, cx);
+            t.remember(cx);
         });
     }))
     .on_action(cx.listener(|r, _: &SortAscending, _, cx| set_ascending(r, true, cx)))
@@ -461,6 +462,7 @@ fn sort_by(r: &mut Root, key: SortKey, cx: &mut Context<Root>) {
             sort.ascending = matches!(key, SortKey::Name | SortKey::Kind);
         }
         t.set_sort(sort, cx);
+        t.remember(cx);
     });
 }
 
@@ -469,6 +471,7 @@ fn set_ascending(r: &mut Root, ascending: bool, cx: &mut Context<Root>) {
         let mut sort = t.sort();
         sort.ascending = ascending;
         t.set_sort(sort, cx);
+        t.remember(cx);
     });
 }
 

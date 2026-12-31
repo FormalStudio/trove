@@ -235,7 +235,7 @@ impl Level {
         }
     }
 
-    fn apply(&mut self, batch: Vec<ListEvent>, show_hidden: bool, sort: SortOrder, cx: &mut App) {
+    pub(crate) fn apply(&mut self, batch: Vec<ListEvent>, show_hidden: bool, sort: SortOrder, cx: &mut App) {
         for event in batch {
             match event {
                 ListEvent::Entries(chunk) => {

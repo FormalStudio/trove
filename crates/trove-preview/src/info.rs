@@ -190,7 +190,7 @@ fn group_name_of(_: &Metadata) -> String {
 }
 
 #[cfg(unix)]
-fn user_name(uid: u32) -> String {
+pub(crate) fn user_name(uid: u32) -> String {
     let mut buf = vec![0u8; 1024];
     loop {
         // SAFETY: zeroed passwd is a valid out-parameter; buf outlives the call and its length is passed.
@@ -208,6 +208,13 @@ fn user_name(uid: u32) -> String {
         return unsafe { std::ffi::CStr::from_ptr(pw.pw_name) }.to_string_lossy().into_owned();
     }
 }
+
+/// Windows owners are SIDs.
+#[cfg(not(unix))]
+pub(crate) fn user_name(uid: u32) -> String {
+    uid.to_string()
+}
+
 #[cfg(unix)]
 fn group_name(gid: u32) -> String {
     let mut buf = vec![0u8; 1024];

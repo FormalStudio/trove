@@ -28,8 +28,13 @@ impl Tab {
             GRID_ID => "second-files-grid",
             VIEW_ID => "second-files",
             RENAME_FIELD => "second-rename",
+            crate::arrange::FILTER_FIELD => "second-filter",
+            crate::arrange::FILTER_BAR => "second-filter-bar",
+            crate::arrange::FILTER_CLOSE => "second-filter-close",
             crate::columns::CURRENT => "second-files-columns",
             crate::results::TABLE => "second-results-table",
+            crate::results::SCOPE_SWITCH => "second-search-scope-switch",
+            crate::results::WHAT_SWITCH => "second-search-what-switch",
             "files-body" => "second-files-body",
             "column-box" => "second-column-box",
             "columns" => "second-columns",
@@ -50,7 +55,7 @@ impl Tab {
 
 fn saved(tab: &Entity<Tab>, cx: &App) -> TabState {
     let t = tab.read(cx);
-    TabState::new(t.location(), t.view(), t.sort())
+    TabState::new(t.location(), t.view(), t.sort()).sorted_by(t.column_sort())
 }
 
 impl Root {
@@ -76,7 +81,7 @@ impl Root {
 
     pub(super) fn restore_tab(&mut self, id: u64, state: &TabState, cx: &mut Context<Self>) -> Entity<Tab> {
         let tab = self.make_tab(state.location(), state.view(), cx);
-        tab.update(cx, |t, cx| t.set_sort(state.sort(), cx));
+        tab.update(cx, |t, cx| t.restore_sort(state, cx));
         if let Some(pair) = &state.split {
             self.add_pane(id, &tab, pair, cx);
         }
@@ -85,7 +90,7 @@ impl Root {
 
     fn add_pane(&mut self, id: u64, tab: &Entity<Tab>, pair: &SavedSplit, cx: &mut Context<Self>) {
         let other = self.make_tab(pair.other.location(), pair.other.view(), cx);
-        other.update(cx, |t, cx| t.set_sort(pair.other.sort(), cx));
+        other.update(cx, |t, cx| t.restore_sort(&pair.other, cx));
         let second_active = pair.second_active;
         for (t, second) in [(tab, second_active), (&other, !second_active)] {
             t.update(cx, |t, cx| {
@@ -284,6 +289,37 @@ mod tests {
         let t = r.active_tab().read(&cx);
         assert_eq!(t.location(), &Location::Dir(home.join("Documents")));
         assert_eq!(t.view(), View::Grid);
+        Ok(())
+    }
+
+    #[test]
+    fn restore_keeps_a_sort_by_a_column_in_both_panes() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::arrange::Col;
+        let dir = tempfile::tempdir()?;
+        let home = crate::demo_root_in(dir.path());
+        let mut cx = TestApp::new();
+        crate::init(&mut cx);
+        let size = Size { width: 1200., height: 720. };
+        let window = cx.open_window(size, |window, cx| cx.new(|cx| Root::new(Start::Path(home), window, cx)));
+        cx.run_until_idle();
+        let tab = window.root().read(&cx).active_tab().clone();
+        tab.update(&mut cx, |t, cx| {
+            t.toggle_column(Col::Permissions, cx);
+            t.sort_column(Col::Permissions, false, cx);
+            t.remember(cx);
+        });
+        cx.dispatch_action(window.id(), &ToggleSplit);
+        cx.run_until_idle();
+        let r = window.root().read(&cx);
+        let state = r.saved_tab(r.tab_ids()[0], r.active_tab(), &cx);
+        let json = serde_json::to_string(&Session { tabs: vec![state], ..Session::default() })?;
+        let start = Start::Restore(serde_json::from_str(&json)?);
+        let restored = cx.open_window(size, |window, cx| cx.new(|cx| Root::new(start, window, cx)));
+        cx.run_until_idle();
+        let r = restored.root().read(&cx);
+        for tab in [r.active_tab(), r.other_pane().ok_or("missing restored pane")?] {
+            assert_eq!(tab.read(&cx).column_sort(), Some((Col::Permissions, false)));
+        }
         Ok(())
     }
 }

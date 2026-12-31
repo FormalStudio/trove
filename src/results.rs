@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use nd::prelude::*;
 use nd::virtual_list::SelectionChanged;
 use trove_fs::{EntryId, FileKind};
-use trove_search::{Hit, IndexState, Query, SearchEvent, SearchRun};
+use trove_search::{Hit, IndexState, Query, SearchEvent, SearchRun, search_contents};
 
 use crate::format;
 use crate::icons;
@@ -24,6 +24,8 @@ pub const MIN_CHARS: usize = 2;
 pub const TABLE: &str = "results-table";
 /// The scope row's switch between the folder and Home.
 pub const SCOPE_SWITCH: &str = "search-scope-switch";
+/// The switch between matching names and what files hold.
+pub const WHAT_SWITCH: &str = "search-what-switch";
 const LIMIT: usize = 500;
 /// Rows whose modification time is looked up for each answer: the first screenfuls.
 const STAT_ROWS: usize = 400;
@@ -69,6 +71,8 @@ pub struct Results {
     by_id: HashMap<EntryId, Row>,
     query: String,
     scope: Scope,
+    /// Searching inside files rather than by name.
+    contents: bool,
     shown: bool,
     run: Option<SearchRun>,
     events: Option<flume::Receiver<SearchEvent>>,
@@ -93,6 +97,7 @@ impl Results {
             by_id: HashMap::new(),
             query: String::new(),
             scope: Scope::Folder,
+            contents: false,
             shown: false,
             run: None,
             events: None,
@@ -138,6 +143,10 @@ impl Results {
 
     pub fn scope(&self) -> Scope {
         self.scope
+    }
+
+    pub fn contents(&self) -> bool {
+        self.contents
     }
 
     pub fn done(&self) -> Option<Done> {
@@ -406,11 +415,12 @@ pub fn after_refresh(tab: &mut Tab, cx: &mut Context<Tab>) {
     r.query.clear();
     r.done = None;
     r.hint = false;
+    r.contents = false;
     r.rows.clear();
     r.by_id.clear();
     r.list.set_items(Vec::new(), cx);
     if let Some((selected, cursor)) = r.saved.take() {
-        tab.restore_selection(selected, cursor, cx);
+        tab.select_once_listed(selected, cursor, cx);
     }
 }
 
@@ -424,7 +434,8 @@ fn scope_dir(tab: &Tab) -> PathBuf {
 
 fn start(tab: &mut Tab, query: String, cx: &mut Context<Tab>) {
     let scope = scope_dir(tab);
-    let seed: Vec<Seed> = if tab.extras.results.shown {
+    let contents = tab.extras.results.contents;
+    let seed: Vec<Seed> = if tab.extras.results.shown || contents {
         Vec::new()
     } else {
         let dir = tab.location().dir().map(Path::to_path_buf);
@@ -439,8 +450,8 @@ fn start(tab: &mut Tab, query: String, cx: &mut Context<Tab>) {
             .collect()
     };
     let show_hidden = tab.show_hidden();
-    let search = crate::search::get(cx);
-    let run = search.query(Query { text: query.clone(), scope, show_hidden, limit: LIMIT });
+    let ask = Query { text: query.clone(), scope, show_hidden, limit: LIMIT };
+    let run = if contents { search_contents(ask) } else { crate::search::get(cx).query(ask) };
     let me = cx.weak_entity();
     let r = &mut tab.extras.results;
     r.stop();
@@ -494,6 +505,24 @@ pub fn set_scope(tab: &mut Tab, scope: Scope, cx: &mut Context<Tab>) {
     tab.extras.results.scope = scope;
     let query = tab.extras.results.query.clone();
     if tab.extras.results.shown && !query.is_empty() {
+        start(tab, query, cx);
+    }
+    cx.notify();
+}
+
+/// Searches names, or inside files.
+pub fn set_contents(tab: &mut Tab, contents: bool, cx: &mut Context<Tab>) {
+    let r = &mut tab.extras.results;
+    if r.contents == contents {
+        return;
+    }
+    r.contents = contents;
+    let query = r.query.clone();
+    if r.shown && !query.is_empty() {
+        // Rows of the other search are no start for this one.
+        r.rows.clear();
+        r.by_id.clear();
+        r.sync(cx);
         start(tab, query, cx);
     }
     cx.notify();
@@ -619,7 +648,7 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
             .flex_shrink_0()
             .when(!crate::theme::adwaita(), |d| d.child(text("Search:").text_color(theme.text.secondary)))
             .child(
-                segmented(SCOPE_SWITCH, [folder, "Home".to_owned()])
+                segmented(tab.pane_id(SCOPE_SWITCH), [folder, "Home".to_owned()])
                     .label("Search in")
                     .selected(match scope {
                         Scope::Folder => 0,
@@ -633,6 +662,15 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
             )
             .into_any_element()
     });
+    let to = me.clone();
+    let what = segmented(tab.pane_id(WHAT_SWITCH), ["Names", "Contents"])
+        .label("Search by")
+        .selected(usize::from(r.contents))
+        .on_change(move |e: &SelectChanged, window, cx| {
+            Tab::engage(&to, window, cx);
+            let contents = e.index == 1;
+            let _ = to.update(cx, |t, cx| set_contents(t, contents, cx));
+        });
     let hint_open = r.hint;
     let (toggle, dismiss) = (me.clone(), me.clone());
     let info = div()
@@ -670,6 +708,7 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
         .gap(theme.spacing.md)
         .items_center()
         .children(switch)
+        .child(div().flex_shrink_0().child(what))
         .child(div().flex_1().min_w_0().children(state))
         .child(info);
 

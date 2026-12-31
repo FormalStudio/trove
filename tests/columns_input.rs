@@ -1301,7 +1301,8 @@ fn a_folder_between_bookmarks_becomes_one_there() {
     assert!(from.exists() && library.join("Zine").exists());
 }
 
-/// Without bookmarks the first one goes where their section will be, below the places.
+/// Without bookmarks the first one goes where their section will be, below the places. A bookmark
+/// of a place has no row of its own, so it makes no section either.
 #[test]
 fn the_first_bookmark_goes_below_the_places() {
     let mut rig = Rig::library(folders);
@@ -1309,8 +1310,14 @@ fn the_first_bookmark_goes_below_the_places() {
     let from = rig.stray("far.txt").paths()[0].clone();
     let sidebar = rig.host.read(|app| rig.root.read(app).sidebar().clone());
     let gone = [rig.home.join("Projects/trove"), rig.home.join("Pictures/Holiday")];
-    rig.with_app(|app| sidebar.update(app, |s, cx| gone.iter().for_each(|path| s.remove_bookmark(path, cx))));
-    assert!(rig.bookmarks().is_empty());
+    let documents = rig.home.join("Documents");
+    rig.with_app(|app| {
+        sidebar.update(app, |s, cx| {
+            gone.iter().for_each(|path| s.remove_bookmark(path, cx));
+            s.add_bookmark(documents, None, cx);
+        })
+    });
+    assert_eq!(rig.bookmarks(), ["Documents"]);
     let rows: Vec<(f32, f32)> = rig.places_for(&from).into_values().collect();
     let half = (rows[7].1 - rows[6].1) / 2.;
     let edges = rows[..8].iter().map(|row| (row.0, row.1 + half - 2.));
@@ -1320,10 +1327,10 @@ fn the_first_bookmark_goes_below_the_places() {
         rig.frames(3);
         rig.with_app(trove::ops::run_deferred);
         if i < 7 {
-            assert!(rig.bookmarks().is_empty(), "under place {i}");
+            assert_eq!(rig.bookmarks(), ["Documents"], "under place {i}");
         }
     }
-    rig.until("Zine is a bookmark", |r| r.bookmarks() == ["Zine"]);
+    rig.until("Zine is a bookmark", |r| r.bookmarks() == ["Documents", "Zine"]);
 }
 
 /// What a drop could not bring is said, with how many, whether the files were known before the

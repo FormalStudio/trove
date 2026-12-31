@@ -885,6 +885,8 @@ fn the_app_menu_holds_the_window_commands() {
             row("Split view"),
             row("Terminal panel"),
             ("Show hidden files".to_owned(), true, hidden),
+            row("Filter this folder"),
+            row("Use view as default"),
             row("Disk usage"),
             row("Preferences"),
             row("Keyboard shortcuts"),

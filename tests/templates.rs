@@ -151,6 +151,8 @@ fn here() -> Here {
         view: View::List,
         in_trash: false,
         recent: false,
+        group: Default::default(),
+        columns: Default::default(),
         column: None,
     }
 }

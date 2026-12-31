@@ -6,6 +6,7 @@ use nd::platform::{Feature, Target};
 use nd::prelude::*;
 
 use crate::actions::*;
+use crate::arrange::{OpenFilter, UseAsDefault};
 use crate::drives::ConnectToServer;
 use crate::keys::{ColumnsView, QuickLook, ShowInFolder, ZoomIn, ZoomOut, ZoomReset};
 use crate::location::Location;
@@ -58,6 +59,8 @@ pub fn items(menu: ContextMenu, root: &Root, servers: bool, can_send: bool) -> C
     }
     menu.items.extend(pane_items(root.other_pane().is_some(), root.terminal_open()));
     menu.entry(MenuItem::action("Show hidden files", ToggleHidden).checked(root.shows_hidden()))
+        .item("Filter this folder", OpenFilter)
+        .item("Use view as default", UseAsDefault)
         .item("Disk usage", DiskUsage)
         .separator()
         .item("Preferences", Preferences)
@@ -109,6 +112,8 @@ pub fn set_menu_bar(cx: &mut App, split: bool, terminal: bool) {
             ]),
             Menu::new("View").items(pane_items(split, terminal)).items([
                 MenuItem::action("Show hidden files", ToggleHidden),
+                MenuItem::action("Filter this folder", OpenFilter),
+                MenuItem::action("Use view as default", UseAsDefault),
                 MenuItem::action("Disk usage", DiskUsage),
             ]),
             Menu::help([MenuItem::action("Keyboard shortcuts", KeyboardShortcuts)]),
@@ -213,6 +218,7 @@ pub fn shortcuts(cx: &App, split: bool) -> Vec<Group> {
                 ("Edit the path", &EditPath),
                 ("Search", &FocusSearch),
                 ("Connect to Server", &ConnectToServer),
+                ("Filter this folder", &OpenFilter),
                 ("Show in enclosing folder", &ShowInFolder),
                 ("Reload", &Reload),
             ],

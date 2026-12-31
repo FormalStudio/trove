@@ -345,28 +345,29 @@ impl Default for SortOrder {
     }
 }
 
-/// Sorts in place. Entries whose metadata has not arrived sort as size 0 and no date, then by
-/// name, so the order is total and stable while stats stream in.
+/// Sorts in place, as [`compare_entries`] orders.
 pub fn sort_entries(entries: &mut [Entry], order: SortOrder) {
-    entries.sort_by(|a, b| {
-        if order.folders_first {
-            let d = b.is_dir().cmp(&a.is_dir());
-            if d != Ordering::Equal {
-                return d;
-            }
+    entries.sort_by(|a, b| compare_entries(a, b, order));
+}
+
+/// Entries whose metadata has not arrived sort as size 0 and no date, then by name, so the order
+/// is total and stable while stats stream in.
+pub fn compare_entries(a: &Entry, b: &Entry, order: SortOrder) -> Ordering {
+    if order.folders_first {
+        let d = b.is_dir().cmp(&a.is_dir());
+        if d != Ordering::Equal {
+            return d;
         }
-        let by_key = match order.key {
-            SortKey::Name => Ordering::Equal,
-            SortKey::Size => size_of(a).cmp(&size_of(b)),
-            SortKey::Kind => {
-                a.file_kind.label().cmp(b.file_kind.label()).then_with(|| a.extension().cmp(b.extension()))
-            }
-            SortKey::Modified => meta_time(a, |m| m.modified).cmp(&meta_time(b, |m| m.modified)),
-            SortKey::Created => meta_time(a, |m| m.created).cmp(&meta_time(b, |m| m.created)),
-        };
-        let ord = by_key.then_with(|| a.sort_key.cmp(&b.sort_key)).then_with(|| a.name.cmp(&b.name));
-        if order.ascending { ord } else { ord.reverse() }
-    });
+    }
+    let by_key = match order.key {
+        SortKey::Name => Ordering::Equal,
+        SortKey::Size => size_of(a).cmp(&size_of(b)),
+        SortKey::Kind => a.file_kind.label().cmp(b.file_kind.label()).then_with(|| a.extension().cmp(b.extension())),
+        SortKey::Modified => meta_time(a, |m| m.modified).cmp(&meta_time(b, |m| m.modified)),
+        SortKey::Created => meta_time(a, |m| m.created).cmp(&meta_time(b, |m| m.created)),
+    };
+    let ord = by_key.then_with(|| a.sort_key.cmp(&b.sort_key)).then_with(|| a.name.cmp(&b.name));
+    if order.ascending { ord } else { ord.reverse() }
 }
 
 fn size_of(e: &Entry) -> u64 {

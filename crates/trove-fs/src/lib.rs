@@ -15,7 +15,8 @@ pub use du::{
     scan as du_scan, walk_blocking as du_walk,
 };
 pub use entry::{
-    Entry, EntryId, EntryKind, FileKind, IdMap, IdSet, Meta, SortKey, SortOrder, natural_cmp, natural_key, sort_entries,
+    Entry, EntryId, EntryKind, FileKind, IdMap, IdSet, Meta, SortKey, SortOrder, compare_entries, natural_cmp,
+    natural_key, sort_entries,
 };
 pub use listing::{Change, ListError, ListEvent, ListOptions, Listing, list};
 pub use places::{

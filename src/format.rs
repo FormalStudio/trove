@@ -1,7 +1,8 @@
 //! The words and numbers the listing shows: sizes, dates, counts.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
+use jiff::ToSpan;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
@@ -62,6 +63,19 @@ impl Today {
         Timestamp::try_from(t).ok().map(|ts| ts.to_zoned(self.tz.clone()))
     }
 
+    /// The first moment of today, of yesterday, of the week up to today and of the year.
+    pub fn age_starts(&self) -> [SystemTime; 4] {
+        let start = |date: Date| {
+            date.to_zoned(self.tz.clone()).map_or(SystemTime::UNIX_EPOCH, |z| SystemTime::from(z.timestamp()))
+        };
+        [
+            start(self.date),
+            start(self.date.saturating_sub(1.day())),
+            start(self.date.saturating_sub(7.days())),
+            start(self.date.first_of_year()),
+        ]
+    }
+
     /// Finder's dates: "Today, 14:02", "Yesterday, 09:10", else "14 Mar 2026".
     pub fn modified(&self, t: SystemTime) -> String {
         let Some(z) = self.zoned(t) else { return String::new() };
@@ -85,6 +99,37 @@ impl Today {
             z.strftime("%-d %b %Y, %H:%M").to_string()
         }
     }
+}
+
+/// "rwxr-xr-x", with the set-id and sticky bits as `ls` writes them.
+pub fn permissions(mode: u32) -> String {
+    let bit = |mask: u32, ch: char| if mode & mask != 0 { ch } else { '-' };
+    let exec = |x: u32, special: u32, on: char, off: char| match (mode & x != 0, mode & special != 0) {
+        (true, true) => on,
+        (false, true) => off,
+        (true, false) => 'x',
+        (false, false) => '-',
+    };
+    [
+        bit(0o400, 'r'),
+        bit(0o200, 'w'),
+        exec(0o100, 0o4000, 's', 'S'),
+        bit(0o040, 'r'),
+        bit(0o020, 'w'),
+        exec(0o010, 0o2000, 's', 'S'),
+        bit(0o004, 'r'),
+        bit(0o002, 'w'),
+        exec(0o001, 0o1000, 't', 'T'),
+    ]
+    .iter()
+    .collect()
+}
+
+/// "3:07", or "1:02:09" from an hour on.
+pub fn duration(d: Duration) -> String {
+    let secs = d.as_secs();
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
 #[cfg(test)]

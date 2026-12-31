@@ -9,6 +9,7 @@ use nd::prelude::*;
 use trove_fs::SortKey;
 
 use crate::actions::*;
+use crate::arrange::{ColumnSet, Group, GroupBy, OpenFilter, UseAsDefault, column_items};
 use crate::drives::{FormatDrive, OpenDrive, WriteImage};
 use crate::keys::ColumnsView;
 use crate::location::Location;
@@ -184,6 +185,8 @@ pub struct Here {
     pub show_hidden: bool,
     pub sort: trove_fs::SortOrder,
     pub view: View,
+    pub group: Group,
+    pub columns: ColumnSet,
     pub in_trash: bool,
     pub recent: bool,
     /// What the folder's own commands act on in the menu of a column beside the active one, and
@@ -233,6 +236,24 @@ pub fn folder(menu: ContextMenu, h: &Here, templates: Option<&[Node]>) -> Contex
         .entry(MenuItem::action("Show hidden files", ToggleHidden).checked(h.show_hidden))
         .submenu(sort)
         .submenu(view);
+    if h.column.is_none() {
+        menu = menu.item("Filter\u{2026}", OpenFilter);
+        if h.view != View::Columns {
+            let by = |label: &'static str, g: Group| MenuItem::action(label, GroupBy(g)).radio(h.group == g);
+            menu = menu.submenu(Menu::new("Group by").items([
+                by("None", Group::None),
+                by("Kind", Group::Kind),
+                by("Date", Group::Date),
+                by("Size", Group::Size),
+            ]));
+        }
+        if h.view == View::List && !h.in_trash {
+            menu = menu.submenu(Menu::new("Columns").items(column_items(h.columns)));
+        }
+        if !h.recent && !h.in_trash {
+            menu = menu.item("Use as Default", UseAsDefault);
+        }
+    }
     if h.recent {
         return menu;
     }
@@ -419,6 +440,8 @@ mod tests {
             view: View::Columns,
             in_trash: false,
             recent: false,
+            group: Default::default(),
+            columns: Default::default(),
             column: Some(Items {
                 tab,
                 paths: Vec::new(),

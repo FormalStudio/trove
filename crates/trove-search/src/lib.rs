@@ -1,5 +1,6 @@
 //! Name search: a persisted index of the home directory plus a live parallel walk.
 
+mod content;
 mod index;
 mod live;
 mod matcher;
@@ -12,6 +13,8 @@ mod synth;
 mod text;
 mod time;
 mod walk;
+
+pub use content::{CONTENT_MAX_BYTES, search_contents};
 
 use std::collections::HashSet;
 use std::io;

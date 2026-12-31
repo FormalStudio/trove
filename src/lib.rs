@@ -4,10 +4,12 @@
 pub mod actions;
 pub mod app_chooser;
 pub mod app_menu;
+pub mod arrange;
 pub mod batch_rename;
 mod columns;
 mod conflict;
 mod demo;
+mod details;
 pub mod drives;
 pub mod dropbox;
 pub mod du_cli;
@@ -18,6 +20,7 @@ mod extras;
 pub mod file_manager;
 mod fileops;
 pub mod filewatch;
+pub mod folder_views;
 mod format;
 // nd-allow(cfg-target-os): only the Linux preview draws a page itself.
 #[cfg(target_os = "linux")]
@@ -40,6 +43,7 @@ mod pump;
 mod quicklook;
 mod results;
 mod root;
+mod rows;
 mod search;
 pub mod send;
 mod session;

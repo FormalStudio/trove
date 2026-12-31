@@ -8729,6 +8729,7 @@ dependencies = [
  "infer",
  "jpeg-decoder",
  "libc",
+ "lofty",
  "md5",
  "mime_guess",
  "png 0.18.1",

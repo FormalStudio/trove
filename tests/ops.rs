@@ -214,7 +214,8 @@ impl Harness {
         let node = by_test_id(&mut self.cx, id, test_id)
             .unwrap_or_else(|| panic!("no `{test_id}` in\n{}", self.cx.semantic_tree().snapshot()))
             .id;
-        self.cx.emit(node, ContextMenuRequested { node, x: 4., y: 4. });
+        // Below the list's header, whose right click is the columns'.
+        self.cx.emit(node, ContextMenuRequested { node, x: 4., y: 200. });
         self.settle();
         self.platform.menus.borrow_mut().pop().expect("a context menu")
     }
@@ -599,6 +600,10 @@ fn the_empty_space_menu_offers_new_items_and_view_options() {
         "Show hidden files",
         "Sort by >",
         "View >",
+        "Filter\u{2026}",
+        "Group by >",
+        "Columns >",
+        "Use as Default",
         "-",
         "Properties\u{2026}",
     ];
@@ -615,7 +620,17 @@ fn the_trash_menu_ends_on_empty_trash() {
     let menu = h.menu_on("files");
     assert_eq!(
         menu,
-        ["Show hidden files", "Sort by >", "View >", "-", "Properties\u{2026}", "-", "Empty Trash"],
+        [
+            "Show hidden files",
+            "Sort by >",
+            "View >",
+            "Filter\u{2026}",
+            "Group by >",
+            "-",
+            "Properties\u{2026}",
+            "-",
+            "Empty Trash"
+        ],
         "{menu:?}"
     );
     h.act(EmptyTrash);

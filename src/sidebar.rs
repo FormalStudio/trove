@@ -150,10 +150,15 @@ impl Sidebar {
         &self.bookmarks
     }
 
+    /// The bookmarks with a row of their own: one of a place is that place's row above.
+    fn listed_bookmarks(&self) -> impl Iterator<Item = &Place> {
+        self.bookmarks.iter().filter(|b| self.places.iter().all(|p| p.path != b.path))
+    }
+
     /// The slots a folder dropped between rows becomes a bookmark in: their parent, and the only
     /// index there. Any in Bookmarks; without that section, where it will be, below the places.
     fn bookmark_slots(&self) -> (Option<&'static str>, Option<usize>) {
-        if !self.bookmarks.is_empty() {
+        if self.listed_bookmarks().next().is_some() {
             return (Some("bookmarks"), None);
         }
         // Recent and the Trash are rows among the places, and Adwaita sets the rest of them apart.
@@ -255,7 +260,7 @@ impl Sidebar {
             }
             return;
         }
-        let before = me.upgrade().and_then(|this| Some(this.read(cx).bookmarks.get(slot.index)?.path.clone()));
+        let before = me.upgrade().and_then(|this| Some(this.read(cx).listed_bookmarks().nth(slot.index)?.path.clone()));
         files.then(window, cx, move |item, _, window, cx| {
             let (id, left_out) = (window.id(), item.left_out);
             let paths: Vec<PathBuf> = item.ids.iter().map(|id| PathBuf::from(id.as_ref())).collect();
@@ -330,9 +335,9 @@ impl Sidebar {
             );
         }
 
-        if !self.bookmarks.is_empty() {
+        if self.listed_bookmarks().next().is_some() {
             nodes.push(source_section("bookmarks", "Bookmarks"));
-            nodes.extend(self.bookmarks.iter().map(|p| place(p).parent("bookmarks")));
+            nodes.extend(self.listed_bookmarks().map(|p| place(p).parent("bookmarks")));
         }
         for (section, title, wanted) in [("devices", "Devices", true), ("network", "Network", false)] {
             let vols: Vec<&Volume> = self.volumes.iter().filter(|v| is_device(v.kind) == wanted).collect();

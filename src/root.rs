@@ -8,6 +8,7 @@ mod terminal;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use nd::core::WindowId;
 use nd::prelude::*;
@@ -195,11 +196,7 @@ impl Root {
             _settings: crate::settings::changes(cx)
                 .map(|changes| cx.observe(&changes, |this: &mut Root, _, cx| this.apply_settings(cx))),
         };
-        let view = match prefs.default_view {
-            crate::settings::DefaultView::List => View::List,
-            crate::settings::DefaultView::Grid => View::Grid,
-            crate::settings::DefaultView::Columns => View::Columns,
-        };
+        let view = View::from(prefs.default_view);
         let mut active = 0;
         match start {
             Start::Restore(session) => {
@@ -366,13 +363,11 @@ impl Root {
 
     fn make_tab(&mut self, location: Location, view: View, cx: &mut Context<Self>) -> Entity<Tab> {
         let show_hidden = self.show_hidden;
-        let sort = crate::settings::get(cx).sort();
         let window = self.window;
-        let shown = self.picker.as_ref().map(|p| Rc::new(p.read(cx).shown()));
+        let shown = self.picker.as_ref().map(|p| Arc::new(p.read(cx).shown()));
         let tab = cx.new(|cx| {
             let mut t = Tab::new(location, show_hidden, view, cx);
             t.set_window(window);
-            t.set_folder_sort(sort, cx);
             if let Some(shown) = shown {
                 t.set_pick(shown, cx);
             }
@@ -870,6 +865,7 @@ impl Root {
     fn actions(&self, root: Scaffold, cx: &mut Context<Self>) -> Scaffold {
         let root = crate::fileops::register(root, cx, self.other_pane().is_some());
         let root = crate::keys::on_root(root, cx);
+        let root = crate::arrange::on_root(root, cx);
         let root = if self.picker.is_some() { root } else { self.pane_actions(crate::app_menu::on_root(root, cx), cx) };
         root.on_action(
             cx.listener(|this, DuplicateTab(id): &DuplicateTab, window, cx| this.duplicate_tab(*id, window, cx)),
@@ -908,7 +904,8 @@ impl Root {
                 return;
             }
             if this.picker.is_some() {
-                let cleared = this.active_tab().clone().update(cx, |t, cx| t.clear_search(window, cx));
+                let cleared =
+                    this.active_tab().clone().update(cx, |t, cx| t.clear_search(window, cx) || t.close_filter(cx));
                 if !cleared {
                     this.pick_end(Outcome::Cancelled, cx);
                 }
@@ -919,8 +916,18 @@ impl Root {
         }))
         .on_action(cx.listener(|this, _: &PickAccept, window, cx| this.pick_accept(window, cx)))
         .on_action(cx.listener(|this, _: &PickCancel, _, cx| this.pick_end(Outcome::Cancelled, cx)))
-        .on_action(cx.listener(|this, _: &ListView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::List, cx))))
-        .on_action(cx.listener(|this, _: &GridView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::Grid, cx))))
+        .on_action(cx.listener(|this, _: &ListView, _, cx| {
+            this.with_tab(cx, |t, cx| {
+                t.set_view(View::List, cx);
+                t.remember(cx);
+            })
+        }))
+        .on_action(cx.listener(|this, _: &GridView, _, cx| {
+            this.with_tab(cx, |t, cx| {
+                t.set_view(View::Grid, cx);
+                t.remember(cx);
+            })
+        }))
         .on_action(cx.listener(|this, _: &TogglePreview, window, cx| {
             if !this.preview_fits(this.beside_sidebar_w(), cx) {
                 this.toggle_quicklook(window, cx);
@@ -977,7 +984,7 @@ impl Root {
             return;
         }
         self.pick_filter = Some(at);
-        let shown = Rc::new(picker.read(cx).shown());
+        let shown = Arc::new(picker.read(cx).shown());
         for tab in self.all_panes() {
             tab.update(cx, |t, cx| t.set_pick(shown.clone(), cx));
         }

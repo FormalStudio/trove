@@ -56,7 +56,7 @@ them without updating this file and every caller.
 
 ```rust
 // entry.rs (exists): Entry, EntryId, EntryKind, Meta, FileKind, SortKey, SortOrder,
-// natural_cmp, sort_entries.
+// natural_cmp, sort_entries, compare_entries.
 
 // listing.rs
 pub struct ListOptions { pub show_hidden: bool }       // hidden entries are still listed; the UI filters
@@ -285,6 +285,11 @@ looked for when there are fewer substring hits than `limit`. Excluded by default
 shown. Network, FUSE and pseudo mounts are never indexed, nor is any mount from another device
 (a USB stick under the home directory); symlinks are never followed.
 
+Search inside files is a separate walk, chosen with the results' Names/Contents switch and off
+by default: `search_contents(q: Query) -> SearchRun` greps the plain words of the query with
+smart case on a low-priority thread, skips files with a NUL in the first 8 KB or over
+`CONTENT_MAX_BYTES` (4 MiB), sends `Hits` every 100 ms and stops when the run is dropped.
+
 The index lives in `cache_dir/index-v1.bin` (rebuilt when missing, corrupt or another version).
 `start_indexing` loads it (Loading, then Ready) and rebuilds in the background when it is over
 30 minutes old, the old one serving queries meanwhile. A scope outside the index (outside the
@@ -396,7 +401,8 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
 | Ctrl+Backspace, in the Trash | restore to the original location |
 | Ctrl+Shift+N | new folder, named inline |
 | Ctrl+D | duplicate |
-| Ctrl+F | search; Escape clears and returns to the folder |
+| Ctrl+F, / in the listing | search; Escape clears and returns to the folder |
+| Ctrl+Shift+F | filter the folder shown; Escape closes the bar |
 | Ctrl+K | Connect to Server, where GVfs is installed |
 | Ctrl+U | Disk Usage of the selected folder, else the folder shown |
 | Down, in the search field | into the results |
@@ -423,8 +429,25 @@ produced.
 
 Settings through `nd-settings` (`~/.config/trove/config.toml`): show hidden, folders first,
 default view, single-click to open, confirm before trash (off), search exclusions, thumbnails
-on network mounts (off). Session in `$XDG_STATE_HOME/trove/session.json`, written a moment after
+on network mounts (off), and the default group, columns and column to sort by. A folder whose
+view, sort, group or columns were changed by hand keeps them in `$XDG_STATE_HOME/trove/folder-views.json`, the last
+1000 such folders; every other folder follows the defaults, and "Use as Default" makes the
+folder shown the default and forgets its own entry. The columns view stays while moving through
+folders with none saved. Session in `$XDG_STATE_HOME/trove/session.json`, written a moment after
 each change on its own thread: the open tabs with their paths, views and sorts, the active tab,
 the window size and whether the preview shows. Split tabs keep both folders, the active side
 and the divider position. The terminal opens only on request. Restored at launch, when no path is given,
 without waiting on any of the paths, with the sidebar and preview widths as last dragged.
+
+The filter bar narrows the current tab's listing as it streams in, and goes when the tab leaves
+the folder. Group by (kind, date, size) puts headers inside the list and grid; the columns view
+is never grouped. The list's columns are chosen from its header's context menu. Owner,
+dimensions, duration, artist and album are read off the main thread for the rows on screen, in
+batches; sorting by one reads the whole folder behind the listing, until the sort moves to another
+column.
+
+A folder of more than 5,000 entries is sorted, filtered and grouped on another thread (`rows.rs`).
+The rows shown stay until the new ones are ready, a result something newer overtook is dropped, and
+listing events that come meanwhile are applied after it. Smaller folders change within the update.
+Handing the new rows to the list is NativeDesktop's `set_items_versioned`, on the main thread: 4 to
+6.5 ms when 40k to 100k rows change on an M4.

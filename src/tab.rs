@@ -6,10 +6,11 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use nd::components::services::show_context_menu;
-use nd::components::{ContextMenuRequested, ScopedContainer};
+use nd::components::{ContextMenuRequested, MenuTie, ScopedContainer};
 use nd::core::WindowId;
 use nd::prelude::*;
 use nd::virtual_list::{List, SelectionChanged};
@@ -18,12 +19,14 @@ use trove_fs::{
 };
 
 use crate::actions::{DRAG_FILES, DropOnto, FILES, Item, Items, OpenPlaceInNewTab, RENAMING, refuses};
+use crate::arrange::{Col, ColumnSet, Group};
 use crate::format::{self, Today};
 use crate::icons;
 use crate::location::Location;
 use crate::menus;
 use crate::ops::{self, Clip, Origin};
 use crate::pump::pump;
+use crate::rows::{self, Laid, Rows};
 use crate::trash::{self, TrashInfo};
 use crate::zoom::{RowSize, TileSize, Zoom};
 
@@ -83,21 +86,37 @@ pub enum Load {
 }
 
 pub struct Tab {
-    location: Location,
+    pub(crate) location: Location,
     back: Vec<Location>,
     forward: Vec<Location>,
-    entries: Vec<Entry>,
+    /// As they arrived. Shared with the thread that arranges them, and not changed until it ends.
+    pub(crate) entries: Arc<Vec<Entry>>,
     index: IdMap<usize>,
-    versions: IdMap<u64>,
+    /// Places in `entries` as last sorted, and whether they need sorting again.
+    order: Arc<Vec<u32>>,
+    unsorted: bool,
+    /// What the folder shows with no filter, as last arranged.
+    total: usize,
+    /// The run of [`Tab::refresh`] on another thread, and whether what it started from changed.
+    arranging: Option<u64>,
+    arrangements: u64,
+    superseded: bool,
+    /// The listing's events that came during that run.
+    held: Vec<ListEvent>,
+    /// Entries that left, for the rows that still show them until the next rows land.
+    gone: IdMap<Entry>,
+    /// The selection and cursor to put back with the next rows.
+    restore: Option<(Vec<EntryId>, Option<EntryId>)>,
+    versions: Arc<IdMap<u64>>,
     /// Full paths of Recent's entries, which share no folder.
     paths: HashMap<EntryId, PathBuf>,
-    visible: Vec<EntryId>,
-    table: ListState<EntryId>,
+    pub(crate) visible: Vec<EntryId>,
+    pub(crate) table: ListState<EntryId>,
     grid: ListState<EntryId>,
-    view: View,
-    sort: SortOrder,
+    pub(crate) view: View,
+    pub(crate) sort: SortOrder,
     recent_sort: SortOrder,
-    show_hidden: bool,
+    pub(crate) show_hidden: bool,
     search: Entity<TextFieldState>,
     query: SharedString,
     load: Load,
@@ -109,7 +128,7 @@ pub struct Tab {
     generation: u64,
     free: Option<Usage>,
     waiting_for: SharedString,
-    today: Today,
+    pub(crate) today: Today,
     typed: String,
     typed_at: f64,
     /// The row the last click or key landed on, which Enter opens.
@@ -147,7 +166,7 @@ pub struct Tab {
     /// The rows the view's list was last given.
     synced: (View, Vec<(EntryId, u64)>),
     /// Picking for another app: which files list, and activating a file accepts the pick.
-    pick: Option<Rc<crate::picker::Shown>>,
+    pick: Option<Arc<crate::picker::Shown>>,
     zoom: Zoom,
     /// Ctrl+scroll not yet a whole zoom step: a trackpad sends fractions of a notch.
     zoom_scroll: f32,
@@ -183,9 +202,18 @@ impl Tab {
             location: location.clone(),
             back: Vec::new(),
             forward: Vec::new(),
-            entries: Vec::new(),
+            entries: Arc::default(),
             index: IdMap::default(),
-            versions: IdMap::default(),
+            order: Arc::default(),
+            unsorted: false,
+            total: 0,
+            arranging: None,
+            arrangements: 0,
+            superseded: false,
+            held: Vec::new(),
+            gone: IdMap::default(),
+            restore: None,
+            versions: Arc::default(),
             lit: IdSet::default(),
             paths: HashMap::new(),
             visible: Vec::new(),
@@ -236,7 +264,9 @@ impl Tab {
             _clip: watch_clip,
             extras: crate::extras::TabExtras::new(cx),
         };
-        tab.load(location, cx);
+        tab.arrive(&location, true, cx);
+        tab.clear_listing(cx);
+        tab.start_listing(location, None, cx);
         tab
     }
 
@@ -293,7 +323,7 @@ impl Tab {
 
     /// What the folder shows with no search: hidden entries only while they are shown.
     pub fn total(&self) -> usize {
-        if self.show_hidden { self.entries.len() } else { self.entries.iter().filter(|e| !e.hidden).count() }
+        self.total
     }
 
     /// What the view shows, in order.
@@ -307,7 +337,7 @@ impl Tab {
     }
 
     pub fn entry(&self, id: &EntryId) -> Option<&Entry> {
-        self.index.get(id).and_then(|i| self.entries.get(*i))
+        self.index.get(id).and_then(|i| self.entries.get(*i)).or_else(|| self.gone.get(id))
     }
 
     pub fn visible_names(&self) -> Vec<String> {
@@ -415,18 +445,27 @@ impl Tab {
     }
 
     fn load(&mut self, location: Location, cx: &mut Context<Self>) {
+        self.extras.arrange.filter = None;
+        self.arrive(&location, false, cx);
         self.clear_listing(cx);
         self.start_listing(location, None, cx);
     }
 
     fn clear_listing(&mut self, cx: &mut Context<Self>) {
         self.reloading = false;
-        self.entries.clear();
+        self.entries = Arc::default();
         self.index.clear();
-        self.versions.clear();
+        self.order = Arc::default();
+        self.unsorted = false;
+        self.total = 0;
+        self.arranging = None;
+        self.gone.clear();
+        self.versions = Arc::default();
         self.paths.clear();
         self.visible.clear();
         self.synced.1.clear();
+        self.extras.arrange.heads.clear();
+        self.extras.arrange.details.clear();
         for state in [&mut self.table, &mut self.grid] {
             state.set_items(Vec::new(), cx);
             state.scroll_to_top(cx);
@@ -443,6 +482,8 @@ impl Tab {
         self.typed.clear();
         self.renaming = None;
         self.pending = None;
+        self.held.clear();
+        self.restore = None;
         self.show_items.clear();
         self.trash_info.clear();
         self.trash_asked.clear();
@@ -460,13 +501,16 @@ impl Tab {
         match &location {
             Location::Dir(dir) => {
                 let listing = if let Some(level) = existing {
-                    self.entries = level.entries;
+                    self.order = Arc::new((0..level.entries.len() as u32).collect());
+                    self.entries = Arc::new(level.entries);
                     self.index = level.index;
+                    self.visible = level.list.items();
+                    self.total = self.visible.len();
                     self.load = level.load;
                     self.extras.columns.current = level.list;
                     self.extras.columns.current.set_selected(Vec::new(), cx);
                     self.extras.columns.current.invalidate_all(cx);
-                    self.refresh(cx);
+                    self.reorder(cx);
                     if self.load == Load::Slow {
                         self.waiting_for = self.volume_name().into();
                     }
@@ -514,7 +558,8 @@ impl Tab {
             self.apply_recent(batch, cx);
         }
         while let Some(rx) = self.events.clone() {
-            if matches!(self.load, Load::Complete | Load::Failed(_)) {
+            // Rows on their way land after this update, and take the events held with them.
+            if matches!(self.load, Load::Complete | Load::Failed(_)) || self.arranging.is_some() {
                 break;
             }
             // nd-allow(clock-in-ui): as above
@@ -529,7 +574,7 @@ impl Tab {
             loop {
                 let mut batch: Vec<ListEvent> = rx.try_iter().collect();
                 if batch.is_empty() {
-                    if self.pending.is_none() {
+                    if self.pending.is_none() || self.arranging.is_some() {
                         break;
                     }
                     match rx.recv_timeout(Duration::from_millis(1500)) {
@@ -566,6 +611,11 @@ impl Tab {
     }
 
     fn apply(&mut self, batch: Vec<ListEvent>, cx: &mut Context<Self>) -> bool {
+        // The entries are on another thread, and a change to them here would copy them all.
+        if self.arranging.is_some() {
+            self.held.extend(batch);
+            return true;
+        }
         if self.reloading {
             self.clear_listing(cx);
         }
@@ -654,18 +704,20 @@ impl Tab {
             return false;
         }
         self.index.insert(e.id, self.entries.len());
-        self.entries.push(e);
+        Arc::make_mut(&mut self.entries).push(e);
         true
     }
 
     fn set_meta(&mut self, id: EntryId, meta: Meta) -> bool {
         let sort = self.sort();
         let Some(&i) = self.index.get(&id) else { return false };
-        let entry = &mut self.entries[i];
+        let entry = &mut Arc::make_mut(&mut self.entries)[i];
         let was_dir = entry.is_dir();
         entry.set_meta(meta);
-        *self.versions.entry(id).or_insert(0) += 1;
-        was_dir != entry.is_dir() || !matches!(sort.key, SortKey::Name | SortKey::Kind)
+        let moved = was_dir != entry.is_dir();
+        self.extras.arrange.details.forget(&id);
+        self.bump(id);
+        moved || self.extras.arrange.column_sort.is_some() || !matches!(sort.key, SortKey::Name | SortKey::Kind)
     }
 
     fn change(&mut self, change: Change) -> bool {
@@ -698,49 +750,140 @@ impl Tab {
 
     fn remove(&mut self, id: EntryId) -> bool {
         let Some(i) = self.index.remove(&id) else { return false };
-        // The caller sorts once every change is in, and until then the others keep their places.
-        self.entries.swap_remove(i);
+        // The caller sorts once every change is in.
+        self.gone.insert(id, Arc::make_mut(&mut self.entries).swap_remove(i));
         if let Some(moved) = self.entries.get(i) {
             self.index.insert(moved.id, i);
         }
-        self.versions.remove(&id);
+        Arc::make_mut(&mut self.versions).remove(&id);
         true
     }
 
     fn resort(&mut self) {
-        let sort = self.sort();
-        trove_fs::sort_entries(&mut self.entries, sort);
-        self.index = self.entries.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
+        self.unsorted = true;
+        if !self.extras.arrange.sorts_by_costly() {
+            self.extras.arrange.details.read_whole(Vec::new());
+        }
     }
 
-    /// Recomputes what shows from the sorted entries, the hidden toggle and the filter, and
-    /// hands the keys to the view in use. Only rows whose version moved render again.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        let filter = Filter::new(self.query.trim());
-        let show_hidden = self.show_hidden;
-        let pick = self.pick.clone();
-        self.visible.clear();
-        for e in &self.entries {
-            if (show_hidden || !e.hidden)
-                && filter.matches(&e.name)
-                && pick.as_ref().is_none_or(|p| p.shows(e, listed_folder(e)))
-            {
-                self.visible.push(e.id);
-            }
+    /// Sorts and lists again after what orders the listing changed.
+    pub(crate) fn reorder(&mut self, cx: &mut Context<Self>) {
+        self.resort();
+        self.refresh(cx);
+    }
+
+    /// Works out what shows from the entries, the sort, the hidden toggle and the filters, and
+    /// hands the keys to the view in use: at once in a small folder, else once a thread has, the
+    /// rows shown staying until then. Only rows whose version moved render again.
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.arranging.is_some() {
+            self.superseded = true;
+            return;
         }
-        // Search results cover the listing; its list catches up when they go, which spares a
-        // keystroke handing a 100k-row list over that nobody sees.
-        if !self.extras.results.shown() {
-            self.sync_view(cx);
+        let request = self.request();
+        if self.entries.len() <= rows::SAME_FRAME {
+            return self.arranged(request.run(), cx);
         }
-        self.apply_reveal(cx);
-        self.apply_pending(cx);
+        self.arrangements += 1;
+        let run = self.arrangements;
+        self.arranging = Some(run);
+        self.superseded = false;
+        ops::background(
+            cx.weak_entity(),
+            move || crate::trace::timed("rows", || request.run()),
+            move |tab: &mut Tab, rows, cx| {
+                if tab.arranging == Some(run) {
+                    crate::trace::timed("arrange", || tab.arrangement_ended(rows, cx));
+                }
+            },
+        );
         cx.notify();
     }
 
+    fn request(&mut self) -> rows::Request {
+        let column = self.column_sort();
+        let arrange = &mut self.extras.arrange;
+        let sort = self.unsorted.then(|| rows::Sort {
+            order: if self.location == Location::Recent { self.recent_sort } else { self.sort },
+            column,
+            facts: if column.is_some() { arrange.details.facts() } else { Arc::default() },
+        });
+        rows::Request {
+            entries: self.entries.clone(),
+            versions: self.versions.clone(),
+            order: self.order.clone(),
+            sort,
+            show_hidden: self.show_hidden,
+            filters: [Filter::new(self.query.trim()), Filter::new(arrange.filter_text().trim())],
+            pick: self.pick.clone(),
+            group: if self.view == View::Columns { Group::None } else { arrange.group },
+            today: self.today.clone(),
+            view: self.view,
+            // Search results cover the listing; its list catches up when they go, which spares a
+            // keystroke handing a 100k-row list over that nobody sees.
+            lanes: (!self.extras.results.shown()).then(|| self.list_lanes()),
+        }
+    }
+
+    /// Takes the rows unless something they depend on changed meanwhile, then what waited.
+    fn arrangement_ended(&mut self, rows: Rows, cx: &mut Context<Self>) {
+        self.arranging = None;
+        let again = std::mem::take(&mut self.superseded);
+        if !again {
+            self.arranged(rows, cx);
+        }
+        let held = std::mem::take(&mut self.held);
+        if !held.is_empty() {
+            self.apply(held, cx);
+        } else if again {
+            self.refresh(cx);
+        }
+    }
+
+    fn arranged(&mut self, rows: Rows, cx: &mut Context<Self>) {
+        self.gone.clear();
+        self.order = rows.order;
+        self.total = rows.total;
+        self.visible = rows.visible;
+        self.extras.arrange.heads = rows.heads;
+        if std::mem::take(&mut self.unsorted) && self.extras.arrange.sorts_by_costly() {
+            self.extras.arrange.details.read_whole(rows.unread);
+        }
+        if !self.extras.results.shown() {
+            match rows.laid {
+                Some(laid) if rows.view == self.view && laid.lanes == self.list_lanes() => self.hand_over(laid, cx),
+                _ => self.sync_view(cx),
+            }
+        }
+        if let Some((keys, cursor)) = self.restore.take() {
+            self.restore_selection(keys, cursor, cx);
+        }
+        self.apply_reveal(cx);
+        self.apply_pending(cx);
+        if self.extras.arrange.details.sorting() {
+            self.schedule_details(cx);
+        }
+        cx.notify();
+    }
+
+    /// The tiles to a row the list in use lays out, search results over it or not.
+    fn list_lanes(&self) -> usize {
+        match self.view {
+            View::Grid => self.grid.handle().0.borrow().lanes().max(1),
+            _ => 1,
+        }
+    }
+
     fn sync_view(&mut self, cx: &mut Context<Self>) {
-        let rows: Vec<(EntryId, u64)> =
-            self.visible.iter().map(|id| (*id, self.versions.get(id).copied().unwrap_or(0))).collect();
+        let heads: &[_] = if self.view == View::Columns { &[] } else { &self.extras.arrange.heads };
+        let laid = rows::lay_out(&self.visible, heads, self.list_lanes(), &self.versions);
+        self.hand_over(laid, cx);
+    }
+
+    fn hand_over(&mut self, laid: Laid, cx: &mut Context<Self>) {
+        let Laid { rows, heads, synthetic, lanes } = laid;
+        let arrange = &mut self.extras.arrange;
+        (arrange.rows_heads, arrange.synthetic, arrange.lanes) = (heads, Rc::new(synthetic), lanes);
         // The list hashes every row it is handed, which on 100k rows is longer than a frame,
         // so the same rows at the same versions are not handed over again.
         if self.view != View::Columns && self.synced.0 == self.view && self.synced.1 == rows {
@@ -752,8 +895,9 @@ impl Tab {
 
     fn apply_reveal(&mut self, cx: &mut Context<Self>) {
         if !self.show_items.is_empty() && matches!(self.load, Load::Listed | Load::Complete) {
+            let shown: HashSet<EntryId> = self.visible.iter().copied().collect();
             let ids: Vec<EntryId> =
-                std::mem::take(&mut self.show_items).into_iter().filter(|id| self.visible.contains(id)).collect();
+                std::mem::take(&mut self.show_items).into_iter().filter(|id| shown.contains(id)).collect();
             if let Some(&first) = ids.first() {
                 self.cursor = Some(first);
                 let state = self.list_state_mut();
@@ -797,8 +941,12 @@ impl Tab {
         let selected = self.selected();
         // The last column goes with the view, and what it plays would be heard on.
         self.pause_preview(cx);
+        let regroups = self.extras.arrange.group != Group::None && [self.view, view].contains(&View::Columns);
         self.view = view;
         self.sync_view(cx);
+        if regroups {
+            self.refresh(cx);
+        }
         self.list_state_mut().set_selected(selected.clone(), cx);
         if let Some(first) = self.cursor.or_else(|| selected.first().copied()) {
             self.list_state_mut().jump_to(first, Align::Center, px(0.), cx);
@@ -819,7 +967,7 @@ impl Tab {
     }
 
     /// Lists for a pick: the files `shown` passes, one row selectable unless it allows many.
-    pub fn set_pick(&mut self, shown: Rc<crate::picker::Shown>, cx: &mut Context<Self>) {
+    pub fn set_pick(&mut self, shown: Arc<crate::picker::Shown>, cx: &mut Context<Self>) {
         self.pick = Some(shown);
         self.refresh(cx);
     }
@@ -866,15 +1014,18 @@ impl Tab {
     }
 
     pub fn set_sort(&mut self, sort: SortOrder, cx: &mut Context<Self>) {
+        self.sort_by(sort, None, cx);
+    }
+
+    /// Sorts by `sort`, or by `column` where that has no sort key of its own.
+    pub(crate) fn sort_by(&mut self, sort: SortOrder, column: Option<(Col, bool)>, cx: &mut Context<Self>) {
         if self.location == Location::Recent {
             self.recent_sort = sort;
         } else {
             self.sort = sort;
         }
-        crate::trace::timed("sort", || {
-            self.resort();
-            self.refresh(cx);
-        });
+        self.extras.arrange.column_sort = column;
+        crate::trace::timed("sort", || self.reorder(cx));
         let (show_hidden, sort) = (self.show_hidden(), self.sort());
         self.extras.columns.set_sort(show_hidden, sort, cx);
     }
@@ -896,15 +1047,16 @@ impl Tab {
     }
 
     fn on_sort(&mut self, e: &SortChanged, cx: &mut Context<Self>) {
-        let key = match e.column.as_ref() {
-            "size" => SortKey::Size,
-            "kind" => SortKey::Kind,
-            "modified" => SortKey::Modified,
-            _ => SortKey::Name,
-        };
+        let col = Col::from_id(e.column.as_ref());
+        if let Some(col) = col.filter(|c| c.sort_key().is_none()) {
+            self.sort_column(col, e.direction == SortDirection::Ascending, cx);
+            return self.remember(cx);
+        }
+        let key = col.and_then(Col::sort_key).unwrap_or(SortKey::Name);
         let ascending = e.direction == SortDirection::Ascending;
         let folders_first = self.location != Location::Recent && self.sort.folders_first;
         self.set_sort(SortOrder { key, ascending, folders_first }, cx);
+        self.remember(cx);
     }
 
     pub fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -923,6 +1075,7 @@ impl Tab {
     // keys, Ctrl+A, the marquee) and report each change here.
 
     fn select_only(&mut self, id: EntryId, cx: &mut Context<Self>) {
+        self.restore = None;
         self.cursor = Some(id);
         let state = self.list_state_mut();
         state.set_selected(vec![id], cx);
@@ -932,6 +1085,7 @@ impl Tab {
 
     pub(crate) fn on_selection_change(&mut self, e: &SelectionChanged<EntryId>, cx: &mut Context<Self>) {
         self.pending = None;
+        self.restore = None;
         self.cursor = e.cursor.or_else(|| e.keys.last().copied());
         cx.notify();
     }
@@ -949,9 +1103,10 @@ impl Tab {
 
     /// Escape: clears the search first, then the selection.
     pub fn deselect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.clear_search(window, cx) {
+        if self.clear_search(window, cx) || self.close_filter(cx) {
             return;
         }
+        self.restore = None;
         self.list_state_mut().set_selected(Vec::new(), cx);
         self.cursor = None;
         cx.notify();
@@ -1026,52 +1181,58 @@ impl Tab {
     // Drawing.
 
     /// The table's columns by id, in order: a trash shows where each item came from and when
-    /// it was deleted instead of its kind and date.
-    /// A narrow pane drops Kind, then Size, before the names get too short to read.
-    fn column_ids(&self) -> &'static [&'static str] {
+    /// it was deleted instead of the chosen ones.
+    /// A narrow pane drops Kind, then Size, from the default set before the names get too short
+    /// to read; columns chosen by hand stay and narrow instead.
+    fn column_ids(&self) -> Vec<&'static str> {
         if crate::theme::adwaita() && self.table_width < NAME_MIN + DATE_W {
-            return &["name"];
+            return vec!["name"];
         }
         if self.in_trash {
             if crate::theme::adwaita() && self.table_width < NAME_MIN + ORIGIN_W + DATE_W + SIZE_W {
                 return if self.table_width < NAME_MIN + ORIGIN_W + DATE_W {
-                    &["name", "deleted"]
+                    vec!["name", "deleted"]
                 } else {
-                    &["name", "origin", "deleted"]
+                    vec!["name", "origin", "deleted"]
                 };
             }
-            return &["name", "origin", "deleted", "size"];
+            return vec!["name", "origin", "deleted", "size"];
+        }
+        let chosen = self.extras.arrange.columns;
+        if chosen != ColumnSet::default() {
+            return std::iter::once("name").chain(chosen.iter().map(Col::id)).collect();
         }
         if self.table_width - SIZE_W - KIND_W - DATE_W >= NAME_MIN {
-            &["name", "size", "kind", "modified"]
+            vec!["name", "size", "kind", "modified"]
         } else if self.table_width - SIZE_W - DATE_W >= NAME_MIN {
-            &["name", "size", "modified"]
+            vec!["name", "size", "modified"]
         } else {
-            &["name", "modified"]
+            vec!["name", "modified"]
         }
     }
 
     pub fn columns(&self) -> Vec<Column> {
         let sort = self.sort();
-        let dir = if sort.ascending { SortDirection::Ascending } else { SortDirection::Descending };
-        let col = |id: &'static str, title: &'static str, key: SortKey, width: f32| {
+        let column_sort = self.extras.arrange.column_sort;
+        let direction = |up: bool| if up { SortDirection::Ascending } else { SortDirection::Descending };
+        let col = |id: &'static str, title: &'static str, width: f32, sorted: Option<bool>| {
             let c = column(id, title).width(width).min_width(60.);
-            if sort.key == key { c.sorted(dir) } else { c.sortable() }
+            match sorted {
+                Some(up) => c.sorted(direction(up)),
+                None => c.sortable(),
+            }
         };
+        let by = |key: SortKey| (column_sort.is_none() && sort.key == key).then_some(sort.ascending);
         let ids = self.column_ids();
         if ids.len() == 1 {
-            return vec![col("name", "Name", SortKey::Name, self.table_width)];
+            return vec![col("name", "Name", self.table_width, by(SortKey::Name))];
         }
-        let rest: f32 = ids
-            .iter()
-            .map(|id| match *id {
-                "size" => SIZE_W,
-                "kind" => KIND_W,
-                "modified" | "deleted" => DATE_W,
-                "origin" => ORIGIN_W,
-                _ => 0.,
-            })
-            .sum();
+        let width_of = |id: &str| match id {
+            "deleted" => DATE_W,
+            "origin" => ORIGIN_W,
+            id => Col::from_id(id).map_or(0., Col::width),
+        };
+        let rest: f32 = ids.iter().map(|id| width_of(id)).sum();
         // The names grow with the window to half of it; past that the details share the rest,
         // so a wide window keeps them beside the names with no empty band at the end.
         let name = if self.in_trash {
@@ -1080,21 +1241,34 @@ impl Tab {
             (self.table_width - rest).clamp(NAME_MIN, NAME_MAX.max(self.table_width * NAME_SHARE))
         };
         let more = (self.table_width - rest - name).max(0.) / (ids.len() - 1).max(1) as f32;
+        let squeeze = ((self.table_width - NAME_MIN) / rest).clamp(0., 1.);
         ids.iter()
-            .map(|id| match *id {
-                "size" => col("size", "Size", SortKey::Size, SIZE_W + more),
-                "kind" => col("kind", "Kind", SortKey::Kind, KIND_W + more),
+            .map(|&id| match id {
+                "name" => col("name", "Name", name, by(SortKey::Name)),
                 "origin" => column("origin", "Original location").width(ORIGIN_W).min_width(60.),
                 "deleted" => column("deleted", "Date deleted").width(DATE_W).min_width(60.),
-                "modified" => col("modified", "Modified", SortKey::Modified, DATE_W + more),
-                _ => col("name", "Name", SortKey::Name, name),
+                id => {
+                    let c = Col::from_id(id).unwrap_or(Col::Size);
+                    let sorted = match c.sort_key() {
+                        Some(key) => by(key),
+                        None => column_sort.filter(|(s, _)| *s == c).map(|(_, up)| up),
+                    };
+                    col(c.id(), c.title(), (c.width() * squeeze).max(60.) + more, sorted)
+                }
             })
             .collect()
     }
 
     fn cell(&mut self, id: EntryId, col: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(e) = self.entry(&id) else { return div().into_any_element() };
+        if self.extras.arrange.synthetic.contains(&id) {
+            return self.head_cell(id, col, cx);
+        }
         let col_id = self.column_ids().get(col).copied().unwrap_or("name");
+        let extra = Col::from_id(col_id).filter(|c| !matches!(c, Col::Size | Col::Kind | Col::Modified));
+        if extra.is_some_and(Col::costly) {
+            self.want_details(id, cx);
+        }
+        let Some(e) = self.entry(&id) else { return div().into_any_element() };
         if col_id == "name"
             && let Some(r) = self.renaming.as_ref().filter(|r| r.id == id)
         {
@@ -1135,7 +1309,12 @@ impl Tab {
                     .map(|d| trash::deleted_label(d, &self.today))
                     .unwrap_or_default(),
             ),
-            _ => quiet(e.meta.as_ref().and_then(|m| m.modified).map(|t| self.today.modified(t)).unwrap_or_default()),
+            _ => match extra {
+                Some(c) => quiet(crate::arrange::column_text(c, e, &self.extras.arrange.details, &self.today)),
+                None => {
+                    quiet(e.meta.as_ref().and_then(|m| m.modified).map(|t| self.today.modified(t)).unwrap_or_default())
+                }
+            },
         };
         let row = crate::theme::inset_row(theme)
             .when(col_id == "name", |d| d.id(row_id(&e.name)))
@@ -1143,6 +1322,35 @@ impl Tab {
             .when(self.cut.contains(&id), |d| d.opacity(0.5))
             .child(content);
         self.file_events(row, id, cx).into_any_element()
+    }
+
+    /// A group header's row: its name and count under the names.
+    fn head_cell(&self, id: EntryId, col: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &crate::theme::on_view(cx);
+        let row = crate::theme::inset_row(theme).h(px(self.row_size().height));
+        match self.extras.arrange.head(&id).filter(|_| col == 0) {
+            Some(head) => row
+                .id(group_id(head.label))
+                .gap(theme.spacing.sm)
+                .child(text(head.label).font_weight(FontWeight::SEMIBOLD).truncate())
+                .child(text(format::group(head.len)).text_color(theme.text.secondary).tabular_nums())
+                .into_any_element(),
+            None => row.into_any_element(),
+        }
+    }
+
+    /// A group header's tile, or the blank that keeps a group on lines of its own.
+    fn head_tile(&self, id: EntryId, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &crate::theme::on_view(cx);
+        let tile = v_flex().w_full().h(px(self.tile_size().tile.1)).items_center().justify_center();
+        match self.extras.arrange.head(&id) {
+            Some(head) => tile
+                .id(group_id(head.label))
+                .child(text(head.label).font_weight(FontWeight::SEMIBOLD).text_center().line_clamp(2))
+                .child(text(format::group(head.len)).text_color(theme.text.secondary).tabular_nums())
+                .into_any_element(),
+            None => tile.into_any_element(),
+        }
     }
 
     /// A row's or tile's menu, a click opening it under the single click setting, and a middle
@@ -1290,6 +1498,9 @@ impl Tab {
     }
 
     fn tile(&mut self, id: EntryId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.extras.arrange.synthetic.contains(&id) {
+            return self.head_tile(id, cx);
+        }
         let field = self.renaming.as_ref().filter(|r| r.id == id).map(|r| self.rename_field(r, true, window, cx));
         let path = self.path_of(&id);
         let state = self.dropbox_status(&id, cx);
@@ -1353,6 +1564,14 @@ impl Tab {
     }
 
     fn empty_state(&self) -> AnyElement {
+        let filter = self.extras.arrange.filter_text();
+        if self.query.is_empty() && !filter.is_empty() && !self.entries.is_empty() {
+            return status_page("No matches")
+                .icon(icons::no_results())
+                .description(format!("Nothing in this folder is named like \u{201c}{filter}\u{201d}."))
+                .compact()
+                .into_any_element();
+        }
         if !self.query.is_empty() {
             return status_page("No matches")
                 .icon(icons::no_results())
@@ -1361,6 +1580,7 @@ impl Tab {
                 .into_any_element();
         }
         match self.load {
+            _ if self.arranging.is_some() => div().into_any_element(),
             Load::Listed | Load::Complete if self.location == Location::Recent => {
                 status_page("Nothing recent").icon(icons::recent()).compact().into_any_element()
             }
@@ -1406,6 +1626,11 @@ impl Tab {
     }
 }
 
+/// The test id of the header over the group `label`.
+pub fn group_id(label: &str) -> String {
+    format!("group-{label}")
+}
+
 /// The test id of the row or tile showing the entry `name`.
 pub fn row_id(name: &str) -> String {
     format!("file-{name}")
@@ -1446,23 +1671,23 @@ pub fn stem_chars(name: &str, folder: bool) -> usize {
 
 /// The size column: bytes for files, the count for a folder once something counted it.
 /// A folder, or a link not yet stat'd that may turn out to be one.
-fn listed_folder(e: &Entry) -> bool {
+pub(crate) fn listed_folder(e: &Entry) -> bool {
     e.is_dir() || matches!(e.kind, EntryKind::Symlink { .. }) && e.meta.is_none()
 }
 
 /// The search field's filter over names: case-insensitive unless the text has a capital.
-struct Filter {
+pub(crate) struct Filter {
     needle: String,
     exact: bool,
 }
 
 impl Filter {
-    fn new(query: &str) -> Self {
+    pub(crate) fn new(query: &str) -> Self {
         let exact = query.chars().any(char::is_uppercase);
         Self { needle: if exact { query.to_owned() } else { query.to_lowercase() }, exact }
     }
 
-    fn matches(&self, name: &str) -> bool {
+    pub(crate) fn matches(&self, name: &str) -> bool {
         let n = self.needle.as_bytes();
         if n.is_empty() {
             return true;
@@ -1554,6 +1779,12 @@ impl Render for Tab {
         if self.view == View::Grid && !crate::theme::adwaita() {
             self.light_tiles(cx);
         }
+        if self.view == View::Grid
+            && !self.extras.arrange.heads.is_empty()
+            && self.extras.arrange.lanes != self.list_lanes()
+        {
+            self.sync_view(cx);
+        }
         let width = self.table_width;
         let theme = &crate::theme::on_view(cx);
         let me = cx.weak_entity();
@@ -1586,6 +1817,7 @@ impl Render for Tab {
                         Tab::engage(&sort, window, cx);
                         let _ = sort.update(cx, |t, cx| t.on_sort(e, cx));
                     })
+                    .selectable(self.selectable())
                     .empty(self.empty_state());
                     self.file_list(list, &self.table, cx).into_any_element()
                 }
@@ -1593,6 +1825,7 @@ impl Render for Tab {
                     let (w, h) = self.tile_size().tile;
                     let list = grid(self.pane_id(GRID_ID), &self.grid, (px(w), px(h)), cx.processor(Self::tile))
                         .gap(theme.spacing.xs)
+                        .selectable(self.selectable())
                         .empty(self.empty_state());
                     self.file_list(list, &self.grid, cx).into_any_element()
                 }
@@ -1615,13 +1848,21 @@ impl Render for Tab {
             Some(dir) => takes_files(body, dir),
             None => body,
         };
-        div()
+        let filter_bar = self.filter_bar(cx);
+        // An empty listing draws no header, so its top is empty space like the rest.
+        let header = self.view == View::List && !self.visible.is_empty();
+        let header_menu =
+            (header && !self.in_trash && !self.extras.results.shown()).then(|| (cx.weak_entity(), header_height()));
+        let folder = folder_menu(menu, None);
+        let view = div()
             .id(self.pane_id(VIEW_ID))
             .key_context(if self.renaming.is_some() { RENAMING } else { FILES })
             // The keys wait here only while no list shows: once one does, dropping them lets
             // `focus_if_lost` hand them on to it.
             .when(target == self.pane_id(VIEW_ID), |d| d.focusable())
-            .size_full()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .on_resize(move |r, _, cx| {
@@ -1642,9 +1883,10 @@ impl Render for Tab {
                     }
                 }
             })
-            .context_menu(folder_menu(menu, None))
+            .context_menu_at(header_menu, folder)
             .children(banner)
-            .child(body)
+            .child(body);
+        v_flex().size_full().children(filter_bar).child(view)
     }
 }
 
@@ -1659,6 +1901,53 @@ pub(crate) fn folder_menu(
             Some(Some(here)) => menus::folder(menu, &here, crate::templates::cached().as_deref().map(Vec::as_slice)),
             _ => menu,
         }
+    }
+}
+
+/// The height of the table's header, which its right click opens the columns' menu on.
+fn header_height() -> f32 {
+    if crate::theme::adwaita() { 30. } else { 24. }
+}
+
+trait ContextMenuAt: Sized {
+    /// The folder's menu, or the columns' on a right click within `header` of the top.
+    fn context_menu_at(
+        self,
+        header: Option<(WeakEntity<Tab>, f32)>,
+        folder: impl Fn(ContextMenu, &mut Window, &mut App) -> ContextMenu + 'static,
+    ) -> Self;
+}
+
+impl ContextMenuAt for Div {
+    fn context_menu_at(
+        self,
+        header: Option<(WeakEntity<Tab>, f32)>,
+        folder: impl Fn(ContextMenu, &mut Window, &mut App) -> ContextMenu + 'static,
+    ) -> Self {
+        self.update_scope(|s| s.context_menu = true).on(move |e: &ContextMenuRequested, window, cx| {
+            crate::presses::take_turn(cx);
+            let on_header = header.as_ref().filter(|(_, height)| (0. ..*height).contains(&e.y));
+            if let Some((tab, _)) = on_header {
+                Tab::engage(tab, window, cx);
+            }
+            let mut menu = match on_header.and_then(|(tab, _)| tab.update(cx, |t, _| t.column_set())) {
+                Some(shown) => {
+                    let mut menu = ContextMenu::default();
+                    menu.items.extend(crate::arrange::column_items(shown));
+                    menu
+                }
+                None => folder(ContextMenu::default(), window, cx),
+            };
+            menu.tied = Some(MenuTie::Element);
+            show_context_menu(cx, window.id(), e.node, e.x, e.y, menu);
+        })
+    }
+}
+
+impl Tab {
+    fn selectable(&self) -> impl Fn(&EntryId, &App) -> bool + 'static {
+        let synthetic = self.extras.arrange.synthetic.clone();
+        move |id, _| !synthetic.contains(id)
     }
 }
 
@@ -1902,6 +2191,8 @@ impl Tab {
             show_hidden: self.show_hidden,
             sort: self.sort(),
             view: self.view,
+            group: self.extras.arrange.group,
+            columns: self.extras.arrange.columns,
             in_trash,
             recent: self.location == Location::Recent,
             column: column.map(|dir| Items {
@@ -1924,7 +2215,7 @@ impl Tab {
     }
 
     fn bump(&mut self, id: EntryId) {
-        *self.versions.entry(id).or_insert(0) += 1;
+        *Arc::make_mut(&mut self.versions).entry(id).or_insert(0) += 1;
     }
 
     /// Re-reads which entries here are cut and redraws the ones that changed.
@@ -2080,6 +2371,7 @@ impl Tab {
         let shown: HashSet<EntryId> = self.visible.iter().copied().collect();
         let ids: Vec<EntryId> = names.iter().map(EntryId::of).filter(|id| shown.contains(id)).collect();
         let Some(&first) = ids.first() else { return };
+        self.restore = None;
         self.cursor = Some(first);
         self.list_state_mut().set_selected(ids, cx);
         cx.notify();
@@ -2089,6 +2381,13 @@ impl Tab {
         let Some(p) = &self.pending else { return };
         if cx.now() > p.until {
             self.pending = None;
+            return;
+        }
+        let narrow = Filter::new(self.extras.arrange.filter_text().trim());
+        let hides =
+            |id: &EntryId| self.index.contains_key(id) && self.entry(id).is_some_and(|e| !narrow.matches(&e.name));
+        if p.rename && p.ids.iter().any(hides) {
+            self.close_filter(cx);
             return;
         }
         let shown: HashSet<EntryId> = self.visible.iter().copied().collect();
@@ -2237,9 +2536,18 @@ impl Tab {
         }
     }
 
-    /// Puts back a selection the search text hid.
-    pub(crate) fn restore_selection(&mut self, keys: Vec<EntryId>, cursor: Option<EntryId>, cx: &mut Context<Self>) {
-        let keys: Vec<EntryId> = keys.into_iter().filter(|k| self.visible.contains(k)).collect();
+    /// Puts back a selection the search text hid, once the rows it hid are back.
+    pub(crate) fn select_once_listed(&mut self, keys: Vec<EntryId>, cursor: Option<EntryId>, cx: &mut Context<Self>) {
+        if self.arranging.is_some() {
+            self.restore = Some((keys, cursor));
+        } else {
+            self.restore_selection(keys, cursor, cx);
+        }
+    }
+
+    fn restore_selection(&mut self, keys: Vec<EntryId>, cursor: Option<EntryId>, cx: &mut Context<Self>) {
+        let shown: HashSet<EntryId> = self.visible.iter().copied().collect();
+        let keys: Vec<EntryId> = keys.into_iter().filter(|k| shown.contains(k)).collect();
         self.cursor = cursor.filter(|c| keys.contains(c)).or_else(|| keys.first().copied());
         let at = self.cursor;
         let state = self.list_state_mut();
@@ -2261,24 +2569,32 @@ impl Tab {
                 let fresh = ListState::new(cx).estimated_row_height(px(self.row_size().height));
                 let mut list = std::mem::replace(&mut self.extras.columns.current, fresh);
                 list.invalidate_all(cx);
-                let filtered = self.visible.len() < self.total();
+                let stale = self.visible.len() < self.total() || self.arranging.is_some();
                 let mut old = crate::columns::Level {
                     dir: from.into(),
-                    entries: std::mem::take(&mut self.entries),
+                    entries: Arc::unwrap_or_clone(std::mem::take(&mut self.entries)),
                     index: std::mem::take(&mut self.index),
                     list,
                     listing,
                     load: self.load.clone(),
                     on_path: self.cursor,
                 };
-                if filtered {
+                if stale {
                     old.unfilter(self.show_hidden, self.sort(), cx);
+                }
+                let held = std::mem::take(&mut self.held);
+                if !held.is_empty() {
+                    old.apply(held, self.show_hidden, self.sort(), cx);
                 }
                 self.extras.columns.exchange(dest, old)
             }
             _ => None,
         };
+        self.extras.arrange.filter = None;
         self.location = to.clone();
+        if self.location.dir().is_some() {
+            self.arrive(&to, false, cx);
+        }
         self.reveal = select;
         self.clear_listing(cx);
         self.start_listing(to, existing, cx);

@@ -18,6 +18,7 @@ actions!(trove, [QuickLook, PausePreviews, ColumnsView, ShowInFolder, FocusResul
 pub const RESULTS: &str = "Results";
 
 pub fn bind(cx: &mut App) {
+    crate::arrange::bind(cx);
     if !crate::theme::adwaita() {
         cx.bind_keys([
             KeyBinding::new("alt-enter", ShowInFolder, Some(FILES)),
@@ -45,7 +46,10 @@ pub fn on_root(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
     }))
     .on_action(cx.listener(|this, _: &PausePreviews, _, cx| this.pause_previews(cx)))
     .on_action(cx.listener(|this, _: &ColumnsView, _, cx| {
-        this.active_tab().clone().update(cx, |t, cx| t.set_view(View::Columns, cx));
+        this.active_tab().clone().update(cx, |t, cx| {
+            t.set_view(View::Columns, cx);
+            t.remember(cx);
+        });
     }))
     .on_action(cx.listener(|this, _: &ShowInFolder, window, cx| {
         let tab = this.active_tab().clone();

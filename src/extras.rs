@@ -15,6 +15,7 @@ pub struct TabExtras {
     pub results: Results,
     pub columns: Columns,
     pub marks: crate::marks::Shown,
+    pub arrange: crate::arrange::Arrange,
     /// The last thumbnail arrival this tab bumped its tiles for.
     pub thumbs_seen: u64,
     /// The same for Dropbox states.
@@ -38,6 +39,7 @@ impl TabExtras {
             results: Results::new(cx),
             columns: Columns::new(cx),
             marks: Default::default(),
+            arrange: Default::default(),
             thumbs_seen: 0,
             dropbox_seen: 0,
             _dropbox: states,
@@ -54,6 +56,10 @@ impl Tab {
 
     pub fn set_search_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
         crate::results::set_scope(self, scope, cx);
+    }
+
+    pub fn set_search_contents(&mut self, contents: bool, cx: &mut Context<Self>) {
+        crate::results::set_contents(self, contents, cx);
     }
 
     /// Applies what the search and the columns' listings sent: the host's pump, for tests.

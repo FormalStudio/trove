@@ -9,6 +9,7 @@ use nd::settings::Store;
 use serde::{Deserialize, Serialize};
 use trove_fs::{SortKey, SortOrder};
 
+use crate::arrange::Col;
 use crate::location::Location;
 use crate::tab::View;
 
@@ -34,8 +35,17 @@ pub struct TabState {
     pub sort: SavedSort,
     pub ascending: bool,
     pub folders_first: bool,
+    /// The column sorted by when it has no sort of its own above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column_sort: Option<SavedColumnSort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split: Option<Box<SavedSplit>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedColumnSort {
+    pub column: String,
+    pub ascending: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,6 +89,7 @@ impl TabState {
                 SortKey::Created => SavedSort::Created,
                 _ => SavedSort::Name,
             },
+            column_sort: None,
             split: None,
             ascending: sort.ascending,
             folders_first: sort.folders_first,
@@ -90,22 +101,44 @@ impl TabState {
     }
 
     pub fn view(&self) -> View {
-        match self.view {
+        self.view.view()
+    }
+
+    pub fn sort(&self) -> SortOrder {
+        let key = self.sort.key();
+        SortOrder { key, ascending: self.ascending, folders_first: self.folders_first }
+    }
+
+    pub(crate) fn sorted_by(mut self, column: Option<(Col, bool)>) -> Self {
+        self.column_sort = column.map(|(c, ascending)| SavedColumnSort { column: c.id().to_owned(), ascending });
+        self
+    }
+
+    pub(crate) fn column_sort(&self) -> Option<(Col, bool)> {
+        let saved = self.column_sort.as_ref()?;
+        Some((Col::from_id(&saved.column)?, saved.ascending))
+    }
+}
+
+impl SavedView {
+    pub fn view(self) -> View {
+        match self {
             SavedView::List => View::List,
             SavedView::Grid => View::Grid,
             SavedView::Columns => View::Columns,
         }
     }
+}
 
-    pub fn sort(&self) -> SortOrder {
-        let key = match self.sort {
+impl SavedSort {
+    pub fn key(self) -> SortKey {
+        match self {
             SavedSort::Name => SortKey::Name,
             SavedSort::Size => SortKey::Size,
             SavedSort::Kind => SortKey::Kind,
             SavedSort::Modified => SortKey::Modified,
             SavedSort::Created => SortKey::Created,
-        };
-        SortOrder { key, ascending: self.ascending, folders_first: self.folders_first }
+        }
     }
 }
 

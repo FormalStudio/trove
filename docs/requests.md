@@ -27,12 +27,12 @@ What has been asked for and whether it shipped. Tick an item when it is on main 
 
 ## B. Finding and arranging
 
-- [ ] Filter the current folder in place
-- [ ] `/` starts a search
-- [ ] Search inside files
-- [ ] Group by
-- [ ] Choosable columns, media metadata columns included
-- [ ] View settings remembered per folder
+- [x] Filter the current folder in place
+- [x] `/` starts a search
+- [x] Search inside files
+- [x] Group by
+- [x] Choosable columns, media metadata columns included
+- [x] View settings remembered per folder
 
 ## C. Commands on files
 

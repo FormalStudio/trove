@@ -178,14 +178,15 @@ pub(crate) fn is_slow(m: &Mount) -> bool {
 
 /// Mount points under `root` a walk must not enter: anything on another device (a USB stick
 /// mounted in the home directory) and any network or pseudo file system. A btrfs subvolume
-/// mounted from the root's own device is the same file system and stays.
+/// mounted from the root's own device is the same file system and stays. They are named the way
+/// the walk meets them, below `root` as given, where the mount table has real paths.
 pub(crate) fn skip_points(root: &Path, mounts: &[Mount]) -> HashSet<PathBuf> {
-    let source = mount_of(root, mounts).map(|m| m.source.as_str());
+    let real = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let source = mount_of(&real, mounts).map(|m| m.source.as_str());
     mounts
         .iter()
-        .filter(|m| m.point != root && m.point.starts_with(root))
-        .filter(|m| is_slow(m) || Some(m.source.as_str()) != source)
-        .map(|m| m.point.clone())
+        .filter(|m| m.point != real && (is_slow(m) || Some(m.source.as_str()) != source))
+        .filter_map(|m| Some(root.join(m.point.strip_prefix(&real).ok()?)))
         .collect()
 }
 
@@ -219,6 +220,12 @@ mod tests {
         assert!(skip.contains(Path::new("/home/u/remote")));
         assert!(!skip.contains(Path::new("/home/u/data")));
         assert_eq!(skip.len(), 3);
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("root");
+        std::os::unix::fs::symlink("/", &link).unwrap();
+        let skip = skip_points(&link, &m);
+        assert!(skip.contains(&link.join("proc")) && skip.contains(&link.join("home/u/nas")));
+        assert!(!skip.contains(&link.join("home")));
         assert!(is_remote("fuse.sshfs") && is_remote("nfs4") && !is_remote("ext4"));
         assert!(is_pseudo("proc") && !is_pseudo("tmpfs"));
     }

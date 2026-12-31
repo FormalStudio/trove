@@ -8,6 +8,9 @@ use nd::settings::{Event, Options, SettingsHandle, WatchGuard};
 use serde::{Deserialize, Serialize};
 use trove_fs::{SortKey, SortOrder};
 
+use crate::arrange::{ColumnSet, Group};
+use crate::tab::View;
+
 #[derive(Settings, Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(crate = "nd::schemars")]
 #[serde(default, deny_unknown_fields)]
@@ -20,8 +23,16 @@ pub struct TroveSettings {
     pub default_view: DefaultView,
     /// What a new tab sorts by. Created is when the file arrived at its path, such as a download.
     pub default_sort: DefaultSort,
+    /// A list view column to sort by instead, by id, while it is among the default columns:
+    /// permissions, owner, dimensions, duration, artist or album. Empty for none.
+    pub default_column_sort: String,
     /// Which way a new tab sorts: descending puts the newest and largest first.
     pub default_sort_order: SortDirection,
+    /// What the list and grid group by in folders with no view of their own.
+    pub default_group: Group,
+    /// The list view's columns there, by id: size, kind, modified, created, permissions, owner,
+    /// dimensions, duration, artist, album.
+    pub default_columns: String,
     /// Open folders and files with one click instead of two.
     pub single_click: bool,
     /// Ask before moving items to the Trash.
@@ -64,6 +75,16 @@ pub enum SortDirection {
     Descending,
 }
 
+impl From<DefaultView> for View {
+    fn from(view: DefaultView) -> Self {
+        match view {
+            DefaultView::List => View::List,
+            DefaultView::Grid => View::Grid,
+            DefaultView::Columns => View::Columns,
+        }
+    }
+}
+
 impl TroveSettings {
     /// The sort a new tab opens with.
     pub fn sort(&self) -> SortOrder {
@@ -86,7 +107,10 @@ impl Default for TroveSettings {
             folders_first: true,
             default_view: DefaultView::List,
             default_sort: DefaultSort::Modified,
+            default_column_sort: String::new(),
             default_sort_order: SortDirection::Descending,
+            default_group: Group::None,
+            default_columns: ColumnSet::default().into(),
             single_click: false,
             confirm_trash: false,
             network_thumbnails: false,

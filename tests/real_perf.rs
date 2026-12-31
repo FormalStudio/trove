@@ -525,7 +525,9 @@ fn perf_sort_and_filter() {
     let sorts: Vec<f64> = tail.iter().filter(|l| l.contains("] sort took")).filter_map(|l| took_ms(l)).collect();
     let filters: Vec<f64> = tail.iter().filter(|l| l.contains("] filter took")).filter_map(|l| took_ms(l)).collect();
     println!("sort changes on 100k: {sorts:.1?} ms");
+    let landed: Vec<f64> = tail.iter().filter(|l| l.contains("] arrange took")).filter_map(|l| took_ms(l)).collect();
     println!("filter keystrokes on 100k: {filters:.1?} ms");
+    println!("their rows handed to the list: {landed:.1?} ms");
 }
 
 /// 200 large JPEGs in the grid: the switch to the grid to every visible tile's thumbnail made,
