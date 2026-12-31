@@ -57,6 +57,7 @@ mod treemap;
 pub mod usage;
 pub mod zoom;
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -371,6 +372,23 @@ pub(crate) fn start_for(items: bool, paths: Vec<PathBuf>) -> Start {
     }
 }
 
+const HELP: &str = "Usage: trove [path...]
+       trove --select <item>...
+       trove --properties <item>...
+       trove --usage [folder]
+       trove du [--help] [folder]";
+
+/// What an option is answered with in the terminal, with no window: `Err` for one there is not.
+/// A file whose name starts with a dash opens as `./--name`.
+pub fn answer(option: &str) -> Option<Result<String, String>> {
+    match option {
+        "--version" | "-V" => Some(Ok(concat!("trove ", env!("CARGO_PKG_VERSION")).to_owned())),
+        "--help" | "-h" => Some(Ok(HELP.to_owned())),
+        "--select" | "--properties" => None,
+        other => other.starts_with("--").then(|| Err(format!("unknown option {other}\n\n{HELP}"))),
+    }
+}
+
 pub fn run() -> nd::Result<()> {
     // In a helper process this does not return.
     let app = app();
@@ -411,7 +429,18 @@ pub fn run() -> nd::Result<()> {
                 file_manager::start(cx, true);
             });
         }
-        _ => {}
+        Some(option) => match answer(option) {
+            Some(Ok(text)) => {
+                let _ = writeln!(std::io::stdout(), "{text}");
+                return Ok(());
+            }
+            Some(Err(why)) => {
+                eprintln!("trove: {why}");
+                std::process::exit(2);
+            }
+            None => {}
+        },
+        None => {}
     }
     trace::init();
     pump::set_live();
@@ -429,7 +458,7 @@ pub fn run() -> nd::Result<()> {
 
 /// `trove --pick`: the request as JSON on stdin, the outcome as one JSON line on stdout.
 fn run_picker(app: Application) -> nd::Result<()> {
-    use std::io::{Read, Write};
+    use std::io::Read;
     let mut input = Vec::new();
     let request = std::io::stdin()
         .read_to_end(&mut input)

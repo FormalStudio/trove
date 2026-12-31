@@ -973,3 +973,12 @@ fn the_shortcuts_sheet_reads_the_bindings() {
     h.act(trove::app_menu::KeyboardShortcuts);
     assert_eq!(h.cx.window_ids().count(), windows + 1, "the sheet opens over the window");
 }
+
+#[test]
+fn an_option_is_answered_without_opening_a_window() {
+    assert!(trove::answer("--version").is_some_and(|a| a.is_ok_and(|t| t.starts_with("trove "))));
+    assert!(trove::answer("--help").is_some_and(|a| a.is_ok()));
+    assert!(trove::answer("--nope").is_some_and(|a| a.is_err()));
+    assert!(trove::answer("--select").is_none());
+    assert!(trove::answer("./--nope").is_none());
+}
