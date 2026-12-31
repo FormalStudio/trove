@@ -29,6 +29,8 @@ pub struct Target {
     /// Search rows have no inline rename editor.
     pub searching: bool,
     pub split: bool,
+    /// One item that Dropbox can give a link to.
+    pub dropbox: bool,
 }
 
 impl Target {
@@ -81,6 +83,12 @@ pub fn files(menu: ContextMenu, t: &Target) -> ContextMenu {
         menu = menu.submenu(extract);
     }
     menu = menu.item("Copy path", CopyPath);
+    if t.dropbox {
+        menu = menu.item("Copy Dropbox link", CopyDropboxLink);
+    }
+    if t.folders == 0 {
+        menu = menu.item("Send to Nearby Device\u{2026}", SendNearby);
+    }
     if one_folder {
         menu = menu.item("Add to bookmarks", AddBookmark).item("Disk usage", DiskUsage);
     }
@@ -358,7 +366,14 @@ mod tests {
     #[test]
     fn a_row_of_buttons_acts_on_the_items_the_menu_opened_on() {
         let tab = TestApp::new().new(|_| ()).entity_id();
-        let items = Items { tab, paths: vec![PathBuf::from("/a")], target: None, folder: None, in_trash: false };
+        let items = Items {
+            tab,
+            paths: vec![PathBuf::from("/a")],
+            target: None,
+            folder: None,
+            in_trash: false,
+            sendable: false,
+        };
         let buttons = [MenuButton::icon("Copy", Icon::Copy, Copy), MenuButton::icon("Cut", Icon::Copy, Cut)];
         let menu = on_items(ContextMenu::default().entry(MenuItem::buttons("Clipboard", buttons)), &items);
         let [MenuItem::Buttons { buttons, .. }] = menu.items.as_slice() else { panic!("one row of buttons") };
@@ -377,7 +392,14 @@ mod tests {
             view: View::Columns,
             in_trash: false,
             recent: false,
-            column: Some(Items { tab, paths: Vec::new(), target: None, folder: folder.clone(), in_trash: false }),
+            column: Some(Items {
+                tab,
+                paths: Vec::new(),
+                target: None,
+                folder: folder.clone(),
+                in_trash: false,
+                sendable: false,
+            }),
         };
         let menu = super::folder(ContextMenu::default(), &here, Some(&[]));
         let own: Vec<&str> = menu

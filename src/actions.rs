@@ -62,6 +62,7 @@ actions!(
         ExtractAndTrash,
         ExtractTo,
         CopyPath,
+        CopyDropboxLink,
         AddBookmark,
         Restore,
         EmptyTrash,
@@ -72,6 +73,7 @@ actions!(
         Properties,
         BatchRename,
         DiskUsage,
+        SendNearby,
     ]
 );
 
@@ -86,6 +88,8 @@ pub struct Items {
     /// The one folder selected, with nothing else, or the folder of the column the menu opened on.
     pub folder: Option<PathBuf>,
     pub in_trash: bool,
+    /// Another device can take all of `paths`.
+    pub sendable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -281,6 +285,7 @@ fn menu_texts() -> Vec<KeyBinding> {
         text("secondary-backspace", Restore),
         text("f2", Rename),
         text("secondary-d", Duplicate),
+        text("secondary-shift-s", SendNearby),
         text("secondary-v", Paste),
         text("secondary-shift-n", NewFolder),
     ];
@@ -355,6 +360,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("f2", Rename, f),
         KeyBinding::new("secondary-shift-n", NewFolder, w),
         KeyBinding::new("secondary-d", Duplicate, f),
+        KeyBinding::new("secondary-shift-s", SendNearby, f),
         KeyBinding::new("escape", ClearSearch, Some(SEARCH)),
         KeyBinding::new("escape", CancelPathEdit, Some(PATH_EDIT)),
         KeyBinding::new("tab", CompletePath, Some(PATH_EDIT)),

@@ -16,6 +16,9 @@ pub struct TabExtras {
     pub columns: Columns,
     /// The last thumbnail arrival this tab bumped its tiles for.
     pub thumbs_seen: u64,
+    /// The same for Dropbox states.
+    pub dropbox_seen: u64,
+    _dropbox: Subscription,
     _thumbs: Subscription,
     _icons: Option<Subscription>,
 }
@@ -24,6 +27,8 @@ impl TabExtras {
     pub fn new(cx: &mut Context<Tab>) -> Self {
         let thumbs = crate::thumbs::get(cx);
         let watch = cx.observe(&thumbs, |tab: &mut Tab, thumbs, cx| crate::thumbs::arrived(tab, &thumbs, cx));
+        let dropbox = crate::dropbox::get(cx);
+        let states = cx.observe(&dropbox, |tab: &mut Tab, dropbox, cx| crate::dropbox::arrived(tab, &dropbox, cx));
         let icons =
             crate::sysicons::get(cx).map(|icons| cx.observe(&icons, |tab: &mut Tab, _, cx| tab.redraw_rows(cx)));
         Self {
@@ -32,6 +37,8 @@ impl TabExtras {
             results: Results::new(cx),
             columns: Columns::new(cx),
             thumbs_seen: 0,
+            dropbox_seen: 0,
+            _dropbox: states,
             _thumbs: watch,
             _icons: icons,
         }

@@ -31,6 +31,14 @@ struct Extra {
 
 static EXTRA: OnceLock<Extra> = OnceLock::new();
 
+pub fn phone() -> Icon {
+    extra().phone
+}
+
+pub fn computer() -> Icon {
+    extra().desktop
+}
+
 fn reg(name: &'static str, svg: &str, symbols: &[&'static str], fallback: Icon) -> Icon {
     nd::icons::register(name, svg, symbols).unwrap_or(fallback)
 }

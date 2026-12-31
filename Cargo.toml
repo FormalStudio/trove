@@ -52,6 +52,10 @@ jiff = "0.2"
 serde_json = "1"
 glob = "0.3"
 mime_guess = "2.0.5"
+# LocalSend devices serve HTTPS with certificates of their own.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
+sha2 = "0.10"
 notify = "8.2"
 tempfile = "3.27.0"
 nd = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "a00426563321393bfb3b94b345bc4ed3b2120525", features = ["settings-ui", "preview", "terminal"] }

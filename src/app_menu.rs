@@ -42,8 +42,9 @@ fn pane_items(split: bool, terminal: bool) -> Vec<MenuItem> {
     items
 }
 
-/// The menu's items. `servers` is whether this machine can mount one.
-pub fn items(menu: ContextMenu, root: &Root, servers: bool) -> ContextMenu {
+/// The menu's items. `servers` is whether this machine can mount one, `can_send` whether
+/// the selection can go to another device.
+pub fn items(menu: ContextMenu, root: &Root, servers: bool, can_send: bool) -> ContextMenu {
     let mut menu = menu
         .item("New window", NewWindow)
         .item("New tab", NewTab)
@@ -52,6 +53,9 @@ pub fn items(menu: ContextMenu, root: &Root, servers: bool) -> ContextMenu {
         menu = menu.item("Connect to Server\u{2026}", ConnectToServer);
     }
     menu = menu.separator();
+    if can_send {
+        menu = menu.item("Send to Nearby Device\u{2026}", SendNearby).separator();
+    }
     menu.items.extend(pane_items(root.other_pane().is_some(), root.terminal_open()));
     menu.entry(MenuItem::action("Show hidden files", ToggleHidden).checked(root.shows_hidden()))
         .item("Disk usage", DiskUsage)
@@ -69,7 +73,8 @@ pub fn header_button(root: WeakEntity<Root>) -> Option<Button> {
     let button = menu_button("app-menu", Icon::Menu, move |menu, _, cx| {
         let Some(root) = root.upgrade() else { return menu };
         let r = root.read(cx);
-        items(menu, r, crate::drives::services(cx).gio.is_some())
+        let can_send = r.active_tab().read(cx).sendable();
+        items(menu, r, crate::drives::services(cx).gio.is_some(), can_send)
     });
     Some(button.tooltip("Main menu"))
 }
@@ -99,6 +104,8 @@ pub fn set_menu_bar(cx: &mut App, split: bool, terminal: bool) {
                 MenuItem::action("New window", NewWindow),
                 MenuItem::action("New tab", NewTab),
                 MenuItem::action("Reopen closed tab", ReopenClosedTab),
+                MenuItem::separator(),
+                MenuItem::action("Send to Nearby Device\u{2026}", SendNearby),
             ]),
             Menu::new("View").items(pane_items(split, terminal)).items([
                 MenuItem::action("Show hidden files", ToggleHidden),
@@ -227,6 +234,7 @@ pub fn shortcuts(cx: &App, split: bool) -> Vec<Group> {
                 ("New folder", &NewFolder),
                 ("Duplicate", &Duplicate),
                 ("Make link", &MakeLink),
+                ("Send to Nearby Device", &SendNearby),
                 ("Move to Trash", &Trash),
                 ("Delete permanently", &DeletePermanently),
                 ("Restore from Trash", &Restore),

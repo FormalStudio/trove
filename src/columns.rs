@@ -417,7 +417,13 @@ pub fn step(tab: &mut Tab, by: isize, cx: &mut Context<Tab>) {
 }
 
 /// A row of any column: picture, name, and a chevron for folders.
-fn row(e: &Entry, thumb: Option<crate::sysicons::Picture>, size: RowSize, theme: &Theme) -> Div {
+fn row(
+    e: &Entry,
+    thumb: Option<crate::sysicons::Picture>,
+    state: Option<crate::dropbox::Status>,
+    size: RowSize,
+    theme: &Theme,
+) -> Div {
     let symlinked = matches!(e.kind, EntryKind::Symlink { .. }) && e.is_dir();
     let glyph = if symlinked { icons::symlinked_folder() } else { icons::for_kind(e.file_kind) };
     crate::theme::inset_row(theme)
@@ -431,6 +437,7 @@ fn row(e: &Entry, thumb: Option<crate::sysicons::Picture>, size: RowSize, theme:
                 .min_w_0()
                 .child(text(e.name.to_string()).truncate().when(e.hidden, |t| t.text_color(theme.text.secondary))),
         )
+        .children(state.map(|s| crate::dropbox::emblem(s, &e.name, theme)))
         .when(e.is_dir(), |r| r.child(icon(Icon::ChevronRight, 12.).text_color(theme.text.tertiary)))
 }
 
@@ -449,7 +456,9 @@ impl Tab {
         };
         let path = e.path_in(&dir);
         let thumb = crate::thumbs::for_entry(Some(path.clone()), &e, size.art, window, cx);
-        let r = row(&e, thumb, size, &crate::theme::on_view(cx));
+        let mtime = e.meta.as_ref().and_then(|m| m.modified);
+        let state = crate::dropbox::status(Some(path.clone()), mtime, cx);
+        let r = row(&e, thumb, state, size, &crate::theme::on_view(cx));
         if e.is_dir() {
             return r.into_any_element();
         }
@@ -469,9 +478,10 @@ impl Tab {
         }
         let size = self.row_size();
         let path = self.path_of(&id);
+        let state = self.dropbox_status(&id, cx);
         let Some(e) = self.entry(&id) else { return div().into_any_element() };
         let thumb = crate::thumbs::for_entry(path, e, size.art, window, cx);
-        let r = row(e, thumb, size, &crate::theme::on_view(cx))
+        let r = row(e, thumb, state, size, &crate::theme::on_view(cx))
             .id(crate::tab::row_id(&e.name))
             .when(self.is_cut(&id), |d| d.opacity(0.5));
         self.file_events(r, id, cx).into_any_element()

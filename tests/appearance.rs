@@ -13,6 +13,7 @@ fn main() {
         .window("batch-rename", trove::batch_rename::open_demo)
         .window("preferences", trove::open_preferences_demo)
         .window("shortcuts", trove::open_shortcuts_demo)
+        .window("send", trove::send::open_demo)
         .window("usage", trove::usage::open_demo)
         .window("unlock", trove::drives::open_unlock_demo)
         .window("connect", trove::drives::open_connect_demo)

@@ -44,6 +44,8 @@ pub fn register(root: Scaffold, cx: &mut Context<Root>, split: bool) -> Scaffold
     let root = on_selection::<ExtractAndTrash>(root, cx);
     let root = on_selection::<ExtractTo>(root, cx);
     let root = on_selection::<CopyPath>(root, cx);
+    let root = on_selection::<CopyDropboxLink>(root, cx);
+    let root = on_selection::<SendNearby>(root, cx);
     let root = on_selection::<AddBookmark>(root, cx);
     let root = on_selection::<DiskUsage>(root, cx);
     let root = on_selection::<Properties>(root, cx);
@@ -182,6 +184,10 @@ fn run(r: &mut Root, action: &dyn Action, on: &Items, window: &mut Window, cx: &
         if !paths.is_empty() {
             crate::properties::open(cx, r.window_id(), paths);
         }
+    } else if action.is::<SendNearby>() {
+        if on.sendable {
+            crate::send::open(cx, origin, paths);
+        }
     } else if puts_in(action) {
         if let Some(dir) = folder.clone() {
             tab.update(cx, |t, cx| t.enter_column(&dir, window, cx));
@@ -233,6 +239,12 @@ fn run_on_paths(
     } else if action.is::<CopyPath>() {
         let text: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
         nd::clipboard::write_text(cx, text.join("\n"));
+    } else if action.is::<CopyDropboxLink>() {
+        if let [path] = paths.as_slice()
+            && crate::dropbox::linkable(cx, path)
+        {
+            crate::dropbox::copy_link(cx, path.clone(), r.window_id());
+        }
     } else if action.is::<DeletePermanently>() || in_trash && action.is::<Trash>() {
         delete(paths, origin, cx);
     } else if action.is::<ExtractHere>() || action.is::<ExtractAndTrash>() || action.is::<ExtractTo>() {

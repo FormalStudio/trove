@@ -451,6 +451,8 @@ impl Tab {
         self.free = None;
         self.today = Today::now();
         crate::thumbs::cancel(cx);
+        let columns = &self.extras.columns;
+        crate::dropbox::forget(|dir| columns.has(dir), cx);
         let generation = self.generation;
         crate::trace::mark("load");
         let me = cx.weak_entity();
@@ -1100,6 +1102,8 @@ impl Tab {
         let size = self.row_size();
         let thumb =
             if col_id == "name" { crate::thumbs::for_entry(self.path_of(&id), e, size.art, window, cx) } else { None };
+        let state = if col_id == "name" { self.dropbox_status(&id, cx) } else { None };
+        let Some(e) = self.entry(&id) else { return div().into_any_element() };
         let theme = &crate::theme::on_view(cx);
         let info = self.trash_info.get(&id);
         let quiet = |s: String| text(s).text_color(theme.text.secondary).tabular_nums().truncate().into_any_element();
@@ -1114,6 +1118,7 @@ impl Tab {
                     .child(div().flex_1().min_w_0().child(
                         text(e.name.to_string()).truncate().when(e.hidden, |t| t.text_color(theme.text.secondary)),
                     ))
+                    .children(state.map(|s| crate::dropbox::emblem(s, &e.name, theme)))
                     .into_any_element()
             }
             "size" if e.is_dir() && e.meta.as_ref().and_then(|m| m.child_count).is_none() => quiet("--".to_owned()),
@@ -1278,6 +1283,7 @@ impl Tab {
     fn tile(&mut self, id: EntryId, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let field = self.renaming.as_ref().filter(|r| r.id == id).map(|r| self.rename_field(r, true, window, cx));
         let path = self.path_of(&id);
+        let state = self.dropbox_status(&id, cx);
         let Some(e) = self.entry(&id) else { return div().into_any_element() };
         let lit = !crate::theme::adwaita() && self.lit.contains(&id);
         let size = self.tile_size();
@@ -1320,7 +1326,14 @@ impl Tab {
                 .gap(theme.spacing.xs)
                 .p(theme.spacing.sm)
                 .when(self.cut.contains(&id), |d| d.opacity(0.5))
-                .child(art)
+                .child(match state {
+                    Some(s) => div()
+                        .relative()
+                        .child(art)
+                        .child(div().absolute().right_0().bottom_0().child(crate::dropbox::emblem(s, &e.name, theme)))
+                        .into_any_element(),
+                    None => art.into_any_element(),
+                })
                 .child(label),
         );
         self.file_events(tile, id, cx).into_any_element()
@@ -1797,7 +1810,9 @@ impl Tab {
         let archive = matches!(selected.as_slice(), [one] if self.entry(one).is_some_and(|e| e.file_kind == trove_fs::FileKind::Archive));
         let paths = self.selected_paths();
         let in_trash = self.trash_selection(&paths);
+        let dropbox = matches!(paths.as_slice(), [one] if crate::dropbox::linkable(cx, one));
         menus::Target {
+            dropbox,
             paths,
             folders,
             archive,
@@ -1814,10 +1829,23 @@ impl Tab {
         Items {
             tab: cx.entity_id(),
             in_trash: self.trash_selection(&paths),
+            sendable: self.sendable(),
             paths,
             target: self.target().and_then(|id| self.item(id)),
             folder: self.selected_folder(),
         }
+    }
+
+    pub(crate) fn dropbox_status(&self, id: &EntryId, cx: &mut Context<Self>) -> Option<crate::dropbox::Status> {
+        let mtime = self.entry(id).and_then(|e| e.meta.as_ref()).and_then(|m| m.modified);
+        crate::dropbox::status(self.path_of(id), mtime, cx)
+    }
+
+    /// Whether another device can take all of the selection: files, none of them in a trash.
+    pub fn sendable(&self) -> bool {
+        let selected = self.selected();
+        let paths = self.selected_paths();
+        !paths.is_empty() && !selected.iter().any(|id| self.is_folder(id)) && !self.trash_selection(&paths)
     }
 
     /// A Home search can reach ordinary files even when started from Trash.
@@ -1867,6 +1895,7 @@ impl Tab {
                 target: None,
                 folder: Some(dir.to_path_buf()),
                 in_trash,
+                sendable: false,
             }),
         })
     }
@@ -2255,12 +2284,13 @@ impl Tab {
         self.index.contains_key(&id).then_some(id)
     }
 
-    /// Redraws these rows alone.
+    /// Redraws these rows alone, without handing the whole listing over again.
     pub(crate) fn bump_ids(&mut self, ids: &[EntryId], cx: &mut Context<Self>) {
         for id in ids {
+            // The other views draw the row anew by its version once they are shown.
             self.bump(*id);
+            self.list_state_mut().invalidate(id, cx);
         }
-        self.sync_view(cx);
         cx.notify();
     }
 }

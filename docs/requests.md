@@ -43,10 +43,10 @@ What has been asked for and whether it shipped. Tick an item when it is on main 
 - [ ] A job queue that shows waiting jobs and removes them
 - [ ] Custom menu actions
 - [ ] Convert images and video
-- [ ] Send with LocalSend and Taildrop
-- [ ] Send with AirDrop and Quick Share, through PolyDrop's D-Bus service. The sheet and its rules are in
+- [x] Send with LocalSend and Taildrop
+- [x] Send with AirDrop and Quick Share, through PolyDrop's D-Bus service. The sheet and its rules are in
   Dwerg's `docs/design/nearby-sharing.md`. LocalSend and Taildrop go in the same sheet
-- [ ] Dropbox status and share link
+- [x] Dropbox status and share link
 
 ## D. Panes
 
