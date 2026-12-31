@@ -146,6 +146,8 @@ impl Harness {
 
 fn here() -> Here {
     Here {
+        archive: false,
+        inside: false,
         show_hidden: false,
         sort: SortOrder { key: SortKey::Name, ascending: true, folders_first: true },
         view: View::List,

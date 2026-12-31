@@ -128,10 +128,14 @@ impl Tab {
         }
         d.reading = true;
         let (generation, want) = (d.generation, d.want);
-        let jobs: Vec<(EntryId, PathBuf, Option<u32>)> = batch
+        let mut jobs: Vec<(EntryId, PathBuf, Option<u32>)> = batch
             .into_iter()
             .filter_map(|id| Some((id, self.path_of(&id)?, self.entry(&id)?.meta.as_ref().map(|m| m.uid))))
             .collect();
+        // An archive's entries belong to nobody here.
+        if jobs.first().is_some_and(|(_, path, _)| trove_ops::browse::is_inside(path)) {
+            jobs.iter_mut().for_each(|(_, _, uid)| *uid = None);
+        }
         ops::background(
             cx.weak_entity(),
             move || jobs.into_iter().map(|(id, path, uid)| (id, facts(&path, uid, want))).collect::<Vec<_>>(),

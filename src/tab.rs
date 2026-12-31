@@ -17,6 +17,7 @@ use nd::virtual_list::{List, SelectionChanged};
 use trove_fs::{
     Change, Entry, EntryId, EntryKind, IdMap, IdSet, ListError, ListEvent, Listing, Meta, SortKey, SortOrder, Usage,
 };
+use trove_ops::browse;
 
 use crate::actions::{DRAG_FILES, DropOnto, FILES, Item, Items, OpenPlaceInNewTab, RENAMING, refuses};
 use crate::arrange::{Col, ColumnSet, Group};
@@ -83,6 +84,13 @@ pub enum Load {
     Listed,
     Complete,
     Failed(ListError),
+}
+
+impl Load {
+    /// Whether every name is in, with or without its size and dates.
+    pub fn is_listed(&self) -> bool {
+        matches!(self, Self::Listed | Self::Complete)
+    }
 }
 
 pub struct Tab {
@@ -494,6 +502,9 @@ impl Tab {
         crate::thumbs::cancel(cx);
         let columns = &self.extras.columns;
         crate::dropbox::forget(|dir| columns.has(dir), cx);
+        let shown = location.dir();
+        self.extras.git.retain(|dir| shown == Some(dir) || columns.has(dir));
+        shown.inspect(|dir| self.extras.git.changed(dir));
         self.extras.marks.clear();
         let generation = self.generation;
         crate::trace::mark("load");
@@ -602,9 +613,15 @@ impl Tab {
         if self.events.as_ref().is_some_and(|current| current.same_channel(rx)) {
             return crate::trace::timed("apply", || self.apply(batch, cx));
         }
+        if batch.iter().any(|e| matches!(e, ListEvent::Changed(_)))
+            && let Some(dir) = self.extras.columns.dir_of(rx)
+        {
+            self.extras.git.changed(&dir);
+        }
         let sort = self.sort();
         let found = self.extras.columns.receive(rx, batch, self.show_hidden, sort, cx);
         if found {
+            self.follow_git(cx);
             cx.notify();
         }
         found
@@ -668,6 +685,7 @@ impl Tab {
                 ListEvent::Changed(changes) => {
                     if let Some(dir) = self.location.dir() {
                         crate::sysicons::changed(dir, &changes, cx);
+                        self.extras.git.changed(dir);
                     }
                     for change in changes {
                         resort |= self.change(change);
@@ -682,6 +700,7 @@ impl Tab {
         if self.in_trash {
             self.ask_trash_info(cx);
         }
+        self.follow_git(cx);
         true
     }
 
@@ -1277,7 +1296,7 @@ impl Tab {
         let size = self.row_size();
         let thumb =
             if col_id == "name" { crate::thumbs::for_entry(self.path_of(&id), e, size.art, window, cx) } else { None };
-        let state = if col_id == "name" { self.dropbox_status(&id, cx) } else { None };
+        let emblems = if col_id == "name" { self.emblems(&id, cx) } else { Default::default() };
         let marks = if col_id == "name" { crate::marks::lookup(self, &id, cx) } else { None };
         let Some(e) = self.entry(&id) else { return div().into_any_element() };
         let theme = &crate::theme::on_view(cx);
@@ -1294,7 +1313,7 @@ impl Tab {
                     .child(div().flex_1().min_w_0().child(
                         text(e.name.to_string()).truncate().when(e.hidden, |t| t.text_color(theme.text.secondary)),
                     ))
-                    .children(state.map(|s| crate::dropbox::emblem(s, &e.name, theme)))
+                    .children(emblems.line(&e.name, theme))
                     .children(
                         marks.map(|m| crate::marks::line(&m, theme).flex_none().id(crate::marks::test_id(&e.name))),
                     )
@@ -1376,7 +1395,7 @@ impl Tab {
                     let (x, y) = (at.x + clicked.x - now.x, at.y + clicked.y - now.y);
                     show_context_menu(cx, window, at.node, x, y, menu);
                 };
-                if target.in_trash {
+                if target.in_trash || target.inside {
                     return show(&target, cx);
                 }
                 // An open menu cannot change, so it waits for the apps and actions it lists.
@@ -1412,13 +1431,14 @@ impl Tab {
     }
 
     /// Where a drop on a row or on empty space goes: into the folder dropped on, else the folder
-    /// shown. Nothing lands in a trash, in Recent or on the results' empty space.
+    /// shown. Nothing lands in an archive, a trash, in Recent or on the results' empty space.
     fn drop_dest(&self, on: Option<EntryId>) -> Option<PathBuf> {
         match on {
             Some(id) if self.is_folder(&id) => self.path_of(&id),
             _ if self.extras.results.shown() => None,
             _ => self.location.dir().map(Path::to_path_buf),
         }
+        .filter(|dir| browse::archive_of(dir).is_none())
     }
 
     /// What a dragged row carries: its path. A drag has no way to say one that is not text.
@@ -1503,7 +1523,7 @@ impl Tab {
         }
         let field = self.renaming.as_ref().filter(|r| r.id == id).map(|r| self.rename_field(r, true, window, cx));
         let path = self.path_of(&id);
-        let state = self.dropbox_status(&id, cx);
+        let emblems = self.emblems(&id, cx);
         let marks = crate::marks::lookup(self, &id, cx);
         let Some(e) = self.entry(&id) else { return div().into_any_element() };
         let lit = !crate::theme::adwaita() && self.lit.contains(&id);
@@ -1547,11 +1567,11 @@ impl Tab {
                 .gap(theme.spacing.xs)
                 .p(theme.spacing.sm)
                 .when(self.cut.contains(&id), |d| d.opacity(0.5))
-                .child(match state {
-                    Some(s) => div()
+                .child(match emblems.line(&e.name, theme) {
+                    Some(line) => div()
                         .relative()
                         .child(art)
-                        .child(div().absolute().right_0().bottom_0().child(crate::dropbox::emblem(s, &e.name, theme)))
+                        .child(div().absolute().right_0().bottom_0().child(line))
                         .into_any_element(),
                     None => art.into_any_element(),
                 })
@@ -1613,6 +1633,7 @@ impl Tab {
             ListError::NotADirectory => {
                 ("Not a folder", Icon::TriangleAlert, format!("\u{201c}{name}\u{201d} is a file."))
             }
+            ListError::Archive(why) => ("Could not open the archive", Icon::Archive, format!("{why}.")),
             ListError::Io(why) => ("Could not read the folder", Icon::TriangleAlert, why.to_string()),
         };
         status_page(title)
@@ -2112,12 +2133,14 @@ impl Tab {
         let archive = matches!(selected.as_slice(), [one] if self.entry(one).is_some_and(|e| e.file_kind == trove_fs::FileKind::Archive));
         let paths = self.selected_paths();
         let in_trash = self.trash_selection(&paths);
+        let inside = paths.iter().any(|p| browse::is_inside(p));
         let dropbox = matches!(paths.as_slice(), [one] if crate::dropbox::linkable(cx, one));
         menus::Target {
             dropbox,
             paths,
             folders,
-            archive,
+            archive: archive && !inside,
+            inside,
             in_trash,
             actions: Vec::new(),
             converts: Vec::new(),
@@ -2140,16 +2163,19 @@ impl Tab {
         }
     }
 
-    pub(crate) fn dropbox_status(&self, id: &EntryId, cx: &mut Context<Self>) -> Option<crate::dropbox::Status> {
-        let mtime = self.entry(id).and_then(|e| e.meta.as_ref()).and_then(|m| m.modified);
-        crate::dropbox::status(self.path_of(id), mtime, cx)
+    pub(crate) fn emblems(&self, id: &EntryId, cx: &mut Context<Self>) -> crate::emblems::Emblems {
+        self.entry(id).map(|e| crate::emblems::of(self, self.path_of(id), e, cx)).unwrap_or_default()
     }
 
-    /// Whether another device can take all of the selection: files, none of them in a trash.
+    /// Whether another device can take all of the selection: files, none of them in a trash
+    /// or an archive.
     pub fn sendable(&self) -> bool {
         let selected = self.selected();
         let paths = self.selected_paths();
-        !paths.is_empty() && !selected.iter().any(|id| self.is_folder(id)) && !self.trash_selection(&paths)
+        !paths.is_empty()
+            && !selected.iter().any(|id| self.is_folder(id))
+            && !self.trash_selection(&paths)
+            && !paths.iter().any(|p| browse::is_inside(p))
     }
 
     /// A Home search can reach ordinary files even when started from Trash.
@@ -2187,6 +2213,7 @@ impl Tab {
             cx.notify();
         }
         let in_trash = column.map_or(self.in_trash, |dir| trash::is_trash_files(dir, &self.trash));
+        let dir = column.or_else(|| self.location.dir());
         Some(menus::Here {
             show_hidden: self.show_hidden,
             sort: self.sort(),
@@ -2195,6 +2222,8 @@ impl Tab {
             columns: self.extras.arrange.columns,
             in_trash,
             recent: self.location == Location::Recent,
+            archive: dir.is_some_and(|dir| browse::archive_of(dir).is_some()),
+            inside: dir.is_some_and(browse::is_inside),
             column: column.map(|dir| Items {
                 tab: cx.entity_id(),
                 paths: Vec::new(),
@@ -2501,8 +2530,15 @@ impl Tab {
             cx.dispatch_action(window.id(), &crate::picker::PickAccept);
             return;
         }
+        if crate::archives::opens(path) {
+            browse::enter(path);
+            self.navigate(Location::Dir(path.clone()), window, cx);
+            return;
+        }
         cx.dispatch_action(window.id(), &crate::keys::PausePreviews);
-        if let Err(e) = nd::system::open_path(path) {
+        if browse::is_inside(path) {
+            crate::archives::open(path, window.id(), cx);
+        } else if let Err(e) = nd::system::open_path(path) {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let alert = Alert::new(format!("Could not open \u{201c}{name}\u{201d}")).message(e.to_string());
             window.alert(cx, alert, |_, _| {});
@@ -2688,13 +2724,14 @@ pub(crate) fn takes_files(element: Div, dir: PathBuf) -> Div {
 
 /// Rows dragged out of the window carry their files to the app they land on, where the platform
 /// can start that drag. Items in the Trash stay in the app: another one would move the file and
-/// leave its `.trashinfo` behind.
+/// leave its `.trashinfo` behind. So do entries of an archive, which no other app can read.
 fn carry_files_out(list: List<EntryId>, ids: Rc<HashMap<EntryId, SharedString>>) -> List<EntryId> {
     if !nd::platform::has(nd::platform::Feature::DragFilesOut) {
         return list;
     }
     list.drag_out_files(move |id| {
         let path = ids.get(id).filter(|p| !p.is_empty()).map(|p| PathBuf::from(p.to_string()))?;
-        (!trove_fs::is_trashed(&path, &crate::env::get().trash)).then_some(path)
+        let here = trove_fs::is_trashed(&path, &crate::env::get().trash) || browse::is_inside(&path);
+        (!here).then_some(path)
     })
 }

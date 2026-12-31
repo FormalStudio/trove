@@ -27,6 +27,34 @@ pub struct Info {
     pub items: Option<usize>,
 }
 
+impl Info {
+    /// What is known of the entry of an archive at `path`, which is nobody's yet.
+    pub fn in_archive(
+        path: &Path,
+        is_dir: bool,
+        size: u64,
+        modified: Option<SystemTime>,
+        items: Option<usize>,
+    ) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            is_dir,
+            size,
+            modified,
+            created: None,
+            accessed: None,
+            mode: String::new(),
+            access: Access::ReadOnly,
+            owner: String::new(),
+            group: String::new(),
+            mime: mime::mime_of(path, is_dir),
+            link_target: None,
+            dimensions: None,
+            items,
+        }
+    }
+}
+
 /// On a worker thread: stats and reads headers, so never call it from the UI thread directly.
 pub fn info(path: PathBuf) -> flume::Receiver<Info> {
     let (tx, rx) = flume::bounded(1);

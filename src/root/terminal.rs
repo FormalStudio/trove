@@ -36,8 +36,12 @@ impl Root {
             self.close_terminal(window, cx);
             return;
         }
-        let dir =
-            self.active_tab().read(cx).location().dir().map_or_else(|| crate::env::get().home.clone(), Path::to_owned);
+        let dir = self
+            .active_tab()
+            .read(cx)
+            .location()
+            .dir()
+            .map_or_else(|| crate::env::get().home.clone(), crate::archives::on_disk);
         let id = self.take_id();
         self.terminal = Some(Box::new(Panel { id, folder: dir, ratio: 0.65, session: None, control: None }));
         self.sync_pane_menu(cx);
@@ -104,7 +108,7 @@ impl Root {
 
     pub(super) fn follow_terminal(&mut self, location: &Location, cx: &mut Context<Self>) {
         let (Some(panel), Some(dir)) = (&mut self.terminal, location.dir()) else { return };
-        if dir == panel.folder {
+        if dir == panel.folder || trove_ops::browse::archive_of(dir).is_some() {
             return;
         }
         panel.folder = dir.to_owned();

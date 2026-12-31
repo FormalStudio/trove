@@ -157,6 +157,8 @@ fn the_folder_menu_has_every_view_sort_and_direction() {
         recent: false,
         group: Default::default(),
         columns: Default::default(),
+        archive: false,
+        inside: false,
         column: None,
     };
     let l = labels(&menus::folder(ContextMenu::default(), &here, Some(&[])).items);

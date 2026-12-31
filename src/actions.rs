@@ -196,19 +196,21 @@ pub struct DropOnto {
     pub offer: u64,
 }
 
-/// Whether `place` takes none of the files a drag carries: they are it or hold it, or
-/// [`trash_refuses`] them.
+/// Whether `place` takes none of the files a drag carries: they are it or hold it, it is
+/// in an archive, or [`trash_refuses`] them.
 pub fn refuses(item: &DragItem, place: &Path) -> bool {
     let mut paths = item.ids.iter().map(|id| Path::new(id.as_ref()));
-    paths.clone().any(|p| place.starts_with(p)) || trash_refuses(&mut paths, place)
+    trove_ops::browse::archive_of(place).is_some()
+        || paths.clone().any(|p| place.starts_with(p))
+        || trash_refuses(&mut paths, place)
 }
 
 /// Whether `place` is in a trash and takes no `files`: a trash takes them on its folder of items
-/// alone, where they get a record, and none that are in one already.
+/// alone, where they get a record, and none that are in one already or in an archive.
 pub fn trash_refuses<'a>(files: &mut impl Iterator<Item = &'a Path>, place: &Path) -> bool {
     let trash = &crate::env::get().trash;
     match trash_place(place, trash) {
-        Some(TrashPlace::Files) => files.any(|f| trash_place(f, trash).is_some()),
+        Some(TrashPlace::Files) => files.any(|f| trash_place(f, trash).is_some() || trove_ops::browse::is_inside(f)),
         Some(TrashPlace::Inside) => true,
         None => false,
     }

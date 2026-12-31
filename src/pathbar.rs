@@ -231,13 +231,17 @@ impl PathBar {
     }
 }
 
+fn folders_in(dir: &Path) -> Option<Vec<String>> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return trove_ops::browse::folders(dir) };
+    let folders = rd.filter_map(Result::ok).filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) || e.path().is_dir());
+    Some(folders.map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+}
+
 /// `dir`'s subfolders in natural order, the hidden ones left out unless `on` passes through one.
 fn subfolders(dir: &Path, on: &Path) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut names: Vec<String> = rd
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) || e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
+    let mut names: Vec<String> = folders_in(dir)
+        .unwrap_or_default()
+        .into_iter()
         .filter(|n| !n.starts_with('.') || on.starts_with(dir.join(n)))
         .collect();
     names.sort_by(|a, b| trove_fs::natural_cmp(a, b));
@@ -296,13 +300,8 @@ fn with_slash(p: &Path) -> String {
 
 /// The completed path for `prefix` among `dir`'s subfolders: exact case first, then any case.
 fn complete_in(dir: &Path, prefix: &str) -> Option<String> {
-    let names: Vec<String> = std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) || e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !n.starts_with('.') || prefix.starts_with('.'))
-        .collect();
+    let names: Vec<String> =
+        folders_in(dir)?.into_iter().filter(|n| !n.starts_with('.') || prefix.starts_with('.')).collect();
     let exact: Vec<&String> = names.iter().filter(|n| n.starts_with(prefix)).collect();
     let lower = prefix.to_lowercase();
     let matches =

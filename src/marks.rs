@@ -42,7 +42,7 @@ pub fn lookup(tab: &mut Tab, id: &EntryId, cx: &mut Context<Tab>) -> Option<Mark
     if !TAGS {
         return None;
     }
-    let path = tab.path_of(id)?;
+    let path = tab.path_of(id).filter(|p| !trove_ops::browse::is_inside(p))?;
     let shown = &mut tab.extras.marks;
     if let Some(marks) = shown.known.get(&path) {
         return (!marks.is_empty()).then(|| marks.clone());

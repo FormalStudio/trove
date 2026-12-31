@@ -65,6 +65,8 @@ pub enum ListError {
     PermissionDenied,
     NotADirectory,
     Io(String),
+    /// Why an archive could not be shown as a folder, in a sentence.
+    Archive(String),
 }
 
 impl ListError {
@@ -84,13 +86,40 @@ pub struct Listing {
     _cancel: CancelOnDrop,
 }
 
-pub fn list(dir: PathBuf, _opts: ListOptions) -> Listing {
+pub fn list(dir: PathBuf, opts: ListOptions) -> Listing {
+    list_with(dir, opts, |_, _| false)
+}
+
+/// Where a folder that is not one on disk puts its names.
+pub struct Sink<'a>(&'a Ctx);
+
+impl Sink<'_> {
+    /// False once the listing is dropped.
+    pub fn send(&self, event: ListEvent) -> bool {
+        self.0.send(event)
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.0.cancel.is_set()
+    }
+}
+
+/// Lists `dir`, by `first` on the listing's own thread if that knows it and says so with true.
+pub fn list_with(
+    dir: PathBuf,
+    _opts: ListOptions,
+    first: impl FnOnce(&Path, &Sink) -> bool + Send + 'static,
+) -> Listing {
     let (tx, rx) = flume::unbounded();
     let cancel = Arc::new(Cancel::new());
     let ctx = Ctx { tx, cancel: cancel.clone() };
     let spawned = std::thread::Builder::new().name("trove-list".into()).spawn({
         let ctx = ctx.clone();
-        move || run(&dir, &ctx)
+        move || {
+            if !first(&dir, &Sink(&ctx)) {
+                run(&dir, &ctx);
+            }
+        }
     });
     if let Err(e) = spawned {
         ctx.send(ListEvent::Error(ListError::Io(e.to_string())));

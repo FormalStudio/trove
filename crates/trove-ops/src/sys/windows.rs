@@ -4,13 +4,16 @@ use std::fs::{self, DirBuilder, File, FileType, Metadata, OpenOptions};
 use std::io;
 use std::os::windows::fs::{FileTypeExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
 use std::path::Path;
+use std::process::Command;
 use std::time::SystemTime;
 
 use windows_sys::Win32::Foundation::ERROR_NOT_SAME_DEVICE;
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle,
 };
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 /// The raw error a rename across volumes fails with.
 pub(crate) const CROSS_DEVICE: i32 = ERROR_NOT_SAME_DEVICE as i32;
@@ -144,9 +147,51 @@ pub(crate) fn exe_name(tool: &str) -> Cow<'_, str> {
     Cow::Owned(format!("{tool}.exe"))
 }
 
+/// A file name another program wrote as bytes: UTF-8, as Git and bsdtar write it here.
+pub(crate) fn os_name(bytes: &[u8]) -> OsString {
+    String::from_utf8_lossy(bytes).into_owned().into()
+}
+
+/// Keeps a program without a window from opening a console.
+pub(crate) fn no_console(cmd: &mut Command) {
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+/// The time a local (year, month, day, hour, minute, second) names.
+pub(crate) fn from_local_time(
+    (year, month, day, hour, minute, second): (i32, u32, u32, u32, u32, u32),
+) -> Option<SystemTime> {
+    let part = |n: u32| i8::try_from(n).ok();
+    let at = jiff::civil::DateTime::new(
+        i16::try_from(year).ok()?,
+        part(month)?,
+        part(day)?,
+        part(hour)?,
+        part(minute)?,
+        part(second.min(59))?,
+        0,
+    );
+    Some(at.ok()?.to_zoned(jiff::tz::TimeZone::system()).ok()?.timestamp().into())
+}
+
 /// Broken-down local time of `t`: (year, month, day, hour, minute, second).
 pub(crate) fn local_time(t: SystemTime) -> (i32, u32, u32, u32, u32, u32) {
     let ts = jiff::Timestamp::try_from(t).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
     let z = ts.to_zoned(jiff::tz::TimeZone::system());
     (i32::from(z.year()), z.month() as u32, z.day() as u32, z.hour() as u32, z.minute() as u32, z.second() as u32)
+}
+
+/// The mark the system keeps on a downloaded file, to ask before it runs.
+pub(crate) fn downloaded(path: &Path) -> Option<Vec<u8>> {
+    fs::read(zone_of(path)).ok()
+}
+
+pub(crate) fn mark_downloaded(path: &Path, mark: &[u8]) -> io::Result<()> {
+    fs::write(zone_of(path), mark)
+}
+
+fn zone_of(path: &Path) -> OsString {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    stream
 }

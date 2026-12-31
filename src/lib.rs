@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod app_chooser;
 pub mod app_menu;
+mod archives;
 pub mod arrange;
 pub mod batch_rename;
 mod columns;
@@ -13,6 +14,7 @@ mod details;
 pub mod drives;
 pub mod dropbox;
 pub mod du_cli;
+mod emblems;
 mod env;
 mod extras;
 // nd-allow(cfg-target-os): FileManager1 is a D-Bus service, and only Linux desktops have the bus.
@@ -22,6 +24,7 @@ mod fileops;
 pub mod filewatch;
 pub mod folder_views;
 mod format;
+pub mod git;
 // nd-allow(cfg-target-os): only the Linux preview draws a page itself.
 #[cfg(target_os = "linux")]
 mod html;
@@ -94,6 +97,7 @@ pub fn init(cx: &mut App) {
         app_menu::bind(cx);
         app_menu::set_menu_bar(cx, false, false);
         presses::init();
+        cx.on_quit(|_| archives::clear());
         cx.set_global(Bound);
     }
 }

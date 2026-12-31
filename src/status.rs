@@ -14,6 +14,9 @@ use crate::format;
 use crate::ops::{self, JobRow};
 use crate::tab::{Load, Tab};
 
+/// The most a branch's name takes of the line.
+const BRANCH_W: f32 = 240.;
+
 /// The selected folders, walked off the main thread for what they hold.
 struct Measured {
     folders: Vec<PathBuf>,
@@ -71,14 +74,21 @@ impl StatusBar {
         self.measured = Some(Measured { folders, bytes: None, stop });
         ops::background(
             cx.weak_entity(),
-            move || trove_ops::props::usage(&walk, &flag),
-            move |this: &mut Self, usage, cx| {
+            move || bytes_in(&walk, &flag),
+            move |this: &mut Self, bytes, cx| {
                 if let Some(m) = this.measured.as_mut().filter(|m| m.folders == key) {
-                    m.bytes = Some(usage.bytes);
+                    m.bytes = Some(bytes);
                     cx.notify();
                 }
             },
         );
+    }
+
+    /// The branch the tab's folder is on, in a Git repository.
+    pub fn branch(&self, cx: &App) -> Option<String> {
+        let tab = self.tab.as_ref()?.read(cx);
+        let dir = tab.location().dir().filter(|_| !tab.showing_results())?;
+        tab.extras.git.branch(dir).map(str::to_owned)
     }
 
     /// The line's words, for the view and for tests.
@@ -174,6 +184,7 @@ impl Render for StatusBar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &crate::theme::on_view(cx);
         let (left, right) = self.summary(cx);
+        let branch = self.branch(cx);
         let line = |s: String, id: SharedString| {
             text(s).id(id).text_size(theme.type_scale.footnote).text_color(theme.text.secondary).tabular_nums()
         };
@@ -243,6 +254,9 @@ impl Render for StatusBar {
                     .gap(theme.spacing.md)
                     .items_center()
                     .child(div().flex_1().min_w_0().child(line(left, "status-items".into()).truncate()))
+                    .children(
+                        branch.map(|b| div().max_w(px(BRANCH_W)).child(line(b, "status-branch".into()).truncate())),
+                    )
                     .child(line(right, "status-free".into()))
                     .children(size),
             )
@@ -250,4 +264,12 @@ impl Render for StatusBar {
                 let _ = dismiss.update(cx, |j, cx| j.dismiss_notice(&e.id, cx));
             }))
     }
+}
+
+/// What `folders` hold, all of them on disk or all in one archive.
+fn bytes_in(folders: &[PathBuf], stop: &AtomicBool) -> u64 {
+    if folders.iter().any(|f| trove_ops::browse::is_inside(f)) {
+        return folders.iter().filter_map(|f| trove_ops::browse::held(f)).map(|h| h.bytes).sum();
+    }
+    trove_ops::props::usage(folders, stop).bytes
 }

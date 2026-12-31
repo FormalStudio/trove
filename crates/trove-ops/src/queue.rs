@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::fsops::{self, Mode};
 use crate::job::{Ctx, Job, R, Stop, name_of};
 use crate::trash::{self, TrashConfig};
-use crate::{JobId, Op, OpEvent, Resolution, ResolutionChoice, archive, convert};
+use crate::{JobId, Op, OpEvent, Resolution, ResolutionChoice, archive, browse, convert};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -318,7 +318,13 @@ fn execute(ctx: &mut Ctx, job: &Job) -> R<()> {
             trash::trash_paths(ctx, std::slice::from_ref(trash))
         }
         Job::Op(op) => match op {
-            Op::Copy { sources, dest_dir } => fsops::transfer(ctx, Mode::Copy, &pair_up(sources, dest_dir)),
+            Op::Copy { sources, dest_dir } => {
+                let (entries, files): (Vec<_>, Vec<_>) = sources.iter().cloned().partition(|p| browse::is_entry(p));
+                if !entries.is_empty() {
+                    browse::take_out(ctx, &entries, dest_dir)?;
+                }
+                if files.is_empty() { Ok(()) } else { fsops::transfer(ctx, Mode::Copy, &pair_up(&files, dest_dir)) }
+            }
             Op::Move { sources, dest_dir } => fsops::transfer(ctx, Mode::Move, &pair_up(sources, dest_dir)),
             Op::Duplicate { paths } => {
                 let items: Vec<_> = paths

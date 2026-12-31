@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use nd::prelude::*;
-use trove_fs::EntryId;
 
 use crate::ops;
 use crate::tab::Tab;
@@ -139,21 +138,7 @@ pub fn arrived(tab: &mut Tab, dropbox: &Entity<Dropbox>, cx: &mut Context<Tab>) 
     let paths: Vec<PathBuf> =
         d.arrivals.iter().filter(|(n, _)| *n > tab.extras.dropbox_seen).map(|(_, p)| p.clone()).collect();
     tab.extras.dropbox_seen = d.seq;
-    tab.extras.columns.thumbnails_arrived(&paths, cx);
-    let ids: Vec<EntryId> = paths.iter().filter_map(|p| tab.id_of_path(p)).collect();
-    if !ids.is_empty() {
-        tab.bump_ids(&ids, cx);
-    }
-}
-
-/// The emblem a row or tile carries.
-pub fn emblem(status: Status, name: &str, theme: &Theme) -> Div {
-    let (mark, glyph, tint) = match status {
-        Status::Synced => ("synced", Icon::CircleCheck, theme.text.success),
-        Status::Syncing => ("syncing", Icon::RotateCw, theme.text.accent),
-        Status::Failed => ("failed", Icon::CircleX, theme.text.danger),
-    };
-    div().flex_none().child(div().id(format!("dropbox-{mark}-{name}")).child(icon(glyph, 12.).text_color(tint)))
+    tab.redraw_paths(&paths, cx);
 }
 
 impl Dropbox {

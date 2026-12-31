@@ -2,8 +2,10 @@ use std::borrow::Cow;
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, FileType, Metadata, OpenOptions};
 use std::io;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The raw error a rename across file systems fails with.
@@ -100,6 +102,33 @@ pub(crate) fn exe_name(tool: &str) -> Cow<'_, str> {
     Cow::Borrowed(tool)
 }
 
+/// A file name another program wrote as bytes.
+pub(crate) fn os_name(bytes: &[u8]) -> OsString {
+    OsString::from_vec(bytes.to_vec())
+}
+
+/// Only Windows opens a console for a program without a window.
+pub(crate) fn no_console(_: &mut Command) {}
+
+/// The time a local (year, month, day, hour, minute, second) names.
+pub(crate) fn from_local_time(
+    (year, month, day, hour, minute, second): (i32, u32, u32, u32, u32, u32),
+) -> Option<SystemTime> {
+    // SAFETY: tm is plain data and mktime reads and normalises it.
+    let secs = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        tm.tm_year = year - 1900;
+        tm.tm_mon = month as i32 - 1;
+        tm.tm_mday = day as i32;
+        tm.tm_hour = hour as i32;
+        tm.tm_min = minute as i32;
+        tm.tm_sec = second as i32;
+        tm.tm_isdst = -1;
+        libc::mktime(&mut tm)
+    };
+    UNIX_EPOCH.checked_add(std::time::Duration::from_secs(u64::try_from(secs).ok()?))
+}
+
 /// Broken-down local time of `t`: (year, month, day, hour, minute, second).
 pub(crate) fn local_time(t: SystemTime) -> (i32, u32, u32, u32, u32, u32) {
     let secs = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) as libc::time_t;
@@ -117,4 +146,48 @@ pub(crate) fn local_time(t: SystemTime) -> (i32, u32, u32, u32, u32, u32) {
         tm.tm_min as u32,
         tm.tm_sec as u32,
     )
+}
+
+/// The mark the system keeps on a downloaded file, to ask before it runs.
+#[cfg(target_os = "macos")]
+pub(crate) fn downloaded(path: &Path) -> Option<Vec<u8>> {
+    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+    let mut mark = vec![0u8; 1024];
+    // SAFETY: both strings are NUL-terminated and the buffer holds `mark.len()` writable bytes.
+    let n = unsafe {
+        libc::getxattr(
+            path.as_ptr(),
+            QUARANTINE.as_ptr(),
+            mark.as_mut_ptr().cast(),
+            mark.len(),
+            0,
+            libc::XATTR_NOFOLLOW,
+        )
+    };
+    mark.truncate(usize::try_from(n).ok()?);
+    Some(mark)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn mark_downloaded(path: &Path, mark: &[u8]) -> io::Result<()> {
+    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
+    // SAFETY: both strings are NUL-terminated and `mark` is `mark.len()` readable bytes.
+    let rc = unsafe {
+        libc::setxattr(path.as_ptr(), QUARANTINE.as_ptr(), mark.as_ptr().cast(), mark.len(), 0, libc::XATTR_NOFOLLOW)
+    };
+    if rc == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+#[cfg(target_os = "macos")]
+const QUARANTINE: &std::ffi::CStr = c"com.apple.quarantine";
+
+/// Linux has no mark that anything asks about.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn downloaded(_: &Path) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn mark_downloaded(_: &Path, _: &[u8]) -> io::Result<()> {
+    Ok(())
 }

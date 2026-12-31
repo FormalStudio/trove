@@ -97,7 +97,9 @@ pub fn loader(refresh: flume::Sender<()>) -> impl FnMut(&Path, &Key) -> Option<P
 
 fn load(path: &Path, key: &Key, artwork: &mut Artwork) -> Option<Picture> {
     let (size, scale) = (key.points, key.appearance.scale);
-    let Some(file) = nd::icons::file_icon(path, size, scale) else {
+    // What is in an archive is not on the disk to be asked about.
+    let on_disk = !trove_ops::browse::is_inside(path);
+    let Some(file) = on_disk.then(|| nd::icons::file_icon(path, size, scale)).flatten() else {
         return named(path, key.kind, size, scale).map(Picture::new);
     };
     artwork.watch_theme(&file.path, &key.appearance.theme);

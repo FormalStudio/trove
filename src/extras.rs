@@ -16,6 +16,7 @@ pub struct TabExtras {
     pub columns: Columns,
     pub marks: crate::marks::Shown,
     pub arrange: crate::arrange::Arrange,
+    pub git: crate::git::Folders,
     /// The last thumbnail arrival this tab bumped its tiles for.
     pub thumbs_seen: u64,
     /// The same for Dropbox states.
@@ -40,6 +41,7 @@ impl TabExtras {
             columns: Columns::new(cx),
             marks: Default::default(),
             arrange: Default::default(),
+            git: Default::default(),
             thumbs_seen: 0,
             dropbox_seen: 0,
             _dropbox: states,

@@ -393,7 +393,8 @@ pub fn before_refresh(tab: &mut Tab, cx: &mut Context<Tab>) {
         let saved = (tab.selected(), tab.cursor());
         tab.extras.results.saved = Some(saved);
     }
-    if query.chars().count() < MIN_CHARS {
+    let in_archive = tab.location().dir().is_some_and(|dir| trove_ops::browse::archive_of(dir).is_some());
+    if in_archive || query.chars().count() < MIN_CHARS {
         let r = &mut tab.extras.results;
         r.stop();
         r.shown = false;

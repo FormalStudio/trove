@@ -2,6 +2,7 @@
 
 mod archive;
 pub mod batch;
+pub mod browse;
 pub mod clipboard;
 pub mod convert;
 pub mod custom;
@@ -9,6 +10,7 @@ pub mod custom;
 #[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
 mod desktop;
 mod fsops;
+pub mod git;
 mod job;
 pub mod marks;
 mod names;

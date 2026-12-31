@@ -18,7 +18,7 @@ pub use entry::{
     Entry, EntryId, EntryKind, FileKind, IdMap, IdSet, Meta, SortKey, SortOrder, compare_entries, natural_cmp,
     natural_key, sort_entries,
 };
-pub use listing::{Change, ListError, ListEvent, ListOptions, Listing, list};
+pub use listing::{Change, ListError, ListEvent, ListOptions, Listing, Sink, list, list_with};
 pub use places::{
     Place, PlaceIcon, add_bookmark, bookmarks, file_uri, parse_templates_dir, recent, remove_bookmark, state_home,
     templates_dir, trash_dir, trash_files_dir, uri_path, user_dirs,

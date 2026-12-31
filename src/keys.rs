@@ -106,11 +106,19 @@ fn show_in_folder(tab: &mut crate::tab::Tab, window: &mut Window, cx: &mut Conte
     tab.reveal_in(&path, cx);
 }
 
-/// Opens a file in its default app, saying so when that fails.
+/// Opens a file in its default app, saying so when that fails. An archive opens as a folder.
 pub fn open_file(path: &Path, window: WindowId, cx: &mut App) {
-    if let Err(e) = trove_ops::open(&[path.to_path_buf()]) {
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let alert = Alert::new(format!("Could not open \u{201c}{name}\u{201d}")).message(e);
-        nd::chrome::alert(cx, window, alert, |_, _| {});
+    if trove_ops::browse::is_inside(path) {
+        crate::archives::open(path, window, cx);
+    } else if crate::archives::opens(path) {
+        crate::archives::enter(path, window, cx);
+    } else if let Err(why) = trove_ops::open(&[path.to_path_buf()]) {
+        could_not_open(path, why, window, cx);
     }
+}
+
+pub fn could_not_open(path: &Path, why: String, window: WindowId, cx: &mut App) {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let alert = Alert::new(format!("Could not open \u{201c}{name}\u{201d}")).message(why);
+    nd::chrome::alert(cx, window, alert, |_, _| {});
 }

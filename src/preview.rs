@@ -3,17 +3,19 @@
 //! folder starts no work at all; a newer selection makes every older answer stale. Quick Look has
 //! the same loader, and the columns view's last column is this pane.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use nd::prelude::*;
-use nd::preview::{Form, ItemIcon, Kind, Preview as View, kind_of};
+use nd::preview::{Content, Data, Event, Form, ItemIcon, Kind, Preview as View, kind_of};
 use nd::theme::Ground;
 use trove_fs::FileKind;
 use trove_preview::Info;
 
+use crate::archives::{self, Taken};
 use crate::filewatch::FileWatch;
 use crate::format::{self, Today};
 use crate::icons;
@@ -29,6 +31,7 @@ pub const DEBOUNCE: Duration = Duration::from_millis(60);
 pub enum Job {
     One {
         path: PathBuf,
+        is_dir: bool,
         /// Whether to find the default app's name too.
         app: bool,
         /// Whether to tell of changes to the file from here on.
@@ -44,6 +47,8 @@ pub enum Part {
     /// The default app's name, for Quick Look's "Open with".
     App(u64, Option<String>),
     Total(u64, u64),
+    /// The file of an archive's entry, or why there is none.
+    Taken(u64, Result<Taken, String>),
     /// The path could not be stat'd.
     Gone(u64),
     Watch(u64, FileWatch),
@@ -55,6 +60,7 @@ impl Part {
     fn generation(&self) -> u64 {
         match self {
             Part::Info(g, _)
+            | Part::Taken(g, _)
             | Part::App(g, _)
             | Part::Total(g, _)
             | Part::Watch(g, _)
@@ -67,14 +73,16 @@ impl Part {
 /// A debounced preview worker: only the newest request that rests for [`DEBOUNCE`] runs, each
 /// on a thread of its own, so a slow thumbnailer never holds up the next file.
 pub struct Loader {
-    tx: flume::Sender<(u64, Job)>,
+    tx: flume::Sender<(u64, Job, Arc<AtomicBool>)>,
     pub rx: flume::Receiver<Part>,
     generation: Arc<AtomicU64>,
+    /// Stops the newest request once another takes its place.
+    stop: RefCell<Arc<AtomicBool>>,
 }
 
 impl Loader {
     pub fn new() -> Self {
-        let (tx, jobs) = flume::unbounded::<(u64, Job)>();
+        let (tx, jobs) = flume::unbounded::<(u64, Job, Arc<AtomicBool>)>();
         let (out, rx) = flume::unbounded();
         let generation = Arc::new(AtomicU64::new(0));
         let current = generation.clone();
@@ -93,26 +101,33 @@ impl Loader {
                 let (out, current) = (out.clone(), current.clone());
                 let _ = std::thread::Builder::new()
                     .name("trove-preview".into())
-                    .spawn(move || run(job.0, job.1, &out, &current));
+                    .spawn(move || run(job.0, job.1, &job.2, &out, &current));
             }
         });
-        Self { tx, rx, generation }
+        Self { tx, rx, generation, stop: RefCell::default() }
     }
 
     /// Asks for `job`, making every earlier answer stale; returns its generation.
     pub fn request(&self, job: Job) -> u64 {
-        let g = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
-        let _ = self.tx.send((g, job));
+        let g = self.forget();
+        let _ = self.tx.send((g, job, self.stop.borrow().clone()));
         g
     }
 
     /// Makes every answer in flight stale without asking for anything.
     pub fn forget(&self) -> u64 {
+        self.stop.take().store(true, Ordering::Relaxed);
         self.generation.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     pub fn current(&self) -> u64 {
         self.generation.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Loader {
+    fn drop(&mut self) {
+        self.forget();
     }
 }
 
@@ -122,10 +137,13 @@ impl Default for Loader {
     }
 }
 
-fn run(g: u64, job: Job, out: &flume::Sender<Part>, current: &AtomicU64) {
+fn run(g: u64, job: Job, stop: &Arc<AtomicBool>, out: &flume::Sender<Part>, current: &AtomicU64) {
     let stale = || current.load(Ordering::Relaxed) != g;
     match job {
-        Job::One { path, app, watch } => {
+        Job::One { path, is_dir, app, .. } if trove_ops::browse::is_inside(&path) => {
+            entry(g, &path, is_dir, app, stop, out);
+        }
+        Job::One { path, app, watch, .. } => {
             // Before the file is read, so no change falls between the two.
             if watch {
                 let changes = out.clone();
@@ -150,6 +168,40 @@ fn run(g: u64, job: Job, out: &flume::Sender<Part>, current: &AtomicU64) {
                 paths.iter().filter_map(|p| std::fs::metadata(p).ok()).filter(|m| !m.is_dir()).map(|m| m.len()).sum();
             let _ = out.send(Part::Total(g, total));
         }
+    }
+}
+
+/// What there is to say of the entry of an archive at `path`: a folder's from the archive, a file's
+/// from the file itself, taken out.
+fn entry(g: u64, path: &Path, is_dir: bool, app: bool, stop: &Arc<AtomicBool>, out: &flume::Sender<Part>) {
+    let held = trove_ops::browse::held(path);
+    if let Some(held) = held.as_ref().filter(|h| h.meta.kind.is_dir()) {
+        let _ = out.send(Part::Total(g, held.bytes));
+        let items = held.meta.child_count.map(|n| n as usize);
+        let _ = out.send(Part::Info(g, Box::new(Info::in_archive(path, true, held.bytes, held.meta.modified, items))));
+        let _ = out.send(Part::App(g, None));
+        return;
+    }
+    // A folder of an archive whose names are not all in memory: taking it out would unpack all of it.
+    if is_dir {
+        let _ = out.send(Part::Info(g, Box::new(Info::in_archive(path, true, 0, None, None))));
+        let _ = out.send(Part::App(g, None));
+        return;
+    }
+    let taken = archives::take(path, stop);
+    if stop.load(Ordering::Relaxed) {
+        return;
+    }
+    let known = taken.as_ref().ok().and_then(|t| trove_preview::info_blocking(&t.file));
+    let (size, modified) = held.map_or((0, None), |h| (h.meta.size, h.meta.modified));
+    let mut info = Info::in_archive(path, false, size, modified, None);
+    if let Some(known) = known {
+        (info.size, info.dimensions, info.mime) = (known.size, known.dimensions, known.mime);
+    }
+    let _ = out.send(Part::Taken(g, taken));
+    let _ = out.send(Part::Info(g, Box::new(info)));
+    if app {
+        let _ = out.send(Part::App(g, None));
     }
 }
 
@@ -185,7 +237,8 @@ enum Subject {
         path: Option<PathBuf>,
     },
     One(Item),
-    Many(Vec<PathBuf>),
+    /// Several, and their bytes where the listing is all there is to ask: in an archive.
+    Many(Vec<PathBuf>, Option<u64>),
 }
 
 /// What loaded for the subject so far.
@@ -196,6 +249,8 @@ pub struct Loaded {
     /// The bytes of files picked together, or in a folder.
     pub total: Option<u64>,
     pub gone: bool,
+    /// The file an entry of an archive was taken out to, or why it could not be.
+    taken: Option<Result<Taken, String>>,
     /// The watch on the file, by the generation it reports as.
     watch: Option<(u64, FileWatch)>,
     /// The file changed, and its information is on the way again.
@@ -231,6 +286,7 @@ impl Loaded {
                 return false;
             }
             Part::Changed(_) => return false,
+            Part::Taken(_, taken) => self.taken = Some(taken),
             Part::App(_, a) => self.app = Some(a),
             Part::Total(_, t) => self.total = Some(t),
             Part::Gone(_) => self.gone = true,
@@ -263,6 +319,13 @@ pub fn selection(tab: &Tab) -> Vec<Item> {
         .collect()
 }
 
+/// The bytes of the files selected in an archive, from their rows. Folders count nothing.
+fn bytes_in_archive(tab: &Tab) -> Option<u64> {
+    trove_ops::browse::archive_of(tab.location().dir().filter(|_| !tab.showing_results())?)?;
+    let files = tab.selected().into_iter().filter_map(|id| tab.entry(&id)).filter(|e| !e.is_dir());
+    Some(files.filter_map(|e| e.meta.as_ref()).map(|m| m.size).sum())
+}
+
 // The pane.
 
 pub struct Preview {
@@ -290,13 +353,22 @@ impl Preview {
             true
         });
         let icons = crate::sysicons::get(cx).map(|icons| cx.observe(&icons, |_, _, cx| cx.notify()));
+        let me = cx.weak_entity();
+        let view = cx.new(|cx| View::new(Form::Pane, cx));
+        view.update(cx, |v, _| {
+            v.on_event(move |event, cx| {
+                if let Event::Retry(_) = event {
+                    let _ = me.update(cx, |this, cx| this.set_subject(this.subject.clone(), cx));
+                }
+            });
+        });
         Self {
             _icons: icons,
             tab: None,
             subject: None,
             loader,
             loaded: Loaded::default(),
-            view: cx.new(|cx| View::new(Form::Pane, cx)),
+            view,
             picture: None,
             ground,
             visible: true,
@@ -353,7 +425,7 @@ impl Preview {
         match self.subject.as_ref()? {
             Subject::Folder { title, .. } => Some(title.clone()),
             Subject::One(item) => Some(item.name.clone()),
-            Subject::Many(paths) => Some(format::items(paths.len())),
+            Subject::Many(paths, _) => Some(format::items(paths.len())),
         }
     }
 
@@ -380,7 +452,7 @@ impl Preview {
                     path: t.location().dir().map(PathBuf::from),
                 },
                 1 => Subject::One(items.remove(0)),
-                _ => Subject::Many(items.into_iter().map(|i| i.path).collect()),
+                _ => Subject::Many(items.into_iter().map(|i| i.path).collect(), bytes_in_archive(t)),
             }
         };
         if self.subject.as_ref() != Some(&subject) {
@@ -401,9 +473,18 @@ impl Preview {
         self.picture = None;
         match &subject {
             Some(Subject::One(item)) => {
-                self.loader.request(Job::One { path: item.path.clone(), app: false, watch: !item.is_dir });
+                self.loader.request(Job::One {
+                    path: item.path.clone(),
+                    is_dir: item.is_dir,
+                    app: false,
+                    watch: !item.is_dir,
+                });
             }
-            Some(Subject::Many(paths)) => {
+            Some(Subject::Many(_, Some(bytes))) => {
+                self.loader.forget();
+                self.loaded.total = Some(*bytes);
+            }
+            Some(Subject::Many(paths, None)) => {
                 self.loader.request(Job::Total(paths.clone()));
             }
             Some(Subject::Folder { .. }) | None => {
@@ -428,7 +509,7 @@ impl Preview {
         if let Some(Subject::One(item)) = &self.subject
             && self.loaded.changed(&parts)
         {
-            self.loader.request(Job::One { path: item.path.clone(), app: false, watch: false });
+            self.loader.request(Job::One { path: item.path.clone(), is_dir: item.is_dir, app: false, watch: false });
             self.view.update(cx, |v, cx| v.reload(cx));
         }
         let current = self.loader.current();
@@ -451,7 +532,7 @@ impl Preview {
         loop {
             let done = match &self.subject {
                 Some(Subject::One(_)) => self.loaded.is_known(),
-                Some(Subject::Many(_)) => self.loaded.total.is_some(),
+                Some(Subject::Many(..)) => self.loaded.total.is_some(),
                 _ => true,
             };
             if done {
@@ -503,7 +584,7 @@ impl Render for Preview {
                 }))
                 .child(title_text(title.clone()))
                 .child(quiet(format::items(*items), theme)),
-            Subject::Many(paths) => {
+            Subject::Many(paths, _) => {
                 let mut lines = vec![format::items(paths.len())];
                 if let Some(total) = self.loaded.total {
                     lines.push(format::size(total));
@@ -585,6 +666,14 @@ pub const PANE_MIN: f32 = 220.;
 pub fn view_item(item: &Item, loaded: &Loaded, picture: Option<ImageSource>) -> nd::preview::Item {
     let icon = picture.map_or_else(|| ItemIcon::Icon(icons::for_kind(item.kind)), ItemIcon::Picture);
     let mut out = nd::preview::Item::file(&item.path).icon(icon);
+    if trove_ops::browse::is_inside(&item.path) {
+        out.content = match &loaded.taken {
+            _ if item.is_dir => Content::Absent,
+            None => Content::Loading(None),
+            Some(Ok(taken)) => Content::Ready(Data::Path(taken.file.clone())),
+            Some(Err(why)) => Content::Failed(format!("{why}.").into()),
+        };
+    }
     if let Some((w, h)) = loaded.info.as_ref().and_then(|i| i.dimensions).filter(|(w, h)| *w > 0 && *h > 0) {
         out = out.pixels(w, h);
     }
@@ -646,6 +735,9 @@ pub fn info_rows(item: &Item, loaded: &Loaded, today: &Today) -> Vec<(&'static s
         if let Some(t) = info.modified {
             rows.push(("Modified", today.long(t)));
         }
+        if trove_ops::browse::is_inside(&item.path) {
+            return with_place(rows, item);
+        }
         rows.push(("Permissions", info.access.label().to_owned()));
         let owner = if info.group.is_empty() || info.group == info.owner {
             info.owner.clone()
@@ -657,9 +749,11 @@ pub fn info_rows(item: &Item, loaded: &Loaded, today: &Today) -> Vec<(&'static s
             rows.push(("Points to", target.display().to_string()));
         }
     }
-    if let Some(place) = &item.place {
-        rows.push(("Where", place.clone()));
-    }
+    with_place(rows, item)
+}
+
+fn with_place(mut rows: Vec<(&'static str, String)>, item: &Item) -> Vec<(&'static str, String)> {
+    rows.extend(item.place.clone().map(|place| ("Where", place)));
     rows
 }
 

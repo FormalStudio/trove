@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use nd::prelude::*;
-use trove_fs::{Entry, EntryId, FileKind, Volume};
+use trove_fs::{Entry, FileKind, Volume};
 use trove_preview::{Config, Engine, Made, ThumbSize, Thumbnails};
 
 use crate::pump::pump;
@@ -208,9 +208,10 @@ fn artwork(
     let long_side = art.0.max(art.1);
     let size = crate::zoom::thumb_size(long_side);
     let path = path?;
+    let on_disk = !trove_ops::browse::is_inside(&path);
     let network = crate::settings::get(cx).network_thumbnails;
     let thumbs = get(cx);
-    let thumb = thumbs.update(cx, |t, _| t.lookup(&path, e.file_kind, mtime, network, size));
+    let thumb = on_disk.then(|| thumbs.update(cx, |t, _| t.lookup(&path, e.file_kind, mtime, network, size))).flatten();
     let width = if thumb.is_some() { art.0 } else { art.1 };
     let system = crate::sysicons::icon(&path, e.is_dir(), e.file_kind, art.1, window, cx);
     let picture = match (thumb, system) {
@@ -260,11 +261,7 @@ pub fn row_art(picture: Option<crate::sysicons::Picture>, glyph: Icon, tint: Hsl
 pub fn arrived(tab: &mut Tab, thumbs: &Entity<Thumbs>, cx: &mut Context<Tab>) {
     let (paths, seq) = thumbs.read(cx).since(tab.extras.thumbs_seen);
     tab.extras.thumbs_seen = seq;
-    tab.extras.columns.thumbnails_arrived(&paths, cx);
-    let ids: Vec<EntryId> = paths.iter().filter_map(|p| tab.id_of_path(p)).collect();
-    if !ids.is_empty() {
-        tab.bump_ids(&ids, cx);
-    }
+    tab.redraw_paths(&paths, cx);
 }
 
 /// The thumbnail made for `path`, normal size first, if one was.

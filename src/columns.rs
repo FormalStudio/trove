@@ -114,6 +114,12 @@ impl Columns {
         self.level(dir).is_some()
     }
 
+    /// The folders whose names have all been listed.
+    pub(crate) fn listed(&self) -> Vec<PathBuf> {
+        let levels = self.levels.iter().chain(self.child.as_ref());
+        levels.filter(|l| l.load.is_listed()).map(|l| l.dir.to_path_buf()).collect()
+    }
+
     fn level(&self, dir: &Path) -> Option<&Level> {
         self.levels.iter().chain(self.child.as_ref()).find(|l| &*l.dir == dir)
     }
@@ -158,6 +164,12 @@ impl Columns {
         next
     }
 
+    /// The folder of the column that `rx` lists.
+    pub(crate) fn dir_of(&self, rx: &flume::Receiver<ListEvent>) -> Option<Arc<Path>> {
+        let mut levels = self.levels.iter().chain(&self.child);
+        levels.find(|l| l.listing.events.same_channel(rx)).map(|l| l.dir.clone())
+    }
+
     pub(crate) fn receive(
         &mut self,
         rx: &flume::Receiver<ListEvent>,
@@ -176,7 +188,7 @@ impl Columns {
 
     /// Redraws the rows of the columns above and below the tab's own whose thumbnail arrived;
     /// the tab's own column is the tab's listing, which redraws its own.
-    pub fn thumbnails_arrived(&mut self, paths: &[PathBuf], cx: &mut App) {
+    pub fn redraw_paths(&mut self, paths: &[PathBuf], cx: &mut App) {
         for path in paths {
             let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { continue };
             let id = id_of(name);
@@ -325,7 +337,7 @@ impl Level {
 /// One pump per directory, even when a click changes which column owns the keyboard.
 /// Match the channel rather than the path, since a reload replaces the watcher in place.
 pub(crate) fn watch(dir: PathBuf, show_hidden: bool, me: WeakEntity<Tab>) -> Listing {
-    let listing = trove_fs::list(dir, ListOptions { show_hidden });
+    let listing = trove_fs::list_with(dir, ListOptions { show_hidden }, trove_ops::browse::list);
     let rx = listing.events.clone();
     pump(rx.clone(), me, move |tab, batch, cx| tab.receive_listing(&rx, batch, cx));
     listing
@@ -396,6 +408,7 @@ fn sync(tab: &mut Tab, cx: &mut Context<Tab>) {
         }
         None => tab.extras.columns.child = None,
     }
+    tab.follow_git(cx);
 }
 
 /// Left and Right: out to the folder above, with this one selected, or into the folder under
@@ -420,7 +433,7 @@ pub fn step(tab: &mut Tab, by: isize, cx: &mut Context<Tab>) {
 fn row(
     e: &Entry,
     thumb: Option<crate::sysicons::Picture>,
-    state: Option<crate::dropbox::Status>,
+    emblems: crate::emblems::Emblems,
     size: RowSize,
     theme: &Theme,
 ) -> Div {
@@ -437,7 +450,7 @@ fn row(
                 .min_w_0()
                 .child(text(e.name.to_string()).truncate().when(e.hidden, |t| t.text_color(theme.text.secondary))),
         )
-        .children(state.map(|s| crate::dropbox::emblem(s, &e.name, theme)))
+        .children(emblems.line(&e.name, theme))
         .when(e.is_dir(), |r| r.child(icon(Icon::ChevronRight, 12.).text_color(theme.text.tertiary)))
 }
 
@@ -456,9 +469,8 @@ impl Tab {
         };
         let path = e.path_in(&dir);
         let thumb = crate::thumbs::for_entry(Some(path.clone()), &e, size.art, window, cx);
-        let mtime = e.meta.as_ref().and_then(|m| m.modified);
-        let state = crate::dropbox::status(Some(path.clone()), mtime, cx);
-        let r = row(&e, thumb, state, size, &crate::theme::on_view(cx));
+        let emblems = crate::emblems::of(self, Some(path.clone()), &e, cx);
+        let r = row(&e, thumb, emblems, size, &crate::theme::on_view(cx));
         if e.is_dir() {
             return r.into_any_element();
         }
@@ -478,10 +490,10 @@ impl Tab {
         }
         let size = self.row_size();
         let path = self.path_of(&id);
-        let state = self.dropbox_status(&id, cx);
+        let emblems = self.emblems(&id, cx);
         let Some(e) = self.entry(&id) else { return div().into_any_element() };
         let thumb = crate::thumbs::for_entry(path, e, size.art, window, cx);
-        let r = row(e, thumb, state, size, &crate::theme::on_view(cx))
+        let r = row(e, thumb, emblems, size, &crate::theme::on_view(cx))
             .id(crate::tab::row_id(&e.name))
             .when(self.is_cut(&id), |d| d.opacity(0.5));
         self.file_events(r, id, cx).into_any_element()
@@ -698,6 +710,7 @@ impl Tab {
         let show_hidden = self.show_hidden();
         let sort = self.sort();
         self.extras.columns.drain(show_hidden, sort, timeout, cx);
+        self.follow_git(cx);
         cx.notify();
     }
 

@@ -175,6 +175,12 @@ impl Ctx {
         }
     }
 
+    /// One that belongs to no job: nobody hears its progress or can be asked anything.
+    pub fn alone(cancel: Arc<AtomicBool>) -> Self {
+        let trash = TrashConfig { data_home: PathBuf::new(), uid: 0, mounts: Some(Vec::new()), native: false };
+        Self::new(JobId(0), flume::unbounded().0, flume::unbounded().1, cancel, Arc::new(trash))
+    }
+
     pub fn check_cancel(&self) -> R<()> {
         if self.cancel.load(Ordering::Relaxed) { Err(Stop::Cancelled) } else { Ok(()) }
     }

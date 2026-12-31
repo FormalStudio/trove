@@ -104,7 +104,9 @@ impl QuickLook {
             preview::selection(tab.read(cx)).into_iter().map(|i| PreviewItem { path: i.path, source: None }).collect();
         // On Linux `quick_look` takes only a list of files, and could not follow the selection.
         // Without a host nothing runs the system's panel.
-        let has_panel = nd::platform::target() == Target::MacOs && crate::pump::live();
+        // The system's panel reads files, and an archive's entries are none.
+        let entries = items.iter().any(|i| trove_ops::browse::is_inside(&i.path));
+        let has_panel = nd::platform::target() == Target::MacOs && crate::pump::live() && !entries;
         if items.is_empty() {
             return;
         }
@@ -191,7 +193,7 @@ impl QuickLook {
         self.loaded = Loaded::default();
         match &item {
             Some(i) => {
-                self.loader.request(Job::One { path: i.path.clone(), app: true, watch: !i.is_dir });
+                self.loader.request(Job::One { path: i.path.clone(), is_dir: i.is_dir, app: true, watch: !i.is_dir });
             }
             None => {
                 self.loader.forget();
@@ -213,10 +215,7 @@ impl QuickLook {
     #[cfg(target_os = "linux")]
     fn toggle_html(&mut self, id: &str, cx: &mut Context<Self>) {
         use crate::html::Mode;
-        let Some(item) = self
-            .item
-            .as_ref()
-            .filter(|i| !i.is_dir && crate::html::supports(&i.path) && i.path.to_string_lossy() == id)
+        let Some(item) = self.item.as_ref().filter(|i| !i.is_dir && renders(&i.path) && i.path.to_string_lossy() == id)
         else {
             return;
         };
@@ -261,6 +260,10 @@ impl QuickLook {
             Event::Action { action, .. } if action == OPEN => self.open_item(cx),
             #[cfg(target_os = "linux")]
             Event::Action { item, action } if action == crate::html::TOGGLE => self.toggle_html(item, cx),
+            Event::Retry(_) => {
+                let item = self.item.take();
+                self.load(item, cx);
+            }
             Event::Close => self.dismiss(cx),
             _ => {}
         }
@@ -338,15 +341,14 @@ impl QuickLook {
                 entry
             })
             .collect();
-        let app = self.loaded.app.clone().flatten().filter(|_| !item.is_dir);
+        let app = self.loaded.app.clone().flatten().filter(|_| !item.is_dir && !crate::archives::opens(&item.path));
         self.view.update(cx, |v, cx| {
             v.set_items(items, cx);
             v.show(&item.path.to_string_lossy(), cx);
             v.set_place(place, cx);
             let open = ItemAction::open(app.as_deref());
             #[cfg(target_os = "linux")]
-            if !item.is_dir && crate::html::supports(&item.path) && !matches!(self.html, crate::html::Mode::Unavailable)
-            {
+            if !item.is_dir && renders(&item.path) && !matches!(self.html, crate::html::Mode::Unavailable) {
                 v.set_actions([self.html.action(), open], cx);
                 return;
             }
@@ -358,7 +360,12 @@ impl QuickLook {
         if let Some(item) = &self.item
             && self.loaded.changed(&parts)
         {
-            self.loader.request(Job::One { path: item.path.clone(), app: self.loaded.app.is_none(), watch: false });
+            self.loader.request(Job::One {
+                path: item.path.clone(),
+                is_dir: item.is_dir,
+                app: self.loaded.app.is_none(),
+                watch: false,
+            });
             self.reset_render();
             self.refresh(cx);
             self.view.update(cx, |v, cx| v.reload(cx));
@@ -375,14 +382,15 @@ impl QuickLook {
         if self.loaded.info.is_some() || self.loaded.gone {
             self.present(cx);
         }
-        if self.walk.is_none() && self.loaded.info.as_ref().is_some_and(|i| i.is_dir) {
+        if self.walk.is_none() && self.loaded.info.as_ref().is_some_and(|i| i.is_dir) && self.loaded.total.is_none() {
             self.measure_folder(current, cx);
         }
         cx.notify();
     }
 
     fn measure_folder(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let Some(item) = &self.item else { return };
+        // A walk finds nothing in an archive, which gave the size if it is known.
+        let Some(item) = self.item.as_ref().filter(|i| !trove_ops::browse::is_inside(&i.path)) else { return };
         let path = item.path.clone();
         let stop = Arc::new(AtomicBool::new(false));
         self.walk = Some(stop.clone());
@@ -417,7 +425,8 @@ impl QuickLook {
 
     fn open_item(&mut self, cx: &mut Context<Self>) {
         let Some(item) = self.item.clone() else { return };
-        if !item.is_dir {
+        let archive = !item.is_dir && crate::archives::opens(&item.path);
+        if !item.is_dir && !archive {
             self.pause(cx);
             if let Some(window) = self.window_id(cx) {
                 crate::keys::open_file(&item.path, window, cx);
@@ -426,10 +435,19 @@ impl QuickLook {
         }
         let main = self.main_window(cx);
         self.close(cx);
-        if let Some(main) = main {
+        let Some(main) = main else { return };
+        if archive {
+            crate::archives::enter(&item.path, main, cx);
+        } else {
             cx.dispatch_action(main, &GoTo(item.path));
         }
     }
+}
+
+/// Whether the page at `path` can be drawn. One in an archive has no files beside it.
+#[cfg(target_os = "linux")]
+fn renders(path: &std::path::Path) -> bool {
+    crate::html::supports(path) && !trove_ops::browse::is_inside(path)
 }
 
 /// The places from the one before `at` to the one after it in a ring of `n`, each once.

@@ -23,6 +23,8 @@ pub struct Target {
     pub folders: usize,
     /// The one archive selected, for Extract here.
     pub archive: bool,
+    /// They are entries of an archive, which only opening and copying work on.
+    pub inside: bool,
     /// The listing is a trash.
     pub in_trash: bool,
     /// The listing is Recent, which has no folder to paste into.
@@ -39,9 +41,10 @@ pub struct Target {
 }
 
 impl Target {
-    /// Whether the menu lists apps to open the selection with: only files, and none in a trash.
+    /// Whether the menu lists apps to open the selection with: only files, and none in a trash
+    /// or an archive.
     pub fn opens_with(&self) -> bool {
-        self.folders == 0 && !self.paths.is_empty() && !self.in_trash
+        self.folders == 0 && !self.paths.is_empty() && !self.in_trash && !self.inside
     }
 }
 
@@ -112,7 +115,22 @@ pub fn files(menu: ContextMenu, t: &Target) -> ContextMenu {
             });
         }
     }
-    menu.separator().item_destructive("Move to Trash", Trash).separator().item("Properties\u{2026}", Properties)
+    menu = menu.separator().item_destructive("Move to Trash", Trash).separator().item("Properties\u{2026}", Properties);
+    if t.inside {
+        limit(&mut menu.items);
+    }
+    menu
+}
+
+/// Turns off what does nothing in an archive.
+fn limit(entries: &mut [MenuItem]) {
+    for entry in entries {
+        match entry {
+            MenuItem::Action { action, enabled, .. } => *enabled &= crate::archives::takes(action.as_any()),
+            MenuItem::Submenu(menu) => limit(&mut menu.items),
+            MenuItem::Buttons { .. } | MenuItem::Separator | MenuItem::Heading(_) | MenuItem::Role(_) => {}
+        }
+    }
 }
 
 /// `menu` acting on `items`, whatever is selected by the time one of its commands runs.
@@ -189,6 +207,10 @@ pub struct Here {
     pub columns: ColumnSet,
     pub in_trash: bool,
     pub recent: bool,
+    /// The folder is an archive or in one, where nothing can be put.
+    pub archive: bool,
+    /// The folder is an entry of an archive, not the archive itself.
+    pub inside: bool,
     /// What the folder's own commands act on in the menu of a column beside the active one, and
     /// `None` in the menu of the folder shown.
     pub column: Option<Items>,
@@ -203,7 +225,7 @@ pub fn folder(menu: ContextMenu, h: &Here, templates: Option<&[Node]>) -> Contex
     };
     let mut menu = menu;
     if !h.in_trash && !h.recent {
-        let folder = ContextMenu::default()
+        let mut folder = ContextMenu::default()
             .item("New folder", NewFolder)
             .item("New file", NewFile)
             .submenu(from_template(templates))
@@ -212,6 +234,9 @@ pub fn folder(menu: ContextMenu, h: &Here, templates: Option<&[Node]>) -> Contex
             .item("Open in terminal", OpenTerminal)
             .item("Disk usage", DiskUsage)
             .separator();
+        if h.archive {
+            limit(&mut folder.items);
+        }
         menu.items.extend(own(folder).items);
     }
     let key = |label: &'static str, k: SortKey| MenuItem::action(label, SortBy(k)).radio(h.sort.key == k);
@@ -257,7 +282,8 @@ pub fn folder(menu: ContextMenu, h: &Here, templates: Option<&[Node]>) -> Contex
     if h.recent {
         return menu;
     }
-    menu.items.extend(own(ContextMenu::default().separator().item("Properties\u{2026}", Properties)).items);
+    let properties = MenuItem::action("Properties\u{2026}", Properties).enabled(!h.inside);
+    menu.items.extend(own(ContextMenu::default().separator().entry(properties)).items);
     // Last, as the keyboard opens a menu on its first item.
     if h.in_trash { menu.separator().item_destructive("Empty Trash", EmptyTrash) } else { menu }
 }
@@ -292,9 +318,10 @@ fn template_item(node: &Node) -> MenuItem {
 /// `siblings` is `None` while they are still being read.
 pub fn crumb(menu: ContextMenu, path: &Path, siblings: Option<&[String]>) -> ContextMenu {
     let dir = path.to_path_buf();
+    let on_disk = trove_ops::browse::archive_of(path).is_none();
     let menu = menu
         .item("Open in new tab", OpenPlaceInNewTab(Location::Dir(dir.clone())))
-        .item("Open in terminal", OpenTerminalAt(dir.clone()))
+        .entry(MenuItem::action("Open in terminal", OpenTerminalAt(dir.clone())).enabled(on_disk))
         .item("Copy path", CopyPathOf(dir));
     if crate::trash::is_trash_files(path, &crate::env::get().trash) {
         return menu;
@@ -442,6 +469,8 @@ mod tests {
             recent: false,
             group: Default::default(),
             columns: Default::default(),
+            archive: false,
+            inside: false,
             column: Some(Items {
                 tab,
                 paths: Vec::new(),

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use nd::prelude::*;
 use trove_fs::SortKey;
-use trove_ops::Op;
+use trove_ops::{Op, browse};
 
 use crate::actions::*;
 use crate::location::Location;
@@ -168,6 +168,17 @@ fn run(r: &mut Root, action: &dyn Action, on: &Items, window: &mut Window, cx: &
     let paths = paths.clone();
     let some = !paths.is_empty();
     let action = action.as_any();
+    let shown = || tab.read(cx).location().dir().map(Path::to_path_buf);
+    let fixed = if some {
+        paths.iter().any(|p| browse::is_inside(p))
+    } else {
+        let archive =
+            |dir: PathBuf| browse::is_inside(&dir) || !action.is::<Properties>() && browse::archive_of(&dir).is_some();
+        folder.clone().or_else(shown).is_some_and(archive)
+    };
+    if fixed && !crate::archives::takes(action) {
+        return;
+    }
     if action.is::<Open>() {
         r.open_items(&tab, on, window, cx);
     } else if action.is::<OpenInNewTab>() {
@@ -296,6 +307,7 @@ fn run_on_paths(
 fn send_to(paths: Vec<PathBuf>, cut: bool, origin: Origin, cx: &mut App) {
     let Some(parent) = paths[0].parent() else { return };
     let (title, prompt) = if cut { ("Move to", "Move") } else { ("Copy to", "Copy") };
+    let parent = crate::archives::on_disk(parent);
     let dialog = OpenDialog::directory().title(title).prompt(prompt).starting_in(parent);
     nd::chrome::open_dialog(cx, origin.window, dialog, move |chosen, cx| {
         if let Some([dest]) = chosen.as_deref() {
@@ -335,7 +347,8 @@ fn origin(r: &Root, _cx: &App) -> Origin {
     Origin { window: r.window_id(), tab: Some(r.active_tab().downgrade()) }
 }
 
-/// The folder new items, pastes and archives go to: the tab's own, never Recent or a trash.
+/// The folder new items, pastes and archives go to: the tab's own, never Recent, a trash or an
+/// archive.
 fn here(r: &Root, cx: &App) -> Option<PathBuf> {
     folder_of(r.active_tab(), cx)
 }
@@ -345,7 +358,7 @@ fn folder_of(tab: &Entity<Tab>, cx: &App) -> Option<PathBuf> {
     if tab.is_trash() {
         return None;
     }
-    tab.location().dir().map(Path::to_path_buf)
+    tab.location().dir().filter(|dir| browse::archive_of(dir).is_none()).map(Path::to_path_buf)
 }
 
 /// Ctrl+V into the folder shown, Ctrl+Shift+V into the selected folder. A cut moves (and a
@@ -520,7 +533,10 @@ fn drop_onto(r: &mut Root, e: &DropOnto, cx: &mut Context<Root>) {
     let answer = ops::take_offer(cx, e.offer);
     let sources = e.paths.clone();
     let mut files = sources.iter().map(PathBuf::as_path);
-    if sources.iter().any(|s| dest.starts_with(s)) || crate::actions::trash_refuses(&mut files, &dest) {
+    if browse::archive_of(&dest).is_some()
+        || sources.iter().any(|s| dest.starts_with(s))
+        || crate::actions::trash_refuses(&mut files, &dest)
+    {
         return;
     }
     let o = origin(r, cx);
@@ -559,6 +575,7 @@ pub fn transfer(
     // An item leaves the Trash wherever it goes, as in Files.
     let trash = &crate::env::get().trash;
     let mode = match mode {
+        _ if sources.iter().any(|s| browse::is_inside(s)) => Transfer::Copy,
         Transfer::Auto if sources.iter().all(|s| trove_fs::is_trashed(s, trash)) => Transfer::Move,
         mode => mode,
     };

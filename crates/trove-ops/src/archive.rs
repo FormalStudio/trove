@@ -206,17 +206,23 @@ pub(crate) fn extract(ctx: &mut Ctx, archive: &Path, dest_dir: &Path) -> R<()> {
     if !fs::metadata(dest_dir).at(dest_dir)?.is_dir() {
         return fail(format!("{} is not a folder", name_of(dest_dir)));
     }
-    let staging = (0u32..)
-        .map(|n| dest_dir.join(format!(".{name}.trove-extract-{}-{n}", std::process::id())))
-        .find(|p| !exists(p))
-        .unwrap_or_else(|| dest_dir.join(".trove-extract"));
-    fs::create_dir(&staging).at(&staging)?;
+    let staging = staging(dest_dir, &name)?;
     let result = extract_into(ctx, archive, &name, &staging);
     let placed = result.and_then(|()| place_extracted(ctx, &staging, dest_dir, archive_stem(&name)));
     let _ = fs::remove_dir_all(&staging);
     placed?;
     ctx.progress(true);
     Ok(())
+}
+
+/// Makes the hidden folder in `dest_dir` that an archive called `name` is unpacked into first.
+pub(crate) fn staging(dest_dir: &Path, name: &str) -> R<PathBuf> {
+    let staging = (0u32..)
+        .map(|n| dest_dir.join(format!(".{name}.trove-extract-{}-{n}", std::process::id())))
+        .find(|p| !exists(p))
+        .unwrap_or_else(|| dest_dir.join(".trove-extract"));
+    fs::create_dir(&staging).at(&staging)?;
+    Ok(staging)
 }
 
 fn extract_into(ctx: &mut Ctx, archive: &Path, name: &str, staging: &Path) -> R<()> {
@@ -324,6 +330,9 @@ fn extract_zip(ctx: &mut Ctx, archive: &Path, staging: &Path) -> R<()> {
             if entry.is_symlink() {
                 let mut target = String::new();
                 entry.read_to_string(&mut target).at(&out)?;
+                if sys::share(Path::new(&target)).is_some() {
+                    return fail(format!("Unsafe path in archive: {}", name_of(&out)));
+                }
                 sys::symlink(Path::new(&target), &out).at(&out)?;
             } else {
                 let mut f = sys::no_follow(OpenOptions::new().write(true).create_new(true).unix_mode(0o600))
@@ -351,7 +360,7 @@ fn extract_zip(ctx: &mut Ctx, archive: &Path, staging: &Path) -> R<()> {
 
 /// Whether any part of `rel` under `staging` is a symlink an earlier entry made, which writing
 /// through would land outside staging.
-fn through_symlink(staging: &Path, rel: &Path) -> bool {
+pub(crate) fn through_symlink(staging: &Path, rel: &Path) -> bool {
     let mut at = staging.to_path_buf();
     rel.components().any(|c| {
         at.push(c);

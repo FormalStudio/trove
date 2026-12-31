@@ -55,6 +55,6 @@ What has been asked for and whether it shipped. Tick an item when it is on main 
 
 ## E. After A to D
 
-- [ ] Git status on files
-- [ ] Browse archives as folders
+- [x] Git status on files
+- [x] Browse archives as folders
 - [ ] Translations
