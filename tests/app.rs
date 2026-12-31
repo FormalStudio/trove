@@ -4,7 +4,6 @@
 //! on their real threads and each step drains them before reading.
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use nd::prelude::*;
@@ -16,15 +15,17 @@ use trove_fs::{SortKey, SortOrder};
 const ROOT_NAMES: &[&str] =
     &["Desktop", "Documents", "Downloads", "Logs", "Music", "Pictures", "Projects", "Videos", "Notes.md", "todo.txt"];
 
-/// The fixture this process runs on, in its own folder: `nd test` gives every test a process,
-/// and the fixture's settings and state files (Ctrl+H writes `show_hidden`) must not reach a
-/// test beside it.
-fn fixture() -> &'static PathBuf {
-    static FIXTURE: OnceLock<PathBuf> = OnceLock::new();
-    FIXTURE.get_or_init(|| {
+thread_local! {
+    static FIXTURE: PathBuf = {
         let dir = tempfile::Builder::new().prefix("trove-app").tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap().keep();
         trove::demo_root_in(&dir)
-    })
+    };
+}
+
+/// The fixture this test runs on, in its own folder: its settings and state files (Ctrl+H writes
+/// `show_hidden`) must not reach a test beside it.
+fn fixture() -> PathBuf {
+    FIXTURE.with(Clone::clone)
 }
 
 struct Harness {
@@ -34,7 +35,7 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
-        let home = fixture().clone();
+        let home = fixture();
         let mut cx = TestApp::new();
         let window = cx.open_window(Size { width: 1200., height: 800. }, |window, cx| {
             trove::init(cx);
@@ -99,7 +100,7 @@ impl Harness {
     }
 
     fn demo(rel: &str) -> PathBuf {
-        let root = fixture().clone();
+        let root = fixture();
         if rel.is_empty() { root } else { root.join(rel) }
     }
 
@@ -305,7 +306,7 @@ fn the_list_shown_has_the_keys() {
 /// until the list arrives; the list then takes them, and Down at launch moves through it.
 #[test]
 fn the_list_takes_the_keys_when_the_folder_answers() {
-    let home = fixture().clone();
+    let home = fixture();
     let mut cx = TestApp::new();
     let window = cx.open_window(Size { width: 1200., height: 800. }, |window, cx| {
         trove::init(cx);
@@ -906,7 +907,7 @@ fn preferences_reach_the_open_tabs_of_every_window() {
     let mut h = Harness::new();
     h.act(NewTab);
     let other = h.cx.open_window(Size { width: 900., height: 600. }, |window, cx| {
-        cx.new(|cx| Root::new(trove::Start::Path(fixture().clone()), window, cx))
+        cx.new(|cx| Root::new(trove::Start::Path(fixture()), window, cx))
     });
     let prefs = trove::app_menu::open_preferences(&mut h.cx).expect("Preferences opens");
     h.settle();

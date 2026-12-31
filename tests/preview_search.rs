@@ -6,23 +6,20 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use nd::components::PaneProps;
 use nd::prelude::gpui::Keystroke;
 use nd::prelude::*;
-use nd::test::{Size, TestApp, TextProps, by_test_id};
+use nd::test::{Size, TestApp, TextProps, by_test_id, click};
 use trove::actions::*;
-use trove::keys::{ColumnsView, FocusResults, QuickLook, ShowInFolder};
+use trove::keys::{ColumnsView, FocusResults, PausePreviews, QuickLook, ShowInFolder};
 use trove::{Location, Root, Scope, Tab, View};
 
 const WAIT: Duration = Duration::from_secs(5);
 
-/// The fixture's home, written once per process.
-fn home() -> &'static Path {
-    static HOME: OnceLock<PathBuf> = OnceLock::new();
-    HOME.get_or_init(|| {
+thread_local! {
+    static HOME: &'static Path = {
         let dir = tempfile::Builder::new().prefix("trove-ps").tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap().keep();
         let home = trove::demo_root_in(&dir);
         let look = home.join("look");
@@ -43,8 +40,13 @@ fn home() -> &'static Path {
         fs::write(look.join("sub/report-draft.md"), "# draft\n").unwrap();
         fs::write(look.join("sub/notes.md"), "notes\n").unwrap();
         fs::write(home.join("report-home.txt"), "home\n").unwrap();
-        home
-    })
+        Box::leak(home.into_boxed_path())
+    };
+}
+
+/// This test's own home.
+fn home() -> &'static Path {
+    HOME.with(|h| *h)
 }
 
 fn look() -> PathBuf {
@@ -284,6 +286,82 @@ fn a_film_plays_in_the_pane_and_the_column_and_only_when_asked() {
         let play = by_test_id(&mut h.cx, window, "nd-preview-play").expect("its controls");
         assert_eq!(play.name, "Play", "it waits to be asked");
     }
+}
+
+/// Whether the pane and the last column play.
+fn playing(h: &Harness) -> (bool, bool) {
+    let pane = h.preview().read(&h.cx).view().read(&h.cx).is_playing();
+    let tab = h.tab();
+    let column = tab.read(&h.cx).column_preview();
+    (pane, column.is_some_and(|p| p.read(&h.cx).view().read(&h.cx).is_playing()))
+}
+
+fn play(h: &mut Harness) {
+    let window = h.window.id();
+    click(&mut h.cx, window, "nd-preview-play");
+    h.settle();
+}
+
+#[test]
+fn quick_look_pauses_the_film_the_window_plays() {
+    let mut h = Harness::at(look());
+    for in_columns in [false, true] {
+        if in_columns {
+            h.act(ColumnsView);
+        } else {
+            h.act(TogglePreview);
+        }
+        h.select(&["film.mp4"]);
+        play(&mut h);
+        assert_eq!(playing(&h), (!in_columns, in_columns));
+        h.act(QuickLook);
+        assert_eq!(playing(&h), (false, false), "in columns: {in_columns}");
+        let panel = h.panel();
+        assert_eq!(by_test_id(&mut h.cx, panel, "nd-preview-play").unwrap().name, "Pause", "Quick Look plays it");
+        h.act(QuickLook);
+        assert_eq!(playing(&h), (false, false), "it stays paused after");
+    }
+}
+
+#[test]
+fn a_film_in_the_last_column_pauses_with_its_view_or_tab_out_of_sight() {
+    let mut h = Harness::at(look());
+    h.act(ColumnsView);
+    h.select(&["film.mp4"]);
+    play(&mut h);
+    let first = h.tab();
+    h.act(NewTab);
+    let column = first.read(&h.cx).column_preview().unwrap();
+    assert!(!column.read(&h.cx).view().read(&h.cx).is_playing(), "another tab");
+    h.act(PreviousTab);
+    play(&mut h);
+    assert_eq!(playing(&h), (false, true));
+    h.act(ListView);
+    assert_eq!(playing(&h), (false, false), "another view");
+}
+
+#[test]
+fn a_film_plays_on_when_a_tab_behind_it_closes() {
+    let mut h = Harness::at(look());
+    h.act(NewTab);
+    h.act(PreviousTab);
+    h.act(ColumnsView);
+    h.select(&["film.mp4"]);
+    play(&mut h);
+    let behind = h.root().read(&h.cx).tab_ids()[1];
+    h.act(CloseTabWithId(behind));
+    assert_eq!(playing(&h), (false, true));
+}
+
+#[test]
+fn opening_the_file_elsewhere_pauses_quick_look_too() {
+    let mut h = Harness::at(look());
+    h.select(&["film.mp4"]);
+    h.act(QuickLook);
+    let view = h.quicklook().read(&h.cx).view().clone();
+    assert!(view.read(&h.cx).is_playing());
+    h.act(PausePreviews);
+    assert!(!view.read(&h.cx).is_playing());
 }
 
 /// New window, as the window the keys are in opens it.

@@ -69,7 +69,9 @@ impl Env {
         let data_home = abs(var("XDG_DATA_HOME"), home.join(".local/share"));
         let mut data_dirs = split(var("XDG_DATA_DIRS"), &["/usr/local/share", "/usr/share"]);
         // Flatpak exports its launchers here whether or not XDG_DATA_DIRS lists them.
-        for exports in [data_home.join("flatpak/exports/share"), PathBuf::from("/var/lib/flatpak/exports/share")] {
+        let flatpak_user = abs(var("FLATPAK_USER_DIR"), data_home.join("flatpak"));
+        let flatpak_system = abs(var("FLATPAK_SYSTEM_DIR"), PathBuf::from("/var/lib/flatpak"));
+        for exports in [flatpak_user, flatpak_system].map(|dir| dir.join("exports/share")) {
             if !data_dirs.contains(&exports) {
                 data_dirs.push(exports);
             }

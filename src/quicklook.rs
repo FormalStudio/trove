@@ -36,6 +36,8 @@ pub struct QuickLook {
     html: crate::html::Mode,
     render_id: u64,
     view: Entity<View>,
+    /// This window opened the system's panel, which says nothing when it closes.
+    panel: bool,
     _icons: Option<Subscription>,
 }
 
@@ -68,6 +70,7 @@ impl QuickLook {
             html: Default::default(),
             render_id: 0,
             view,
+            panel: false,
             _icons: icons,
         }
     }
@@ -100,8 +103,13 @@ impl QuickLook {
         let items: Vec<PreviewItem> =
             preview::selection(tab.read(cx)).into_iter().map(|i| PreviewItem { path: i.path, source: None }).collect();
         // On Linux `quick_look` takes only a list of files, and could not follow the selection.
-        let has_panel = nd::platform::target() == Target::MacOs;
-        if items.is_empty() || has_panel && nd::system::quick_look(window.id(), items, 0, cx) {
+        // Without a host nothing runs the system's panel.
+        let has_panel = nd::platform::target() == Target::MacOs && crate::pump::live();
+        if items.is_empty() {
+            return;
+        }
+        if has_panel && nd::system::quick_look(window.id(), items, 0, cx) {
+            self.panel = true;
             return;
         }
         self.show(tab, cx);
@@ -145,7 +153,20 @@ impl QuickLook {
         }
     }
 
+    /// Pauses what plays, which keeps its place. The system's panel can only close.
+    pub(crate) fn pause(&mut self, cx: &mut App) {
+        self.close_panel();
+        self.view.update(cx, |v, cx| v.pause(cx));
+    }
+
+    fn close_panel(&mut self) {
+        if std::mem::take(&mut self.panel) {
+            nd::system::close_quick_look();
+        }
+    }
+
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.close_panel();
         if self.is_open() {
             self.dismiss(cx);
             self.view.update(cx, |v, cx| v.close(cx));
@@ -397,6 +418,7 @@ impl QuickLook {
     fn open_item(&mut self, cx: &mut Context<Self>) {
         let Some(item) = self.item.clone() else { return };
         if !item.is_dir {
+            self.pause(cx);
             if let Some(window) = self.window_id(cx) {
                 crate::keys::open_file(&item.path, window, cx);
             }

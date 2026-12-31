@@ -466,7 +466,7 @@ fn clicking_between_columns_keeps_each_folders_list_and_scroll_anchor() {
     let mut h = Harness::with(|home| {
         for n in 0..80 {
             fs::create_dir_all(home.join(format!("Library/Album {n}"))).unwrap();
-            fs::create_dir_all(home.join(format!("Library/Album 30/Photo {n}"))).unwrap();
+            fs::create_dir_all(home.join(format!("Library/Album 20/Photo {n}"))).unwrap();
         }
     });
     h.go("Library");
@@ -488,25 +488,26 @@ fn clicking_between_columns_keeps_each_folders_list_and_scroll_anchor() {
         assert_eq!(core.scroll_top(), offset);
     };
     let library = list(&mut h, "files-columns");
-    scroll(&library, 1100.);
-    click(&mut h, "files-columns", 30);
+    // Row 20 is on screen at these offsets with rows of 28 (macOS) and of 44 (Linux).
+    scroll(&library, 450.);
+    click(&mut h, "files-columns", 20);
     h.settle();
     let album = list(&mut h, "column-next");
-    scroll(&album, 660.);
+    scroll(&album, 500.);
     click(&mut h, "column-next", 20);
     assert_eq!(h.tab().read(&h.cx).selected_names(), ["Photo 20"], "selection is ready on the click frame");
     assert_eq!(list(&mut h, "files-columns"), album);
     assert_eq!(list(&mut h, "column-1"), library);
     h.settle();
-    assert_eq!(h.tab().read(&h.cx).column_view().child(), Some(h.home.join("Library/Album 30/Photo 20")));
-    assert_eq!(library.0.borrow().scroll_top(), 1100.);
-    assert_eq!(album.0.borrow().scroll_top(), 660.);
-    click(&mut h, "column-1", 30);
+    assert_eq!(h.tab().read(&h.cx).column_view().child(), Some(h.home.join("Library/Album 20/Photo 20")));
+    assert_eq!(library.0.borrow().scroll_top(), 450.);
+    assert_eq!(album.0.borrow().scroll_top(), 500.);
+    click(&mut h, "column-1", 20);
     h.settle();
     assert_eq!(list(&mut h, "files-columns"), library);
     assert_eq!(list(&mut h, "column-next"), album);
-    assert_eq!(album.0.borrow().scroll_top(), 660.);
-    assert_eq!(library.0.borrow().scroll_top(), 1100.);
+    assert_eq!(album.0.borrow().scroll_top(), 500.);
+    assert_eq!(library.0.borrow().scroll_top(), 450.);
 }
 
 #[test]

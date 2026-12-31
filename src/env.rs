@@ -2,6 +2,7 @@
 //! the demo fixture's, so tests and screenshots see the same window on every machine. Chosen
 //! once at startup; everything here reads small config files only.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -27,13 +28,22 @@ pub struct Env {
 
 static ENV: OnceLock<Env> = OnceLock::new();
 
-pub fn get() -> &'static Env {
-    ENV.get_or_init(system)
+thread_local! {
+    /// The UI thread's own demo. `cargo test` runs a UI thread per test, each on its fixture.
+    static DEMO: Cell<Option<&'static Env>> = const { Cell::new(None) };
 }
 
-/// Uses the demo fixture rooted at `root` for the rest of the process. Returns false when the
-/// environment was already chosen.
+/// The environment of the UI thread that asks. Another thread takes it along from there.
+pub fn get() -> &'static Env {
+    DEMO.get().unwrap_or_else(|| ENV.get_or_init(system))
+}
+
+/// Uses the demo fixture rooted at `root` for the rest of this thread. Returns false when it
+/// already runs on one.
 pub fn use_demo(root: &Path) -> bool {
+    if DEMO.get().is_some() {
+        return false;
+    }
     let at = |p: &str| root.join(p);
     let place = |label: &str, icon| Place { label: label.to_owned(), path: at(label), icon };
     let mut places = vec![Place { label: "Home".into(), path: root.to_path_buf(), icon: PlaceIcon::Home }];
@@ -58,7 +68,8 @@ pub fn use_demo(root: &Path) -> bool {
         volumes: Some(crate::demo::volumes(root)),
         demo: true,
     };
-    ENV.set(env).is_ok()
+    DEMO.set(Some(Box::leak(Box::new(env))));
+    true
 }
 
 fn system() -> Env {
@@ -75,11 +86,13 @@ fn system() -> Env {
     }
 }
 
-/// Recent's paths, newest first. Reads `recently-used.xbel`, so call it off the main thread.
-pub fn recent(limit: usize) -> Vec<PathBuf> {
-    match &get().recent {
-        Some(fixed) => fixed.iter().take(limit).cloned().collect(),
-        None => trove_fs::recent(limit),
+impl Env {
+    /// Recent's paths, newest first. Reads `recently-used.xbel`, so call it off the main thread.
+    pub fn recent(&self, limit: usize) -> Vec<PathBuf> {
+        match &self.recent {
+            Some(fixed) => fixed.iter().take(limit).cloned().collect(),
+            None => trove_fs::recent(limit),
+        }
     }
 }
 

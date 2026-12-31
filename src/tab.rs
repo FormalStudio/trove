@@ -792,6 +792,8 @@ impl Tab {
             return;
         }
         let selected = self.selected();
+        // The last column goes with the view, and what it plays would be heard on.
+        self.pause_preview(cx);
         self.view = view;
         self.sync_view(cx);
         self.list_state_mut().set_selected(selected.clone(), cx);
@@ -799,6 +801,18 @@ impl Tab {
             self.list_state_mut().jump_to(first, Align::Center, px(0.), cx);
         }
         cx.notify();
+    }
+
+    /// The columns view's last column, once a file has shown there, for tests.
+    pub fn column_preview(&self) -> Option<Entity<crate::preview::Preview>> {
+        self.extras.columns.preview().cloned()
+    }
+
+    /// Pauses what the columns view's last column plays.
+    pub fn pause_preview(&self, cx: &mut Context<Self>) {
+        if let Some(preview) = self.column_preview() {
+            preview.update(cx, |p, cx| p.pause(cx));
+        }
     }
 
     /// Lists for a pick: the files `shown` passes, one row selectable unless it allows many.
@@ -1456,8 +1470,10 @@ fn child_of(child: &Location, parent: &Location) -> Option<EntryId> {
 /// main thread, and files that have gone since are left out.
 fn recent_entries() -> flume::Receiver<Vec<(PathBuf, Entry)>> {
     let (tx, rx) = flume::bounded(1);
+    let env = crate::env::get();
     let _ = std::thread::Builder::new().name("trove-recent".into()).spawn(move || {
-        let found = crate::env::recent(200)
+        let found = env
+            .recent(200)
             .into_iter()
             .filter_map(|path| {
                 let md = std::fs::metadata(&path).ok()?;
@@ -1808,8 +1824,11 @@ impl Tab {
     }
 
     /// Whether this is the tab its window shows.
-    pub fn set_front(&mut self, front: bool) {
+    pub fn set_front(&mut self, front: bool, cx: &mut Context<Self>) {
         self.front = front;
+        if !front {
+            self.pause_preview(cx);
+        }
     }
 
     /// What the folder's menu shows, or that of the column of `column`. The first clears the
@@ -2123,9 +2142,14 @@ impl Tab {
         let path = &item.path;
         if item.is_folder {
             self.navigate(Location::Dir(path.clone()), window, cx);
-        } else if self.pick.is_some() {
+            return;
+        }
+        if self.pick.is_some() {
             cx.dispatch_action(window.id(), &crate::picker::PickAccept);
-        } else if let Err(e) = nd::system::open_path(path) {
+            return;
+        }
+        cx.dispatch_action(window.id(), &crate::keys::PausePreviews);
+        if let Err(e) = nd::system::open_path(path) {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let alert = Alert::new(format!("Could not open \u{201c}{name}\u{201d}")).message(e.to_string());
             window.alert(cx, alert, |_, _| {});

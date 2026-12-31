@@ -12,7 +12,7 @@ use crate::root::Root;
 use crate::tab::View;
 use crate::zoom::Zoom;
 
-actions!(trove, [QuickLook, ColumnsView, ShowInFolder, FocusResults, ZoomIn, ZoomOut, ZoomReset]);
+actions!(trove, [QuickLook, PausePreviews, ColumnsView, ShowInFolder, FocusResults, ZoomIn, ZoomOut, ZoomReset]);
 
 /// The listing while it shows search results.
 pub const RESULTS: &str = "Results";
@@ -41,10 +41,9 @@ pub fn bind(cx: &mut App) {
 /// The window's handlers for these commands.
 pub fn on_root(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
     root.on_action(cx.listener(|this, _: &QuickLook, window, cx| {
-        let tab = this.active_tab().clone();
-        let ql = this.quicklook().clone();
-        ql.update(cx, |q, cx| q.toggle(&tab, window, cx));
+        this.toggle_quicklook(window, cx);
     }))
+    .on_action(cx.listener(|this, _: &PausePreviews, _, cx| this.pause_previews(cx)))
     .on_action(cx.listener(|this, _: &ColumnsView, _, cx| {
         this.active_tab().clone().update(cx, |t, cx| t.set_view(View::Columns, cx));
     }))

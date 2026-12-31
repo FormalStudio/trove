@@ -374,7 +374,7 @@ impl Root {
         self.active = index.min(self.tabs.len() - 1);
         let tab = self.active_tab().clone();
         for (_, t) in &self.tabs {
-            t.update(cx, |t, cx| t.set_front(cx.entity_id() == tab.entity_id()));
+            t.update(cx, |t, cx| t.set_front(cx.entity_id() == tab.entity_id(), cx));
         }
         self.status.update(cx, |s, cx| s.set_tab(&tab, cx));
         self.preview.update(cx, |p, cx| p.set_tab(&tab, cx));
@@ -387,6 +387,26 @@ impl Root {
         self.save_session(cx);
         self.focus_files(window, cx);
         cx.notify();
+    }
+
+    /// Quick Look plays its file from the start, so the window's own preview of it stops first.
+    pub(crate) fn toggle_quicklook(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pause_own_previews(cx);
+        let tab = self.active_tab().clone();
+        self.quicklook.update(cx, |q, cx| q.toggle(&tab, window, cx));
+    }
+
+    /// Pauses what the pane, any tab's last column or Quick Look plays.
+    pub(crate) fn pause_previews(&mut self, cx: &mut Context<Self>) {
+        self.quicklook.update(cx, |q, cx| q.pause(cx));
+        self.pause_own_previews(cx);
+    }
+
+    fn pause_own_previews(&self, cx: &mut Context<Self>) {
+        self.preview.update(cx, |p, cx| p.pause(cx));
+        for (_, tab) in &self.tabs {
+            tab.update(cx, |t, cx| t.pause_preview(cx));
+        }
     }
 
     /// Keys go to the list the active tab shows.
@@ -900,8 +920,7 @@ impl Root {
         .on_action(cx.listener(|this, _: &GridView, _, cx| this.with_tab(cx, |t, cx| t.set_view(View::Grid, cx))))
         .on_action(cx.listener(|this, _: &TogglePreview, window, cx| {
             if !this.preview_fits(this.beside_sidebar_w(), cx) {
-                let tab = this.active_tab().clone();
-                this.quicklook.update(cx, |q, cx| q.toggle(&tab, window, cx));
+                this.toggle_quicklook(window, cx);
                 return;
             }
             let on = !this.shows_preview(cx);

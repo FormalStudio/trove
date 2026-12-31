@@ -306,6 +306,9 @@ impl Preview {
     }
 
     pub fn set_tab(&mut self, tab: &Entity<Tab>, cx: &mut Context<Self>) {
+        if self.tab.as_ref().and_then(|t| t.upgrade()).is_none_or(|t| t.entity_id() != tab.entity_id()) {
+            self.pause(cx);
+        }
         self._watch = Some(cx.observe(tab, |this, tab, cx| this.follow(&tab, cx)));
         self.tab = Some(tab.downgrade());
         self.subject = None;
@@ -338,6 +341,11 @@ impl Preview {
             self.subject = None;
             self.follow(&tab, cx);
         }
+    }
+
+    /// Pauses what plays, which keeps its place.
+    pub fn pause(&self, cx: &mut App) {
+        self.view.update(cx, |v, cx| v.pause(cx));
     }
 
     /// The title it shows, for tests.

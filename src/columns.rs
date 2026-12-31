@@ -99,6 +99,11 @@ impl Columns {
         was != (on, room)
     }
 
+    /// The preview in the last column, once a file has shown there.
+    pub(crate) fn preview(&self) -> Option<&Entity<Preview>> {
+        self.preview.as_ref()
+    }
+
     /// The names a column shows, for tests: the column of `dir`.
     pub fn names_in(&self, dir: &Path) -> Vec<String> {
         self.level(dir).map(|l| l.entries.iter().map(|e| e.name.to_string()).collect()).unwrap_or_default()

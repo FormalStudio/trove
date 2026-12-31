@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use nd::prelude::*;
@@ -35,18 +35,13 @@ fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "trove".to_owned())
 }
 
-/// The engine every preview and thumbnail goes through.
-pub fn engine() -> Arc<Engine> {
-    static ENGINE: OnceLock<Arc<Engine>> = OnceLock::new();
-    ENGINE
-        .get_or_init(|| {
-            let mut config = Config::from_env();
-            if let Some(root) = cache_root() {
-                config.thumbnails_dir = root.join("thumbnails");
-            }
-            Engine::new(config)
-        })
-        .clone()
+/// An engine over the environment's cache. [`Thumbs`] keeps the one every thumbnail goes through.
+fn engine() -> Arc<Engine> {
+    let mut config = Config::from_env();
+    if let Some(root) = cache_root() {
+        config.thumbnails_dir = root.join("thumbnails");
+    }
+    Engine::new(config)
 }
 
 /// Kinds a thumbnailer can draw; the rest keep their icon without asking.

@@ -2,7 +2,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 //! Tier 1: "Open with" on the menu the platform is asked for, against desktop files of the
-//! fixture's own. One test, since it points this process's `XDG_*` at them.
+//! fixture's own. One test, since it points this process's `XDG_*` and `FLATPAK_*` at them.
 
 use std::cell::RefCell;
 use std::fs;
@@ -74,7 +74,7 @@ fn the_first_menu_on_a_file_lists_its_apps() {
     // SAFETY: the only test of this process, and nothing it started reads the environment yet.
     unsafe {
         std::env::set_var("XDG_DATA_DIRS", dir.path().join("share"));
-        for unset in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS"] {
+        for unset in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "FLATPAK_USER_DIR", "FLATPAK_SYSTEM_DIR"] {
             std::env::set_var(unset, dir.path().join("missing"));
         }
     }

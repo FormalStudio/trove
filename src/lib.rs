@@ -16,6 +16,9 @@ pub mod file_manager;
 mod fileops;
 pub mod filewatch;
 mod format;
+// nd-allow(cfg-target-os): only the Linux preview draws a page itself.
+#[cfg(target_os = "linux")]
+mod html;
 mod icons;
 pub mod keys;
 mod location;
@@ -30,8 +33,6 @@ mod presses;
 mod preview;
 pub mod properties;
 mod pump;
-#[cfg(target_os = "linux")]
-mod html;
 mod quicklook;
 mod results;
 mod root;

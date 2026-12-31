@@ -338,6 +338,7 @@ fn empty_trash(r: &mut Root, cx: &mut Context<Root>) {
 
 fn open_with(r: &mut Root, id: &str, paths: Vec<PathBuf>, cx: &mut Context<Root>) {
     let Some(app) = paths.first().and_then(|p| ops::app_by_id(p, id)) else { return };
+    r.pause_previews(cx);
     let window = r.window_id();
     ops::background(
         cx.weak_entity(),
