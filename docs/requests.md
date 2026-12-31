@@ -4,7 +4,7 @@ What has been asked for and whether it shipped. Tick an item when it is on main 
 
 ## Playback
 
-- [ ] Quick Look, a tab switch, leaving columns and opening in another app pause the video that plays
+- [x] Quick Look, a tab switch, leaving columns and opening in another app pause the video that plays
 
 ## Rules for every feature below
 
