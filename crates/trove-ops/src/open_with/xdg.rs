@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use trove_i18n::tr;
 
 pub(super) use super::spawn::launch_app;
 use super::spawn::{Launcher, spawn_detached};
@@ -95,7 +96,7 @@ fn fallback_open(env: &Env, files: &[PathBuf], launch: Launcher<'_>) -> Result<(
     } else {
         let name =
             files.first().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        return Err(format!("No app found to open \"{name}\" and neither xdg-open nor gio is installed"));
+        return Err(tr!("No app found to open \"{name}\" and neither xdg-open nor gio is installed", name = name));
     };
     for file in files {
         let mut argv: Vec<OsString> = base.iter().map(OsString::from).collect();

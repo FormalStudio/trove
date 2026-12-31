@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use trove_i18n::tr;
 
 use regex::Regex;
 
@@ -37,11 +38,11 @@ pub enum Problem {
 impl Problem {
     pub fn message(self) -> &'static str {
         match self {
-            Problem::Empty => "The name is empty",
-            Problem::Slash => "Names can\u{2019}t contain \u{201c}/\u{201d}",
-            Problem::Dots => "Not a valid name",
-            Problem::Taken => "Already exists",
-            Problem::Twice => "Two items get this name",
+            Problem::Empty => tr!("The name is empty"),
+            Problem::Slash => tr!("Names can\u{2019}t contain \u{201c}/\u{201d}"),
+            Problem::Dots => tr!("Not a valid name"),
+            Problem::Taken => tr!("Already exists"),
+            Problem::Twice => tr!("Two items get this name"),
         }
     }
 }

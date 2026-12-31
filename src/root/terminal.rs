@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::sync::Arc;
+use trove_i18n::tr;
 
 use nd::terminal::{Command, Exited, SessionOptions, TerminalSession, terminal};
 use tempfile::{NamedTempFile, TempDir};
@@ -89,7 +90,7 @@ impl Root {
                     Err(error) => {
                         this.terminal = None;
                         this.sync_pane_menu(cx);
-                        crate::ops::notify(cx, this.window, format!("Could not open the terminal: {error}"));
+                        crate::ops::notify(cx, this.window, tr!("Could not open the terminal: {error}", error = error));
                     }
                 }
                 cx.notify();
@@ -128,7 +129,9 @@ impl Root {
                     }
                 }
                 Ok(false) => {}
-                Err(error) => crate::ops::notify(cx, this.window, format!("Could not follow the folder: {error}")),
+                Err(error) => {
+                    crate::ops::notify(cx, this.window, tr!("Could not follow the folder: {error}", error = error))
+                }
             },
         );
     }
@@ -141,9 +144,9 @@ impl Root {
             .items_center()
             .h(theme.control.regular)
             .px(theme.spacing.sm)
-            .child(text("Terminal").text_size(theme.type_scale.footnote).text_color(theme.text.secondary))
+            .child(text(tr!("Terminal")).text_size(theme.type_scale.footnote).text_color(theme.text.secondary))
             .child(div().flex_1())
-            .child(icon_button("close-terminal", Icon::X).tooltip("Close terminal").dispatch(ToggleTerminal));
+            .child(icon_button("close-terminal", Icon::X).tooltip(tr!("Close terminal")).dispatch(ToggleTerminal));
         let content = panel.session.as_ref().map(|session| {
             terminal(SHELL, session).size_full().on_focus_changed(cx.listener(|_, _, _, cx| cx.notify())).on_exit(
                 cx.listener(move |this, _: &Exited, window, cx| {
@@ -155,7 +158,7 @@ impl Root {
         });
         split("terminal-panel", nd::chrome::panes::Axis::Vertical)
             .size_full()
-            .label("Terminal panel")
+            .label(tr!("Terminal panel"))
             .ratio(panel.ratio)
             .first_pane(split_pane().min_size(px(140.)).child(files))
             .second_pane(split_pane().min_size(px(96.)).child(header).child(div().flex_1().min_h_0().children(content)))

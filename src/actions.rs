@@ -2,14 +2,15 @@
 //! keys follow the Keys table in `docs/design.md`.
 
 use std::path::{Path, PathBuf};
+use trove_i18n::{tr, tr_mark};
 
 use nd::prelude::*;
 use trove_fs::{TrashPlace, trash_place};
 
 pub use crate::fileops::Transfer;
 
-pub const COPY_OTHER: &str = "Copy to Other Pane";
-pub const MOVE_OTHER: &str = "Move to Other Pane";
+pub const COPY_OTHER: &str = tr_mark!("Copy to Other Pane");
+pub const MOVE_OTHER: &str = tr_mark!("Move to Other Pane");
 
 actions!(
     trove,
@@ -221,7 +222,7 @@ impl DropOnto {
     /// window shows by then.
     pub fn send(files: &DropFiles, modifiers: KeyModifiers, dest: PathBuf, window: &mut Window, cx: &mut App) {
         files.if_lost(|window, cx| {
-            crate::ops::notify(cx, window.id(), "The other app did not say which files were dropped".to_owned());
+            crate::ops::notify(cx, window.id(), tr!("The other app did not say which files were dropped").to_owned());
         });
         files.then(window, cx, move |item, answer, window, cx| {
             crate::ops::notify_left_out(cx, window.id(), item.left_out);

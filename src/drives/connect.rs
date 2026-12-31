@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 use std::time::Duration;
+use trove_i18n::tr;
 
 use nd::core::WindowId;
 use nd::prelude::*;
@@ -83,7 +84,7 @@ pub struct ConnectSheet {
 pub fn open(cx: &mut App, parent: WindowId, to: Option<Address>) -> WindowHandle<ConnectSheet> {
     super::shared(cx).update(cx, |d, cx| d.refresh_machines(cx));
     let options = WindowOptions::main("main.connect")
-        .title("Connect to Server")
+        .title(tr!("Connect to Server"))
         .kind(WindowKind::Sheet { parent })
         .size(size(px(460.), px(420.)));
     let sheet = cx.open_window(options, move |window, cx| {
@@ -279,8 +280,8 @@ impl ConnectSheet {
             .gap(theme.spacing.sm)
             .child(
                 text_field(ADDRESS)
-                    .label("Server address")
-                    .placeholder("sftp://user@host or smb://host/share")
+                    .label(tr!("Server address"))
+                    .placeholder(tr!("sftp://user@host or smb://host/share"))
                     .text(self.address.shown())
                     .w_full()
                     .on_change(move |e: &TextChanged, _, cx| {
@@ -292,8 +293,8 @@ impl ConnectSheet {
             )
             .child(
                 secure_field("connect-password")
-                    .label("Password")
-                    .placeholder("Password, if it needs one")
+                    .label(tr!("Password"))
+                    .placeholder(tr!("Password, if it needs one"))
                     .text(self.password.clone())
                     .w_full()
                     .on_change(move |e: &TextChanged, _, cx| {
@@ -304,7 +305,7 @@ impl ConnectSheet {
                     }),
             );
         if !self.recent.is_empty() {
-            body = body.child(text("Recent servers").text_color(theme.text.secondary));
+            body = body.child(text(tr!("Recent servers")).text_color(theme.text.secondary));
             for (i, uri) in self.recent.iter().enumerate() {
                 let (me, uri) = (cx.weak_entity(), uri.clone());
                 body = body.child(button(format!("connect-recent-{i}"), uri.clone()).on_click(
@@ -323,9 +324,9 @@ impl ConnectSheet {
             Ask::Secret { message, what, .. } => {
                 let (change, enter) = (cx.weak_entity(), cx.weak_entity());
                 let (field, label) = match what {
-                    Secret::User => (text_field(ANSWER), "User name"),
-                    Secret::Domain => (text_field(ANSWER), "Domain"),
-                    Secret::Password => (secure_field(ANSWER), "Password"),
+                    Secret::User => (text_field(ANSWER), tr!("User name")),
+                    Secret::Domain => (text_field(ANSWER), tr!("Domain")),
+                    Secret::Password => (secure_field(ANSWER), tr!("Password")),
                 };
                 v_flex().gap(theme.spacing.sm).child(text(message.clone())).child(
                     field
@@ -366,32 +367,33 @@ impl Render for ConnectSheet {
             None if self.session.is_some() => h_flex()
                 .gap(theme.spacing.sm)
                 .items_center()
-                .child(spinner().label("Connecting"))
-                .child(text("Connecting\u{2026}")),
+                .child(spinner().label(tr!("Connecting")))
+                .child(text(tr!("Connecting\u{2026}"))),
             None => self.form(cx),
         };
         let note = self.error.clone().map(|why| {
             text(why).id("connect-error").text_size(theme.type_scale.footnote).text_color(theme.text.danger)
         });
         let (cancel, escape, go) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
-        let mut sheet = sheet_layout("Connect to Server")
+        let mut sheet = sheet_layout(tr!("Connect to Server"))
             .child(v_flex().gap(theme.spacing.md).child(body).children(note))
-            .footer(button("connect-cancel", "Cancel").on_click(move |_: &ClickEvent, window, cx| {
+            .footer(button("connect-cancel", tr!("Cancel")).on_click(move |_: &ClickEvent, window, cx| {
                 let _ = cancel.update(cx, |this, cx| this.cancel(window, cx));
             }));
         if matches!(asking, Some(Ask::Secret { .. })) {
-            sheet = sheet.footer(button("connect-answer-ok", "Continue").primary().on_click(
+            sheet = sheet.footer(button("connect-answer-ok", tr!("Continue")).primary().on_click(
                 move |_: &ClickEvent, _, cx| {
                     let _ = go.update(cx, |this, cx| this.answer_text(cx));
                 },
             ));
         } else if self.session.is_none() {
             sheet = sheet.footer(
-                button("connect-ok", "Connect").primary().disabled(self.address.shown().trim().is_empty()).on_click(
-                    move |_: &ClickEvent, _, cx| {
+                button("connect-ok", tr!("Connect"))
+                    .primary()
+                    .disabled(self.address.shown().trim().is_empty())
+                    .on_click(move |_: &ClickEvent, _, cx| {
                         let _ = go.update(cx, |this, cx| this.connect(cx));
-                    },
-                ),
+                    }),
             );
         }
         div()

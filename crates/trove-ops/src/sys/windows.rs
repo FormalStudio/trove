@@ -8,6 +8,7 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::time::SystemTime;
+use trove_i18n::tr_mark;
 
 use windows_sys::Win32::Foundation::ERROR_NOT_SAME_DEVICE;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -18,7 +19,7 @@ use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 /// The raw error a rename across volumes fails with.
 pub(crate) const CROSS_DEVICE: i32 = ERROR_NOT_SAME_DEVICE as i32;
 
-pub(crate) const BAD_NAME: &str = "A name cannot contain \\ / : * ? \" < > |";
+pub(crate) const BAD_NAME: &str = tr_mark!("A name cannot contain \\ / : * ? \" < > |");
 
 pub(crate) fn bad_name_char(c: char) -> bool {
     matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control()

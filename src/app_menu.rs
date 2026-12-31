@@ -4,6 +4,7 @@
 
 use nd::platform::{Feature, Target};
 use nd::prelude::*;
+use trove_i18n::{tr, tr_ctx};
 
 use crate::actions::*;
 use crate::arrange::{OpenFilter, UseAsDefault};
@@ -11,7 +12,6 @@ use crate::drives::ConnectToServer;
 use crate::keys::{ColumnsView, QuickLook, ShowInFolder, ZoomIn, ZoomOut, ZoomReset};
 use crate::location::Location;
 use crate::root::{Root, Start};
-use crate::settings::TroveSettings;
 
 actions!(trove, [NewWindow, Preferences, KeyboardShortcuts, About, ReopenClosedTab, MainMenu]);
 
@@ -31,15 +31,15 @@ pub fn bind(cx: &mut App) {
 }
 
 fn pane_items(split: bool, terminal: bool) -> Vec<MenuItem> {
-    let mut items = vec![MenuItem::action("Split view", ToggleSplit).checked(split)];
+    let mut items = vec![MenuItem::action(tr!("Split view"), ToggleSplit).checked(split)];
     if split {
         items.extend([
-            MenuItem::action("Switch pane", SwitchPane),
-            MenuItem::action(COPY_OTHER, CopyToOtherPane),
-            MenuItem::action(MOVE_OTHER, MoveToOtherPane),
+            MenuItem::action(tr!("Switch pane"), SwitchPane),
+            MenuItem::action(trove_i18n::text(COPY_OTHER), CopyToOtherPane),
+            MenuItem::action(trove_i18n::text(MOVE_OTHER), MoveToOtherPane),
         ]);
     }
-    items.push(MenuItem::action("Terminal panel", ToggleTerminal).checked(terminal));
+    items.push(MenuItem::action(tr!("Terminal panel"), ToggleTerminal).checked(terminal));
     items
 }
 
@@ -47,25 +47,25 @@ fn pane_items(split: bool, terminal: bool) -> Vec<MenuItem> {
 /// the selection can go to another device.
 pub fn items(menu: ContextMenu, root: &Root, servers: bool, can_send: bool) -> ContextMenu {
     let mut menu = menu
-        .item("New window", NewWindow)
-        .item("New tab", NewTab)
-        .entry(MenuItem::action("Reopen closed tab", ReopenClosedTab).enabled(root.can_reopen()));
+        .item(tr!("New window"), NewWindow)
+        .item(tr!("New tab"), NewTab)
+        .entry(MenuItem::action(tr!("Reopen closed tab"), ReopenClosedTab).enabled(root.can_reopen()));
     if servers {
-        menu = menu.item("Connect to Server\u{2026}", ConnectToServer);
+        menu = menu.item(tr!("Connect to Server\u{2026}"), ConnectToServer);
     }
     menu = menu.separator();
     if can_send {
-        menu = menu.item("Send to Nearby Device\u{2026}", SendNearby).separator();
+        menu = menu.item(tr!("Send to Nearby Device\u{2026}"), SendNearby).separator();
     }
     menu.items.extend(pane_items(root.other_pane().is_some(), root.terminal_open()));
-    menu.entry(MenuItem::action("Show hidden files", ToggleHidden).checked(root.shows_hidden()))
-        .item("Filter this folder", OpenFilter)
-        .item("Use view as default", UseAsDefault)
-        .item("Disk usage", DiskUsage)
+    menu.entry(MenuItem::action(tr!("Show hidden files"), ToggleHidden).checked(root.shows_hidden()))
+        .item(tr!("Filter this folder"), OpenFilter)
+        .item(tr!("Use view as default"), UseAsDefault)
+        .item(tr!("Disk usage"), DiskUsage)
         .separator()
-        .item("Preferences", Preferences)
-        .item("Keyboard shortcuts", KeyboardShortcuts)
-        .item("About Trove", About)
+        .item(tr!("Preferences"), Preferences)
+        .item(tr!("Keyboard shortcuts"), KeyboardShortcuts)
+        .item(tr!("About Trove"), About)
 }
 
 /// The header's menu button, where the platform has no menu bar to hold the same items.
@@ -79,7 +79,7 @@ pub fn header_button(root: WeakEntity<Root>) -> Option<Button> {
         let can_send = r.active_tab().read(cx).sendable();
         items(menu, r, crate::drives::services(cx).gio.is_some(), can_send)
     });
-    Some(button.tooltip("Main menu"))
+    Some(button.tooltip(tr!("Main menu")))
 }
 
 #[derive(PartialEq)]
@@ -95,28 +95,40 @@ pub fn set_menu_bar(cx: &mut App, split: bool, terminal: bool) {
         return;
     }
     cx.set_global(menu);
+    // nd adds Close, the Edit items and the Window items under these titles, and builds its own
+    // English menus for the ones left out.
+    let mut edit = Menu::edit([]);
+    edit.title = tr!("Edit").into();
+    let mut windows = Menu::window([]);
+    windows.title = tr!("Window").into();
+    let mut help = Menu::help([MenuItem::action(tr!("Keyboard shortcuts"), KeyboardShortcuts)]);
+    help.title = tr!("Help").into();
     nd::chrome::set_menus(
         cx,
         [
             Menu::app([
-                MenuItem::action("About Trove", About),
+                MenuItem::action(tr!("About Trove"), About),
                 MenuItem::separator(),
-                MenuItem::action("Preferences\u{2026}", Preferences),
+                MenuItem::action(tr!("Preferences\u{2026}"), Preferences),
             ]),
-            Menu::new("File").items([
-                MenuItem::action("New window", NewWindow),
-                MenuItem::action("New tab", NewTab),
-                MenuItem::action("Reopen closed tab", ReopenClosedTab),
+            Menu::new(tr!("File")).items([
+                MenuItem::action(tr!("New window"), NewWindow),
+                MenuItem::action(tr!("New tab"), NewTab),
+                MenuItem::action(tr!("Reopen closed tab"), ReopenClosedTab),
                 MenuItem::separator(),
-                MenuItem::action("Send to Nearby Device\u{2026}", SendNearby),
+                MenuItem::action(tr!("Send to Nearby Device\u{2026}"), SendNearby),
+                MenuItem::separator(),
+                MenuItem::Role(MenuRole::CloseWindow),
             ]),
-            Menu::new("View").items(pane_items(split, terminal)).items([
-                MenuItem::action("Show hidden files", ToggleHidden),
-                MenuItem::action("Filter this folder", OpenFilter),
-                MenuItem::action("Use view as default", UseAsDefault),
-                MenuItem::action("Disk usage", DiskUsage),
+            edit,
+            Menu::new(tr!("View")).items(pane_items(split, terminal)).items([
+                MenuItem::action(tr!("Show hidden files"), ToggleHidden),
+                MenuItem::action(tr!("Filter this folder"), OpenFilter),
+                MenuItem::action(tr!("Use view as default"), UseAsDefault),
+                MenuItem::action(tr!("Disk usage"), DiskUsage),
             ]),
-            Menu::help([MenuItem::action("Keyboard shortcuts", KeyboardShortcuts)]),
+            windows,
+            help,
         ],
     );
 }
@@ -151,7 +163,7 @@ pub fn on_root(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
             let about = nd::chrome::AboutPanel::new()
                 .name("Trove")
                 .version(env!("CARGO_PKG_VERSION"))
-                .credits("A file manager for Linux.");
+                .credits(tr!("A file manager for Linux."));
             window.show_about(cx, about);
         }))
 }
@@ -159,7 +171,7 @@ pub fn on_root(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
 /// Opens Preferences, or brings the open one forward.
 pub fn open_preferences(cx: &mut App) -> Option<WindowHandle<PreferencesWindow>> {
     let handle = nd::chrome::open_settings(cx, |_, cx| cx.new(|_| PreferencesWindow))?;
-    cx.set_window_title(handle.id(), "Preferences");
+    cx.set_window_title(handle.id(), tr!("Preferences"));
     Some(handle)
 }
 
@@ -168,10 +180,9 @@ pub struct PreferencesWindow;
 impl Render for PreferencesWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let content =
-            v_flex().id("preferences").size_full().p(theme.spacing.lg).child(settings_form::<TroveSettings>());
+        let content = v_flex().id("preferences").size_full().p(theme.spacing.lg).child(crate::settings::form_view(cx));
         if crate::theme::adwaita() {
-            scaffold().toolbar(toolbar().title("Preferences")).content(content).into_any_element()
+            scaffold().toolbar(toolbar().title(tr!("Preferences"))).content(content).into_any_element()
         } else {
             content.into_any_element()
         }
@@ -207,75 +218,75 @@ impl ShortcutsSheet {
 pub fn shortcuts(cx: &App, split: bool) -> Vec<Group> {
     let rows: [(&'static str, Vec<Command>); 4] = [
         (
-            "Navigation",
+            tr!("Navigation"),
             vec![
-                ("Open", &Open),
-                ("Parent folder", &Parent),
-                ("Home", &GoHome),
-                ("Back", &Back),
-                ("Forward", &Forward),
-                ("Open the selected folder", &IntoFolder),
-                ("Edit the path", &EditPath),
-                ("Search", &FocusSearch),
-                ("Connect to Server", &ConnectToServer),
-                ("Filter this folder", &OpenFilter),
-                ("Show in enclosing folder", &ShowInFolder),
-                ("Reload", &Reload),
+                (tr!("Open"), &Open),
+                (tr!("Parent folder"), &Parent),
+                (tr!("Home"), &GoHome),
+                (tr!("Back"), &Back),
+                (tr!("Forward"), &Forward),
+                (tr!("Open the selected folder"), &IntoFolder),
+                (tr!("Edit the path"), &EditPath),
+                (tr!("Search"), &FocusSearch),
+                (tr!("Connect to Server"), &ConnectToServer),
+                (tr!("Filter this folder"), &OpenFilter),
+                (tr!("Show in enclosing folder"), &ShowInFolder),
+                (tr!("Reload"), &Reload),
             ],
         ),
         (
-            "Files",
+            tr!("Files"),
             vec![
-                ("Quick Look", &QuickLook),
-                ("Properties", &Properties),
-                ("Rename", &Rename),
-                ("Copy", &Copy),
-                ("Cut", &Cut),
-                ("Paste", &Paste),
-                ("Paste into folder", &PasteInto),
-                (COPY_OTHER, &CopyToOtherPane),
-                (MOVE_OTHER, &MoveToOtherPane),
-                ("Undo", &Undo),
-                ("Redo", &Redo),
-                ("New folder", &NewFolder),
-                ("Duplicate", &Duplicate),
-                ("Make link", &MakeLink),
-                ("Send to Nearby Device", &SendNearby),
-                ("Move to Trash", &Trash),
-                ("Delete permanently", &DeletePermanently),
-                ("Restore from Trash", &Restore),
+                (tr!("Quick Look"), &QuickLook),
+                (tr!("Properties"), &Properties),
+                (tr!("Rename"), &Rename),
+                (tr!("Copy"), &Copy),
+                (tr!("Cut"), &Cut),
+                (tr!("Paste"), &Paste),
+                (tr!("Paste into folder"), &PasteInto),
+                (trove_i18n::text(COPY_OTHER), &CopyToOtherPane),
+                (trove_i18n::text(MOVE_OTHER), &MoveToOtherPane),
+                (tr!("Undo"), &Undo),
+                (tr!("Redo"), &Redo),
+                (tr!("New folder"), &NewFolder),
+                (tr!("Duplicate"), &Duplicate),
+                (tr!("Make link"), &MakeLink),
+                (tr!("Send to Nearby Device"), &SendNearby),
+                (tr!("Move to Trash"), &Trash),
+                (tr!("Delete permanently"), &DeletePermanently),
+                (tr!("Restore from Trash"), &Restore),
             ],
         ),
         (
-            "View",
+            tr!("View"),
             vec![
-                ("List", &ListView),
-                ("Grid", &GridView),
-                ("Columns", &ColumnsView),
-                ("Show hidden files", &ToggleHidden),
-                ("Sidebar", &nd::actions::ToggleSidebar),
-                ("Preview pane", &TogglePreview),
-                ("Split view", &ToggleSplit),
-                ("Switch pane", &SwitchPane),
-                ("Terminal panel", &ToggleTerminal),
-                ("Zoom in", &ZoomIn),
-                ("Zoom out", &ZoomOut),
-                ("Normal size", &ZoomReset),
+                (tr!("List"), &ListView),
+                (tr!("Grid"), &GridView),
+                (tr!("Columns"), &ColumnsView),
+                (tr!("Show hidden files"), &ToggleHidden),
+                (tr!("Sidebar"), &nd::actions::ToggleSidebar),
+                (tr!("Preview pane"), &TogglePreview),
+                (tr!("Split view"), &ToggleSplit),
+                (tr!("Switch pane"), &SwitchPane),
+                (tr!("Terminal panel"), &ToggleTerminal),
+                (tr!("Zoom in"), &ZoomIn),
+                (tr!("Zoom out"), &ZoomOut),
+                (tr!("Normal size"), &ZoomReset),
             ],
         ),
         (
-            "Windows and tabs",
+            tr!("Windows and tabs"),
             vec![
-                ("New window", &NewWindow),
-                ("New tab", &NewTab),
-                ("Close tab", &CloseTab),
-                ("Reopen closed tab", &ReopenClosedTab),
-                ("Next tab", &NextTab),
-                ("Previous tab", &PreviousTab),
-                ("First tab", &SelectTab(0)),
-                ("Main menu", &MainMenu),
-                ("Preferences", &Preferences),
-                ("Keyboard shortcuts", &KeyboardShortcuts),
+                (tr!("New window"), &NewWindow),
+                (tr!("New tab"), &NewTab),
+                (tr!("Close tab"), &CloseTab),
+                (tr!("Reopen closed tab"), &ReopenClosedTab),
+                (tr!("Next tab"), &NextTab),
+                (tr!("Previous tab"), &PreviousTab),
+                (tr!("First tab"), &SelectTab(0)),
+                (tr!("Main menu"), &MainMenu),
+                (tr!("Preferences"), &Preferences),
+                (tr!("Keyboard shortcuts"), &KeyboardShortcuts),
             ],
         ),
     ];
@@ -320,26 +331,27 @@ fn keys_for(cx: &App, action: &dyn Action) -> String {
 }
 
 fn keystroke(control: bool, alt: bool, shift: bool, platform: bool, key: &str) -> String {
-    let platform_name = if nd::platform::target() == Target::MacOs { "Cmd" } else { "Super" };
-    let mut parts: Vec<String> = [(control, "Ctrl"), (platform, platform_name), (alt, "Alt"), (shift, "Shift")]
-        .into_iter()
-        .filter(|(on, _)| *on)
-        .map(|(_, name)| name.to_owned())
-        .collect();
+    let platform_name = if nd::platform::target() == Target::MacOs { tr!("Cmd") } else { tr!("Super") };
+    let mut parts: Vec<String> =
+        [(control, tr!("Ctrl")), (platform, platform_name), (alt, tr!("Alt")), (shift, tr!("Shift"))]
+            .into_iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, name)| name.to_owned())
+            .collect();
     let named = match key {
-        "enter" => "Enter",
-        "backspace" => "Backspace",
-        "delete" => "Delete",
-        "escape" => "Esc",
-        "space" => "Space",
-        "tab" => "Tab",
-        "left" => "Left",
-        "right" => "Right",
-        "up" => "Up",
-        "down" => "Down",
-        "home" => "Home",
-        "pageup" => "Page Up",
-        "pagedown" => "Page Down",
+        "enter" => tr!("Enter"),
+        "backspace" => tr!("Backspace"),
+        "delete" => tr_ctx!("key", "Delete"),
+        "escape" => tr!("Esc"),
+        "space" => tr!("Space"),
+        "tab" => tr!("Tab"),
+        "left" => tr!("Left"),
+        "right" => tr!("Right"),
+        "up" => tr!("Up"),
+        "down" => tr!("Down"),
+        "home" => tr_ctx!("key", "Home"),
+        "pageup" => tr!("Page Up"),
+        "pagedown" => tr!("Page Down"),
         _ => "",
     };
     parts.push(if named.is_empty() { key.to_uppercase() } else { named.to_owned() });
@@ -354,8 +366,8 @@ impl Render for ShortcutsSheet {
                 form_row(*label).child(text(keys.clone()).text_color(theme.text.secondary)).into_any_element()
             }))
         });
-        sheet_layout("Keyboard shortcuts").child(form().children(sections)).footer(
-            button("shortcuts-done", "Done")
+        sheet_layout(tr!("Keyboard shortcuts")).child(form().children(sections)).footer(
+            button("shortcuts-done", tr!("Done"))
                 .primary()
                 .on_click(cx.listener(|_, _: &ClickEvent, window, cx| window.close_sheet(cx))),
         )

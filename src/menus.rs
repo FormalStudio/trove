@@ -4,6 +4,7 @@
 //! to that row first.
 
 use std::path::{Path, PathBuf};
+use trove_i18n::{tr, tr_n};
 
 use nd::prelude::*;
 use trove_fs::SortKey;
@@ -51,11 +52,11 @@ impl Target {
 /// The menu on a selection of files and folders.
 pub fn files(menu: ContextMenu, t: &Target) -> ContextMenu {
     let one_folder = t.paths.len() == 1 && t.folders == 1;
-    let mut menu = menu.item("Open", Open);
+    let mut menu = menu.item(tr!("Open"), Open);
     if one_folder {
-        menu = menu.item("Open in new tab", OpenInNewTab);
+        menu = menu.item(tr!("Open in new tab"), OpenInNewTab);
         if !t.in_trash {
-            menu = menu.item("Open in terminal", OpenTerminal);
+            menu = menu.item(tr!("Open in terminal"), OpenTerminal);
         }
     }
     if t.opens_with() {
@@ -64,46 +65,49 @@ pub fn files(menu: ContextMenu, t: &Target) -> ContextMenu {
     menu = menu.separator();
     if t.in_trash {
         return menu
-            .item("Restore", Restore)
-            .item("Copy path", CopyPath)
+            .item(tr!("Restore"), Restore)
+            .item(tr!("Copy path"), CopyPath)
             .separator()
-            .item_destructive("Delete permanently", DeletePermanently);
+            .item_destructive(tr!("Delete permanently"), DeletePermanently);
     }
-    menu = menu.item("Cut", Cut).item("Copy", Copy);
+    menu = menu.item(tr!("Cut"), Cut).item(tr!("Copy"), Copy);
     if t.split {
-        menu = menu.item(COPY_OTHER, CopyToOtherPane).item(MOVE_OTHER, MoveToOtherPane);
+        menu = menu
+            .item(trove_i18n::text(COPY_OTHER), CopyToOtherPane)
+            .item(trove_i18n::text(MOVE_OTHER), MoveToOtherPane);
     }
     if one_folder {
-        menu = menu.item("Paste into folder", PasteInto);
+        menu = menu.item(tr!("Paste into folder"), PasteInto);
     }
-    menu = menu.item("Copy to\u{2026}", CopyTo).item("Move to\u{2026}", MoveTo);
-    menu = menu.item("Duplicate", Duplicate).item("Make link", MakeLink);
+    menu = menu.item(tr!("Copy to\u{2026}"), CopyTo).item(tr!("Move to\u{2026}"), MoveTo);
+    menu = menu.item(tr!("Duplicate"), Duplicate).item(tr!("Make link"), MakeLink);
     if t.paths.len() == 1 && !t.searching {
-        menu = menu.item("Rename\u{2026}", Rename);
+        menu = menu.item(tr!("Rename\u{2026}"), Rename);
     } else if t.paths.len() > 1 {
-        menu = menu.item(format!("Rename {} items\u{2026}", t.paths.len()), BatchRename);
+        menu =
+            menu.item(tr_n!(t.paths.len(), "Rename {count} item\u{2026}", "Rename {count} items\u{2026}"), BatchRename);
     }
-    menu = menu.separator().item("Compress", Compress);
+    menu = menu.separator().item(tr!("Compress"), Compress);
     if !t.converts.is_empty() {
         let to = t.converts.iter().map(|&f| MenuItem::action(f.label(), ConvertTo(f)));
-        menu = menu.submenu(Menu::new("Convert to").items(to));
+        menu = menu.submenu(Menu::new(tr!("Convert to")).items(to));
     }
     if t.archive {
-        let extract = Menu::new("Extract")
-            .item(MenuItem::action("Extract here", ExtractHere))
-            .item(MenuItem::action("Extract and trash archive", ExtractAndTrash))
-            .item(MenuItem::action("Extract to…", ExtractTo));
+        let extract = Menu::new(tr!("Extract"))
+            .item(MenuItem::action(tr!("Extract here"), ExtractHere))
+            .item(MenuItem::action(tr!("Extract and trash archive"), ExtractAndTrash))
+            .item(MenuItem::action(tr!("Extract to…"), ExtractTo));
         menu = menu.submenu(extract);
     }
-    menu = menu.item("Copy path", CopyPath);
+    menu = menu.item(tr!("Copy path"), CopyPath);
     if t.dropbox {
-        menu = menu.item("Copy Dropbox link", CopyDropboxLink);
+        menu = menu.item(tr!("Copy Dropbox link"), CopyDropboxLink);
     }
     if t.folders == 0 {
-        menu = menu.item("Send to Nearby Device\u{2026}", SendNearby);
+        menu = menu.item(tr!("Send to Nearby Device\u{2026}"), SendNearby);
     }
     if one_folder {
-        menu = menu.item("Add to bookmarks", AddBookmark).item("Disk usage", DiskUsage);
+        menu = menu.item(tr!("Add to bookmarks"), AddBookmark).item(tr!("Disk usage"), DiskUsage);
     }
     if !t.actions.is_empty() {
         menu = menu.separator();
@@ -115,7 +119,11 @@ pub fn files(menu: ContextMenu, t: &Target) -> ContextMenu {
             });
         }
     }
-    menu = menu.separator().item_destructive("Move to Trash", Trash).separator().item("Properties\u{2026}", Properties);
+    menu = menu
+        .separator()
+        .item_destructive(tr!("Move to Trash"), Trash)
+        .separator()
+        .item(tr!("Properties\u{2026}"), Properties);
     if t.inside {
         limit(&mut menu.items);
     }
@@ -165,30 +173,30 @@ fn open_with(t: &Target) -> Menu {
     if !trove_ops::open_with::LISTS_APPS {
         return menu;
     }
-    menu.item(MenuItem::separator()).item(MenuItem::action("Other Application\u{2026}", OtherApp))
+    menu.item(MenuItem::separator()).item(MenuItem::action(tr!("Other Application\u{2026}"), OtherApp))
 }
 
 fn apps_of(t: &Target) -> Menu {
-    let mut menu = Menu::new("Open with");
+    let mut menu = Menu::new(tr!("Open with"));
     let Some(first) = t.paths.first() else { return menu };
     let Some(apps) = crate::ops::apps_for(first) else {
-        return menu.item(MenuItem::action("Could not list the apps", OpenWith(String::new())).enabled(false));
+        return menu.item(MenuItem::action(tr!("Could not list the apps"), OpenWith(String::new())).enabled(false));
     };
     if apps.list.is_empty() {
-        return menu.item(MenuItem::action("No apps for this type", OpenWith(String::new())).enabled(false));
+        return menu.item(MenuItem::action(tr!("No apps for this type"), OpenWith(String::new())).enabled(false));
     }
     let icon = |app: &trove_ops::AppInfo| app.icon.clone().unwrap_or_default();
     let open =
         |app: &trove_ops::AppInfo| MenuItem::action(app.name.clone(), OpenWith(app.id.clone())).app_icon(icon(app));
     let (default, others) = apps.split();
     if let Some(app) = default {
-        menu = menu.item(MenuItem::heading("Default app")).item(open(app)).item(MenuItem::separator());
+        menu = menu.item(MenuItem::heading(tr!("Default app"))).item(open(app)).item(MenuItem::separator());
     }
     if !others.is_empty() {
-        menu = menu.item(MenuItem::heading("Recommended apps")).items(others.iter().map(open));
+        menu = menu.item(MenuItem::heading(tr!("Recommended apps"))).items(others.iter().map(open));
     }
     if !others.is_empty() && !crate::env::get().demo {
-        let mut set = Menu::new("Set as default");
+        let mut set = Menu::new(tr!("Set as default"));
         for app in others {
             set = set.item(MenuItem::action(app.name.clone(), SetDefaultApp(app.id.clone())).app_icon(icon(app)));
         }
@@ -226,13 +234,13 @@ pub fn folder(menu: ContextMenu, h: &Here, templates: Option<&[Node]>) -> Contex
     let mut menu = menu;
     if !h.in_trash && !h.recent {
         let mut folder = ContextMenu::default()
-            .item("New folder", NewFolder)
-            .item("New file", NewFile)
+            .item(tr!("New folder"), NewFolder)
+            .item(tr!("New file"), NewFile)
             .submenu(from_template(templates))
-            .item("Paste", Paste)
+            .item(tr!("Paste"), Paste)
             .separator()
-            .item("Open in terminal", OpenTerminal)
-            .item("Disk usage", DiskUsage)
+            .item(tr!("Open in terminal"), OpenTerminal)
+            .item(tr!("Disk usage"), DiskUsage)
             .separator();
         if h.archive {
             limit(&mut folder.items);
@@ -240,66 +248,66 @@ pub fn folder(menu: ContextMenu, h: &Here, templates: Option<&[Node]>) -> Contex
         menu.items.extend(own(folder).items);
     }
     let key = |label: &'static str, k: SortKey| MenuItem::action(label, SortBy(k)).radio(h.sort.key == k);
-    let sort = Menu::new("Sort by").items([
-        key("Name", SortKey::Name),
-        key("Size", SortKey::Size),
-        key("Kind", SortKey::Kind),
-        key("Modified", SortKey::Modified),
-        key("Created", SortKey::Created),
+    let sort = Menu::new(tr!("Sort by")).items([
+        key(tr!("Name"), SortKey::Name),
+        key(tr!("Size"), SortKey::Size),
+        key(tr!("Kind"), SortKey::Kind),
+        key(tr!("Modified"), SortKey::Modified),
+        key(tr!("Created"), SortKey::Created),
         MenuItem::separator(),
-        MenuItem::action("Ascending", SortAscending).radio(h.sort.ascending),
-        MenuItem::action("Descending", SortDescending).radio(!h.sort.ascending),
+        MenuItem::action(tr!("Ascending"), SortAscending).radio(h.sort.ascending),
+        MenuItem::action(tr!("Descending"), SortDescending).radio(!h.sort.ascending),
         MenuItem::separator(),
-        MenuItem::action("Folders first", ToggleFoldersFirst).checked(h.sort.folders_first),
+        MenuItem::action(tr!("Folders first"), ToggleFoldersFirst).checked(h.sort.folders_first),
     ]);
-    let view = Menu::new("View").items([
-        MenuItem::action("List", ListView).radio(h.view == View::List),
-        MenuItem::action("Grid", GridView).radio(h.view == View::Grid),
-        MenuItem::action("Columns", ColumnsView).radio(h.view == View::Columns),
+    let view = Menu::new(tr!("View")).items([
+        MenuItem::action(tr!("List"), ListView).radio(h.view == View::List),
+        MenuItem::action(tr!("Grid"), GridView).radio(h.view == View::Grid),
+        MenuItem::action(tr!("Columns"), ColumnsView).radio(h.view == View::Columns),
     ]);
     let mut menu = menu
-        .entry(MenuItem::action("Show hidden files", ToggleHidden).checked(h.show_hidden))
+        .entry(MenuItem::action(tr!("Show hidden files"), ToggleHidden).checked(h.show_hidden))
         .submenu(sort)
         .submenu(view);
     if h.column.is_none() {
-        menu = menu.item("Filter\u{2026}", OpenFilter);
+        menu = menu.item(tr!("Filter\u{2026}"), OpenFilter);
         if h.view != View::Columns {
             let by = |label: &'static str, g: Group| MenuItem::action(label, GroupBy(g)).radio(h.group == g);
-            menu = menu.submenu(Menu::new("Group by").items([
-                by("None", Group::None),
-                by("Kind", Group::Kind),
-                by("Date", Group::Date),
-                by("Size", Group::Size),
+            menu = menu.submenu(Menu::new(tr!("Group by")).items([
+                by(tr!("None"), Group::None),
+                by(tr!("Kind"), Group::Kind),
+                by(tr!("Date"), Group::Date),
+                by(tr!("Size"), Group::Size),
             ]));
         }
         if h.view == View::List && !h.in_trash {
-            menu = menu.submenu(Menu::new("Columns").items(column_items(h.columns)));
+            menu = menu.submenu(Menu::new(tr!("Columns")).items(column_items(h.columns)));
         }
         if !h.recent && !h.in_trash {
-            menu = menu.item("Use as Default", UseAsDefault);
+            menu = menu.item(tr!("Use as Default"), UseAsDefault);
         }
     }
     if h.recent {
         return menu;
     }
-    let properties = MenuItem::action("Properties\u{2026}", Properties).enabled(!h.inside);
+    let properties = MenuItem::action(tr!("Properties\u{2026}"), Properties).enabled(!h.inside);
     menu.items.extend(own(ContextMenu::default().separator().entry(properties)).items);
     // Last, as the keyboard opens a menu on its first item.
-    if h.in_trash { menu.separator().item_destructive("Empty Trash", EmptyTrash) } else { menu }
+    if h.in_trash { menu.separator().item_destructive(tr!("Empty Trash"), EmptyTrash) } else { menu }
 }
 
 /// "New from template": the templates folder's files, a subfolder as a submenu of its own.
 fn from_template(templates: Option<&[Node]>) -> Menu {
-    let mut menu = Menu::new("New from template");
+    let mut menu = Menu::new(tr!("New from template"));
     let none = |label: &'static str| MenuItem::action(label, NewFromTemplate(PathBuf::new())).enabled(false);
     match templates {
-        None => menu.item(none("Looking\u{2026}")),
+        None => menu.item(none(tr!("Looking\u{2026}"))),
         Some([]) => {
-            menu = menu.item(none("No templates"));
+            menu = menu.item(none(tr!("No templates")));
             match &crate::env::get().templates {
                 Some(dir) => menu
                     .item(MenuItem::separator())
-                    .item(MenuItem::action("Open templates folder", OpenTemplatesFolder(dir.clone()))),
+                    .item(MenuItem::action(tr!("Open templates folder"), OpenTemplatesFolder(dir.clone()))),
                 None => menu,
             }
         }
@@ -320,19 +328,21 @@ pub fn crumb(menu: ContextMenu, path: &Path, siblings: Option<&[String]>) -> Con
     let dir = path.to_path_buf();
     let on_disk = trove_ops::browse::archive_of(path).is_none();
     let menu = menu
-        .item("Open in new tab", OpenPlaceInNewTab(Location::Dir(dir.clone())))
-        .entry(MenuItem::action("Open in terminal", OpenTerminalAt(dir.clone())).enabled(on_disk))
-        .item("Copy path", CopyPathOf(dir));
+        .item(tr!("Open in new tab"), OpenPlaceInNewTab(Location::Dir(dir.clone())))
+        .entry(MenuItem::action(tr!("Open in terminal"), OpenTerminalAt(dir.clone())).enabled(on_disk))
+        .item(tr!("Copy path"), CopyPathOf(dir));
     if crate::trash::is_trash_files(path, &crate::env::get().trash) {
         return menu;
     }
     let Some(parent) = path.parent() else { return menu };
     let own = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut beside = Menu::new("Folders beside it");
+    let mut beside = Menu::new(tr!("Folders beside it"));
     match siblings {
-        None => beside = beside.item(MenuItem::action("Looking\u{2026}", GoTo(parent.to_path_buf())).enabled(false)),
+        None => {
+            beside = beside.item(MenuItem::action(tr!("Looking\u{2026}"), GoTo(parent.to_path_buf())).enabled(false))
+        }
         Some([]) => {
-            beside = beside.item(MenuItem::action("No other folders", GoTo(parent.to_path_buf())).enabled(false))
+            beside = beside.item(MenuItem::action(tr!("No other folders"), GoTo(parent.to_path_buf())).enabled(false))
         }
         Some(names) => {
             for name in names {
@@ -355,10 +365,10 @@ fn erase_items(mut menu: ContextMenu, erase: &Erase) -> ContextMenu {
         menu = menu.separator();
     }
     if let Some(block) = &erase.format {
-        menu = menu.item_destructive("Format\u{2026}", FormatDrive(block.clone()));
+        menu = menu.item_destructive(tr!("Format\u{2026}"), FormatDrive(block.clone()));
     }
     if let Some(disk) = &erase.disk {
-        menu = menu.item_destructive("Write disk image\u{2026}", WriteImage(disk.clone()));
+        menu = menu.item_destructive(tr!("Write disk image\u{2026}"), WriteImage(disk.clone()));
     }
     menu
 }
@@ -390,21 +400,21 @@ pub fn sidebar(menu: ContextMenu, place: &Place) -> ContextMenu {
     match place {
         Place::Folder { path, bookmark } => {
             let menu = menu
-                .item("Open in new tab", OpenPlaceInNewTab(Location::Dir(path.clone())))
-                .item("Disk usage", DiskUsageOf(path.clone()))
+                .item(tr!("Open in new tab"), OpenPlaceInNewTab(Location::Dir(path.clone())))
+                .item(tr!("Disk usage"), DiskUsageOf(path.clone()))
                 .separator();
             if *bookmark {
-                menu.item("Remove from bookmarks", RemoveBookmark(path.clone()))
+                menu.item(tr!("Remove from bookmarks"), RemoveBookmark(path.clone()))
             } else {
-                menu.item("Add to bookmarks", BookmarkPlace(path.clone()))
+                menu.item(tr!("Add to bookmarks"), BookmarkPlace(path.clone()))
             }
         }
         Place::Volume { mount, ejectable, erase } => {
             let mut menu = menu
-                .item("Open in new tab", OpenPlaceInNewTab(Location::Dir(mount.clone())))
-                .item("Disk usage", DiskUsageOf(mount.clone()));
+                .item(tr!("Open in new tab"), OpenPlaceInNewTab(Location::Dir(mount.clone())))
+                .item(tr!("Disk usage"), DiskUsageOf(mount.clone()));
             if *ejectable {
-                menu = menu.separator().item("Eject", Eject(mount.clone()));
+                menu = menu.separator().item(tr!("Eject"), Eject(mount.clone()));
             }
             erase_items(menu, erase)
         }
@@ -412,23 +422,24 @@ pub fn sidebar(menu: ContextMenu, place: &Place) -> ContextMenu {
             let menu = if *blank {
                 menu
             } else {
-                let mount = if *encrypted { "Unlock\u{2026}" } else { "Mount" };
+                let mount = if *encrypted { tr!("Unlock\u{2026}") } else { tr!("Mount") };
                 menu.item(mount, OpenDrive(block.clone()))
             };
             erase_items(menu, erase)
         }
         Place::Trash => menu
-            .item("Open in new tab", OpenPlaceInNewTab(Location::Dir(crate::env::get().trash.clone())))
+            .item(tr!("Open in new tab"), OpenPlaceInNewTab(Location::Dir(crate::env::get().trash.clone())))
             .separator()
-            .item_destructive("Empty Trash", EmptyTrash),
-        Place::Recent => menu.item("Open in new tab", OpenPlaceInNewTab(Location::Recent)),
+            .item_destructive(tr!("Empty Trash"), EmptyTrash),
+        Place::Recent => menu.item(tr!("Open in new tab"), OpenPlaceInNewTab(Location::Recent)),
     }
 }
 
 /// The menu on the tab with id `tab`.
 pub fn tab(menu: ContextMenu, tab: u64, count: usize) -> ContextMenu {
-    let menu = menu.item("Duplicate tab", DuplicateTab(tab)).separator().item("Close tab", CloseTabWithId(tab));
-    if count > 1 { menu.item("Close other tabs", CloseOtherTabs(tab)) } else { menu }
+    let menu =
+        menu.item(tr!("Duplicate tab"), DuplicateTab(tab)).separator().item(tr!("Close tab"), CloseTabWithId(tab));
+    if count > 1 { menu.item(tr!("Close other tabs"), CloseOtherTabs(tab)) } else { menu }
 }
 
 #[cfg(test)]

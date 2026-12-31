@@ -101,7 +101,7 @@ impl Desktop {
             std::thread::sleep(Duration::from_millis(20));
         }
         let mut portal = this.command(bin());
-        portal.arg("--portal");
+        portal.arg("--portal").env("TROVE_LANG", "en");
         this.spawn(portal, "trove-portal");
         this.wait_name(PORTAL_NAME);
         this
@@ -336,7 +336,7 @@ fn real_show_item_properties() {
     }
     let mut desktop = Desktop::start(false);
     let mut service = desktop.command(bin());
-    service.arg("--file-manager");
+    service.arg("--file-manager").env("TROVE_LANG", "en");
     desktop.spawn(service, "trove-file-manager");
     desktop.wait_name(FILE_MANAGER_NAME);
     let item = desktop.dir.path().join("home/Reports/q3.txt");
@@ -366,7 +366,7 @@ fn real_running_trove_shows_items() {
     let mut desktop = Desktop::start(false);
     let home = desktop.dir.path().join("home");
     let mut trove = desktop.command(bin());
-    trove.arg(&home);
+    trove.arg(&home).env("TROVE_LANG", "en");
     desktop.spawn(trove, "trove-running");
     desktop.wait_name(FILE_MANAGER_NAME);
     let first = desktop.wait_windows(APP_ID, 1, Duration::from_secs(30));

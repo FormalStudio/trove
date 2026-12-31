@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use trove_i18n::tr;
 
 use nd::core::WindowId;
 use nd::prelude::*;
@@ -638,9 +639,9 @@ impl Root {
             View::Grid => 1,
             View::Columns => 2,
         };
-        segmented("view", ["List", "Grid", "Columns"])
+        segmented("view", [tr!("List"), tr!("Grid"), tr!("Columns")])
             .icons([icons::list_view(), icons::grid_view(), icons::columns_view()])
-            .label("View")
+            .label(tr!("View"))
             .selected(at)
             .on_change(|e: &SelectChanged, window, cx| {
                 let action: &dyn Action = match e.index {
@@ -662,13 +663,13 @@ impl Root {
         menu_button("view", glyph, move |menu, _, _| {
             if crate::theme::adwaita() {
                 return menu
-                    .entry(MenuItem::action("List", ListView).radio(view == View::List))
-                    .entry(MenuItem::action("Grid", GridView).radio(view == View::Grid))
-                    .entry(MenuItem::action("Columns", crate::keys::ColumnsView).radio(view == View::Columns));
+                    .entry(MenuItem::action(tr!("List"), ListView).radio(view == View::List))
+                    .entry(MenuItem::action(tr!("Grid"), GridView).radio(view == View::Grid))
+                    .entry(MenuItem::action(tr!("Columns"), crate::keys::ColumnsView).radio(view == View::Columns));
             }
-            menu.item("List", ListView).item("Grid", GridView).item("Columns", crate::keys::ColumnsView)
+            menu.item(tr!("List"), ListView).item(tr!("Grid"), GridView).item(tr!("Columns"), crate::keys::ColumnsView)
         })
-        .tooltip("View")
+        .tooltip(tr!("View"))
     }
 
     fn tab_strip(&self, cx: &App) -> impl IntoElement + use<> {
@@ -702,7 +703,7 @@ impl Root {
         tab_strip("tabs")
             .presentation(TabStyle::Strip)
             .add_button(true)
-            .label("Tabs")
+            .label(tr!("Tabs"))
             .tabs(specs.collect::<Vec<_>>())
             .selected(active)
             .on_select(move |e: &TabChanged, window, cx| {
@@ -759,8 +760,8 @@ impl Root {
         let title = chrome.as_ref().map(|c| c.title.clone()).unwrap_or_default();
         let search = self.active_tab().read(cx).search().clone();
         let field = search_field("search", &search)
-            .label("Search")
-            .placeholder(format!("Search {title}"))
+            .label(tr!("Search"))
+            .placeholder(tr!("Search {folder}", folder = title))
             .key_context(SEARCH)
             .w(px(240.));
         let adwaita = crate::theme::adwaita();
@@ -777,9 +778,12 @@ impl Root {
             }
         }
         let toolbar = bar
-            .navigation(icon_button("back", Icon::ChevronLeft).tooltip("Back").disabled(!can_back).dispatch(Back))
+            .navigation(icon_button("back", Icon::ChevronLeft).tooltip(tr!("Back")).disabled(!can_back).dispatch(Back))
             .navigation(
-                icon_button("forward", Icon::ChevronRight).tooltip("Forward").disabled(!can_forward).dispatch(Forward),
+                icon_button("forward", Icon::ChevronRight)
+                    .tooltip(tr!("Forward"))
+                    .disabled(!can_forward)
+                    .dispatch(Forward),
             );
         // Where the toolbar shows the window's title (the folder's name), the controls sit at
         // its trailing edge in groups of their own, as Finder's do, and the path bar goes under
@@ -802,7 +806,7 @@ impl Root {
         let toolbar = if !adwaita && self.files_w(cx) >= SEARCH_ROOM {
             toolbar.persistent_search(field)
         } else {
-            toolbar.item(field.tooltip("Search"))
+            toolbar.item(field.tooltip(tr!("Search")))
         };
         // The system's inspector toggle sits over the preview pane, at the window's trailing edge.
         let results = self.active_tab().read(cx).showing_results();
@@ -816,7 +820,7 @@ impl Root {
             // Look instead: it does not come and go while the sidebar slides.
             toolbar.item(
                 icon_button("preview-toggle", Icon::PanelRight)
-                    .tooltip("Preview")
+                    .tooltip(tr!("Preview"))
                     .checked(self.shows_preview(cx) && self.preview_fits(self.beside_sidebar_w(), cx))
                     .dispatch(TogglePreview),
             )
@@ -1029,9 +1033,9 @@ impl Root {
             Decision::Refuse(title) => nd::chrome::alert(cx, self.window, Alert::new(title), |_, _| {}),
             Decision::Accept(paths) => self.pick_finish(paths, cx),
             Decision::Replace { paths, title } => {
-                let message = "Replacing overwrites what is there now.";
+                let message = tr!("Replacing overwrites what is there now.");
                 let me = self.me();
-                crate::ops::confirm(cx, self.window, title, Some(message), "Replace", move |cx| {
+                crate::ops::confirm(cx, self.window, title, Some(message), tr!("Replace"), move |cx| {
                     let _ = me.update(cx, |r, cx| r.pick_finish(paths, cx));
                 });
             }

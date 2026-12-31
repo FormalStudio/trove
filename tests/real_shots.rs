@@ -104,6 +104,7 @@ fn real_readme_screenshot() {
         let toml = shots.join(format!("theme-{scheme}.toml"));
         std::fs::write(&toml, format!("appearance = \"{scheme}\"\n")).unwrap();
         let mut options = LaunchOptions::new(bin())
+            .env("TROVE_LANG", "en")
             .arg(root.join("Gallery").display().to_string())
             .env("TROVE_DEMO", "1")
             .env("ND_THEME_TOML", toml.display().to_string());
@@ -156,7 +157,10 @@ fn real_docs_images() {
         println!("screenshot {}", out.display());
     };
 
-    let mut options = LaunchOptions::new(bin()).env("TROVE_DEMO", "1").env("ND_THEME_TOML", toml.display().to_string());
+    let mut options = LaunchOptions::new(bin())
+        .env("TROVE_LANG", "en")
+        .env("TROVE_DEMO", "1")
+        .env("ND_THEME_TOML", toml.display().to_string());
     for (key, value) in &env {
         options = options.env(*key, value.clone());
     }
@@ -217,7 +221,10 @@ fn real_sheet_shots() {
         println!("screenshot {}", out.display());
     };
 
-    let mut options = LaunchOptions::new(bin()).env("TROVE_DEMO", "1").env("ND_THEME_TOML", toml.display().to_string());
+    let mut options = LaunchOptions::new(bin())
+        .env("TROVE_LANG", "en")
+        .env("TROVE_DEMO", "1")
+        .env("ND_THEME_TOML", toml.display().to_string());
     for (key, value) in &env {
         options = options.env(*key, value.clone());
     }
@@ -298,6 +305,7 @@ fn real_chrome_shots() {
             println!("screenshot {}", file.display());
         };
         let mut options = LaunchOptions::new(bin())
+            .env("TROVE_LANG", "en")
             .arg(gallery.display().to_string())
             .env("TROVE_DEMO", "1")
             .env("ND_THEME_TOML", toml.display().to_string());

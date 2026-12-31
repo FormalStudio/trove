@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+trove-i18n.workspace = true
 flume.workspace = true
 percent-encoding = "2"
 

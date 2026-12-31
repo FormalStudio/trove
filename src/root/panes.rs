@@ -2,6 +2,7 @@ use super::*;
 use crate::session::{SavedSplit, TabState};
 use crate::tab::{GRID_ID, RENAME_FIELD, TABLE_ID, VIEW_ID};
 use nd::actions::{FocusNext, FocusPrevious};
+use trove_i18n::tr;
 
 const PANE_MIN: f32 = 300.;
 const ROW_MIN: f32 = 120.;
@@ -230,7 +231,7 @@ impl Root {
         let id = self.tabs[self.active].0;
         split("folder-panes", axis)
             .size_full()
-            .label("Folders")
+            .label(tr!("Folders"))
             .ratio(ratio)
             .first_pane(pane(first, "first-pane", "first-folder"))
             .second_pane(pane(second, "second-pane", "second-folder"))

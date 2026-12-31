@@ -71,6 +71,7 @@ fn real_view_frames() {
     };
     let launch = |at: &Path| {
         let mut options = LaunchOptions::new(bin())
+            .env("TROVE_LANG", "en")
             .arg(at.display().to_string())
             .env("TROVE_DEMO", "1")
             .env("ND_THEME_TOML", toml.display().to_string());
@@ -122,6 +123,7 @@ fn real_view_frames() {
     folder.push(0);
     let request = format!(r#"{{"mode":"open","title":"Open","multiple":true,"current_folder":{folder:?}}}"#);
     let mut picker = Command::new(bin())
+        .env("TROVE_LANG", "en")
         .arg("--pick")
         .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
         .env("ND_THEME_TOML", toml.display().to_string())

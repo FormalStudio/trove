@@ -55,6 +55,9 @@ https://github.com/FormalStudio/NativeDesktop --tag vX.Y.Z --locked nd-cli`) and
 A finding prints as `file:line:col: [rule] message`. Silence one only with a reason:
 `// nd-allow(rule): why` on the line or the line above.
 
+Every new interface text goes through `trove_i18n` and into all four catalogs
+([texts](docs/agents/texts.md)).
+
 The full don'ts list: [docs/agents/donts.md](docs/agents/donts.md).
 
 ## Testing

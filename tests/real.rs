@@ -42,8 +42,10 @@ fn real_light_and_dark_list_and_grid() {
     for scheme in ["light", "dark"] {
         let toml = dir.join(format!("theme-{scheme}.toml"));
         std::fs::write(&toml, format!("appearance = \"{scheme}\"\n")).unwrap();
-        let mut options =
-            LaunchOptions::new(bin()).env("TROVE_DEMO", "1").env("ND_THEME_TOML", toml.display().to_string());
+        let mut options = LaunchOptions::new(bin())
+            .env("TROVE_LANG", "en")
+            .env("TROVE_DEMO", "1")
+            .env("ND_THEME_TOML", toml.display().to_string());
         for (key, value) in compositor.client_env() {
             options = options.env(key, value);
         }
@@ -103,8 +105,10 @@ fn real_file_operations() {
     for scheme in ["light", "dark"] {
         let toml = dir.join(format!("theme-{scheme}.toml"));
         std::fs::write(&toml, format!("appearance = \"{scheme}\"\n")).unwrap();
-        let mut options =
-            LaunchOptions::new(bin()).env("TROVE_DEMO", "1").env("ND_THEME_TOML", toml.display().to_string());
+        let mut options = LaunchOptions::new(bin())
+            .env("TROVE_LANG", "en")
+            .env("TROVE_DEMO", "1")
+            .env("ND_THEME_TOML", toml.display().to_string());
         for (key, value) in &env {
             options = options.env(*key, value.clone());
         }
@@ -167,6 +171,7 @@ fn real_cold_start() {
     for run in 0..10 {
         let mut child = compositor
             .command(bin())
+            .env("TROVE_LANG", "en")
             .env("TROVE_DEMO", "1")
             .env("TROVE_TRACE", "1")
             .stdout(Stdio::null())

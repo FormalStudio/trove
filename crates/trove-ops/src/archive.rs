@@ -3,6 +3,7 @@ use std::io::{self, BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
+use trove_i18n::tr;
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
@@ -28,7 +29,7 @@ impl Drop for Part {
 
 pub(crate) fn compress(ctx: &mut Ctx, paths: &[PathBuf], dest: &Path) -> R<()> {
     let Some(first) = paths.first() else {
-        return fail("Nothing to compress");
+        return fail(tr!("Nothing to compress"));
     };
     let target = if dest.is_dir() {
         let name = if paths.len() == 1 { format!("{}.zip", name_of(first)) } else { "Archive.zip".to_owned() };
@@ -37,7 +38,7 @@ pub(crate) fn compress(ctx: &mut Ctx, paths: &[PathBuf], dest: &Path) -> R<()> {
         dest.to_path_buf()
     };
     let Some(dir) = target.parent() else {
-        return fail("Invalid archive location");
+        return fail(tr!("Invalid archive location"));
     };
     let final_path = dir.join(free_name(dir, &name_of(&target), false));
     count(ctx, paths)?;
@@ -166,7 +167,7 @@ impl Version {
 fn version(path: &Path) -> R<Version> {
     let m = fs::symlink_metadata(path).at(path)?;
     if !m.is_file() {
-        return fail("Choose a regular archive file");
+        return fail(tr!("Choose a regular archive file"));
     }
     metadata_version(path, &m)
 }
@@ -177,13 +178,13 @@ pub(crate) fn item_version(path: &Path) -> R<Version> {
 
 pub(crate) fn metadata_version(path: &Path, m: &fs::Metadata) -> R<Version> {
     let Some(id) = sys::identity(m, path) else {
-        return fail(format!("Cannot identify \"{}\"", name_of(path)));
+        return fail(tr!("Cannot identify \"{name}\"", name = name_of(path)));
     };
     Ok(Version { id, born: m.created().ok(), folder: m.is_dir(), size: m.len(), modified: m.modified().at(path)? })
 }
 
 pub(crate) fn extract_and_trash(ctx: &mut Ctx, archive: &Path) -> R<()> {
-    let Some(parent) = archive.parent() else { return fail("Invalid archive location") };
+    let Some(parent) = archive.parent() else { return fail(tr!("Invalid archive location")) };
     let before = version(archive)?;
     extract(ctx, archive, parent)?;
     trash_if_complete(ctx, archive, before)
@@ -192,10 +193,10 @@ pub(crate) fn extract_and_trash(ctx: &mut Ctx, archive: &Path) -> R<()> {
 fn trash_if_complete(ctx: &mut Ctx, archive: &Path, before: Version) -> R<()> {
     ctx.check_cancel()?;
     if ctx.created.is_empty() || ctx.skipped > 0 {
-        return fail("Extraction was incomplete. The archive was left in place");
+        return fail(tr!("Extraction was incomplete. The archive was left in place"));
     }
     if version(archive)? != before {
-        return fail("The archive changed during extraction and was left in place");
+        return fail(tr!("The archive changed during extraction and was left in place"));
     }
     crate::trash::trash_paths(ctx, &[archive.to_path_buf()])
 }
@@ -204,7 +205,7 @@ pub(crate) fn extract(ctx: &mut Ctx, archive: &Path, dest_dir: &Path) -> R<()> {
     let name = name_of(archive);
     fs::metadata(archive).at(archive)?;
     if !fs::metadata(dest_dir).at(dest_dir)?.is_dir() {
-        return fail(format!("{} is not a folder", name_of(dest_dir)));
+        return fail(tr!("{name} is not a folder", name = name_of(dest_dir)));
     }
     let staging = staging(dest_dir, &name)?;
     let result = extract_into(ctx, archive, &name, &staging);
@@ -245,9 +246,9 @@ fn extract_into(ctx: &mut Ctx, archive: &Path, name: &str, staging: &Path) -> R<
                 Command::new(tar).arg("--no-same-owner").arg("-xf").arg(archive).arg("-C").arg(staging),
             );
         }
-        return fail(format!("Cannot extract \"{name}\": tar is not installed"));
+        return fail(tr!("Cannot extract \"{name}\": tar is not installed", name = name));
     }
-    fail(format!("Cannot extract \"{name}\": bsdtar is not installed"))
+    fail(tr!("Cannot extract \"{name}\": bsdtar is not installed", name = name))
 }
 
 fn run_tool(ctx: &mut Ctx, cmd: &mut Command) -> R<()> {
@@ -262,7 +263,7 @@ fn run_tool(ctx: &mut Ctx, cmd: &mut Command) -> R<()> {
         .map_err(|e| Stop::Failed(io_message(&e)))?;
     // Drain while the tool runs so a long list of warnings cannot fill the pipe.
     // Even a zero exit with warnings is insufficient to discard the original.
-    let mut stderr = child.stderr.take().ok_or_else(|| Stop::Failed("Cannot read extraction warnings".into()))?;
+    let mut stderr = child.stderr.take().ok_or_else(|| Stop::Failed(tr!("Cannot read extraction warnings").into()))?;
     let warnings = std::thread::spawn(move || {
         let mut first = Vec::new();
         stderr.by_ref().take(4096).read_to_end(&mut first)?;
@@ -281,7 +282,7 @@ fn run_tool(ctx: &mut Ctx, cmd: &mut Command) -> R<()> {
                     .join()
                     .ok()
                     .and_then(Result::ok)
-                    .ok_or_else(|| Stop::Failed("Cannot read extraction warnings".into()))?;
+                    .ok_or_else(|| Stop::Failed(tr!("Cannot read extraction warnings").into()))?;
                 if status.success() {
                     if !bytes.is_empty() {
                         ctx.skipped += 1;
@@ -289,8 +290,8 @@ fn run_tool(ctx: &mut Ctx, cmd: &mut Command) -> R<()> {
                     return Ok(());
                 }
                 let err = String::from_utf8_lossy(&bytes);
-                let line = err.lines().next().unwrap_or("the archive could not be read");
-                return fail(format!("Extract failed: {line}"));
+                let line = err.lines().next().unwrap_or(tr!("the archive could not be read"));
+                return fail(tr!("Extract failed: {line}", line = line));
             }
             Ok(None) => {
                 ctx.progress(false);
@@ -312,7 +313,7 @@ fn extract_zip(ctx: &mut Ctx, archive: &Path, staging: &Path) -> R<()> {
     for i in 0..zip.len() {
         ctx.check_cancel()?;
         let mut entry = zip.by_index(i).map_err(zip_err)?;
-        let unsafe_path = || fail(format!("Unsafe path in archive: {}", entry.name().unwrap_or_default()));
+        let unsafe_path = || fail(tr!("Unsafe path in archive: {path}", path = entry.name().unwrap_or_default()));
         let Some(rel) = entry.enclosed_name() else {
             return unsafe_path();
         };
@@ -331,7 +332,7 @@ fn extract_zip(ctx: &mut Ctx, archive: &Path, staging: &Path) -> R<()> {
                 let mut target = String::new();
                 entry.read_to_string(&mut target).at(&out)?;
                 if sys::share(Path::new(&target)).is_some() {
-                    return fail(format!("Unsafe path in archive: {}", name_of(&out)));
+                    return fail(tr!("Unsafe path in archive: {path}", path = name_of(&out)));
                 }
                 sys::symlink(Path::new(&target), &out).at(&out)?;
             } else {
@@ -374,7 +375,7 @@ fn place_extracted(ctx: &mut Ctx, staging: &Path, dest_dir: &Path, stem: &str) -
     let mut entries: Vec<PathBuf> =
         fs::read_dir(staging).at(staging)?.map(|e| e.map(|e| e.path())).collect::<io::Result<_>>().at(staging)?;
     if entries.is_empty() {
-        return fail("The archive is empty");
+        return fail(tr!("The archive is empty"));
     }
     let (from, name) = if entries.len() == 1 {
         let only = entries.remove(0);

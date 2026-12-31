@@ -3,6 +3,7 @@ use std::io::{self, Read, Write};
 #[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
+use trove_i18n::{tr, tr_n};
 
 use crate::Resolution;
 use crate::archive::{item_version, metadata_version};
@@ -67,7 +68,7 @@ pub(crate) fn transfer(ctx: &mut Ctx, mode: Mode, items: &[(PathBuf, PathBuf)]) 
     for (src, dest_dir) in items {
         let m = meta(src)?;
         if !fs::metadata(dest_dir).at(dest_dir)?.is_dir() {
-            return fail(format!("{} is not a folder", name_of(dest_dir)));
+            return fail(tr!("{name} is not a folder", name = name_of(dest_dir)));
         }
         if is_real_dir(&m) {
             let real_dest = fs::canonicalize(dest_dir).at(dest_dir)?;
@@ -76,8 +77,12 @@ pub(crate) fn transfer(ctx: &mut Ctx, mode: Mode, items: &[(PathBuf, PathBuf)]) 
                 _ => src.clone(),
             };
             if real_dest.starts_with(&real_src) {
-                let verb = if mode == Mode::Move { "move" } else { "copy" };
-                return fail(format!("Cannot {verb} \"{}\" into itself", name_of(src)));
+                let name = name_of(src);
+                return fail(if mode == Mode::Move {
+                    tr!("Cannot move \"{name}\" into itself", name = name)
+                } else {
+                    tr!("Cannot copy \"{name}\" into itself", name = name)
+                });
             }
         }
     }
@@ -149,11 +154,12 @@ pub(crate) fn transfer(ctx: &mut Ctx, mode: Mode, items: &[(PathBuf, PathBuf)]) 
 /// they or their copies changed after it.
 pub(crate) fn left_in_place(ctx: &Ctx) -> R<()> {
     match ctx.skipped {
-        0 if ctx.kept > 0 => Err(Stop::Changed("Copied, but kept the originals of what changed meanwhile".into())),
+        0 if ctx.kept > 0 => Err(Stop::Changed(tr!("Copied, but kept the originals of what changed meanwhile").into())),
         0 => Ok(()),
-        1 => fail("Copied, but kept the originals: they hold a pipe, socket or device that cannot be moved"),
-        n => fail(format!(
-            "Copied, but kept the originals: they hold {n} pipes, sockets or devices that cannot be moved"
+        n => fail(tr_n!(
+            n,
+            "Copied, but kept the originals: they hold a pipe, socket or device that cannot be moved",
+            "Copied, but kept the originals: they hold {count} pipes, sockets or devices that cannot be moved"
         )),
     }
 }
@@ -167,7 +173,7 @@ pub(crate) fn move_exact(ctx: &mut Ctx, pairs: &[(PathBuf, PathBuf)], infos: &[T
         ctx.set_current(from);
         meta(from)?;
         if exists(to) {
-            return fail(format!("\"{}\" already exists", name_of(to)));
+            return fail(tr!("\"{name}\" already exists", name = name_of(to)));
         }
         if let Some(parent) = to.parent() {
             ensure_dir(parent).at(parent)?;
@@ -209,7 +215,7 @@ pub(crate) fn move_entry(ctx: &mut Ctx, src: &Path, dest: &Path, replace: bool) 
                 return Ok(());
             }
             (false, true) => {
-                return fail(format!("Cannot replace folder \"{}\" with a file", name_of(dest)));
+                return fail(tr!("Cannot replace folder \"{name}\" with a file", name = name_of(dest)));
             }
             (true, false) => fs::remove_file(dest).at(dest)?,
             (false, false) => {}
@@ -239,7 +245,9 @@ pub(crate) fn move_entry(ctx: &mut Ctx, src: &Path, dest: &Path, replace: bool) 
             done?;
             if ctx.skipped == skipped { remove_copied(ctx, &copied) } else { Ok(()) }
         }
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => fail(format!("\"{}\" already exists", name_of(dest))),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            fail(tr!("\"{name}\" already exists", name = name_of(dest)))
+        }
         Err(e) => Err(e).at(src),
     }
 }
@@ -327,7 +335,7 @@ pub(crate) fn copy_entry(ctx: &mut Ctx, src: &Path, dest: &Path, replace: bool) 
     let dest_meta = fs::symlink_metadata(dest).ok();
     if replace && let Some(dm) = &dest_meta {
         match (ft.is_dir(), is_real_dir(dm)) {
-            (false, true) => return fail(format!("Cannot replace folder \"{}\" with a file", name_of(dest))),
+            (false, true) => return fail(tr!("Cannot replace folder \"{name}\" with a file", name = name_of(dest))),
             (true, false) => fs::remove_file(dest).at(dest)?,
             _ => {}
         }
@@ -580,17 +588,17 @@ pub(crate) fn delete_tree(ctx: &mut Ctx, path: &Path) -> R<()> {
 pub(crate) fn rename(ctx: &mut Ctx, path: &Path, new_name: &str) -> R<()> {
     let name = new_name.trim();
     if name.is_empty() {
-        return fail("The name cannot be empty");
+        return fail(tr!("The name cannot be empty"));
     }
     if name.contains(sys::bad_name_char) {
-        return fail(sys::BAD_NAME);
+        return fail(trove_i18n::text(sys::BAD_NAME));
     }
     if name == "." || name == ".." {
-        return fail(format!("\"{name}\" is not a valid name"));
+        return fail(tr!("\"{name}\" is not a valid name", name = name));
     }
     let m = meta(path)?;
     let Some(parent) = path.parent() else {
-        return fail("Cannot rename the root folder");
+        return fail(tr!("Cannot rename the root folder"));
     };
     let target = parent.join(name);
     if name_of(path) == name {
@@ -603,11 +611,13 @@ pub(crate) fn rename(ctx: &mut Ctx, path: &Path, new_name: &str) -> R<()> {
         Ok(tm) if sys::same_file(&tm, &target, &m, path) && name_of(path).to_lowercase() == name.to_lowercase() => {
             fs::rename(path, &target)
         }
-        Ok(_) => return fail(format!("\"{name}\" already exists")),
+        Ok(_) => return fail(tr!("\"{name}\" already exists", name = name)),
         Err(_) => rename_noreplace(path, &target),
     };
     match renamed {
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return fail(format!("\"{name}\" already exists")),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            return fail(tr!("\"{name}\" already exists", name = name));
+        }
         r => r.at(path)?,
     }
     ctx.pairs.push((path.to_path_buf(), target.clone()));
@@ -661,10 +671,10 @@ pub(crate) fn set_marks(ctx: &mut Ctx, edits: &[(PathBuf, marks::Edit)]) -> R<()
 
 pub(crate) fn create(ctx: &mut Ctx, parent: &Path, name: &str, folder: bool, data: &[u8]) -> R<()> {
     if name.is_empty() || name.contains(sys::bad_name_char) || name == "." || name == ".." {
-        return fail(format!("\"{name}\" is not a valid name"));
+        return fail(tr!("\"{name}\" is not a valid name", name = name));
     }
     if !fs::metadata(parent).at(parent)?.is_dir() {
-        return fail(format!("{} is not a folder", name_of(parent)));
+        return fail(tr!("{name} is not a folder", name = name_of(parent)));
     }
     let mut candidate = free_name(parent, name, folder);
     loop {
@@ -693,7 +703,7 @@ pub(crate) fn create(ctx: &mut Ctx, parent: &Path, name: &str, folder: bool, dat
 pub(crate) fn make_links(ctx: &mut Ctx, paths: &[PathBuf]) -> R<()> {
     for path in paths {
         let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
-            return fail(format!("{} has no folder to put a link in", path.display()));
+            return fail(tr!("{path} has no folder to put a link in", path = path.display()));
         };
         let is_dir = is_real_dir(&meta(path)?);
         let link = dir.join(link_name(dir, &name.to_string_lossy(), is_dir));
@@ -707,7 +717,7 @@ pub(crate) fn make_links(ctx: &mut Ctx, paths: &[PathBuf]) -> R<()> {
 pub(crate) fn from_template(ctx: &mut Ctx, template: &Path, parent: &Path) -> R<()> {
     let is_dir = is_real_dir(&meta(template)?);
     if !fs::metadata(parent).at(parent)?.is_dir() {
-        return fail(format!("{} is not a folder", name_of(parent)));
+        return fail(tr!("{name} is not a folder", name = name_of(parent)));
     }
     count(ctx, &[template.to_path_buf()])?;
     let dest = parent.join(free_name(parent, &name_of(template), is_dir));

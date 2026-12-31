@@ -6,6 +6,7 @@ use std::io::{Seek, SeekFrom};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
+use trove_i18n::tr;
 
 use zbus::Connection;
 use zbus::export::serde::Serialize;
@@ -66,7 +67,7 @@ fn reason(error: zbus::Error) -> String {
     match error {
         zbus::Error::MethodError(name, detail, _) => {
             if name.as_str().ends_with("NotAuthorizedDismissed") {
-                return "Authentication was cancelled".to_owned();
+                return tr!("Authentication was cancelled").to_owned();
             }
             detail.unwrap_or_else(|| name.to_string())
         }

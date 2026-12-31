@@ -66,7 +66,7 @@ impl Rig {
         let env = compositor.client_env();
         let runtime = env.iter().find(|(k, _)| *k == "XDG_RUNTIME_DIR").map(|(_, v)| v.clone()).unwrap();
         let root = Path::new(&runtime).join("trove-demo");
-        let mut options = LaunchOptions::new(bin()).env("TROVE_DEMO", "1");
+        let mut options = LaunchOptions::new(bin()).env("TROVE_LANG", "en").env("TROVE_DEMO", "1");
         for (key, value) in env {
             options = options.env(key, value);
         }

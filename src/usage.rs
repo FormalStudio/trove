@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use trove_i18n::{tr, tr_mark, tr_n};
 
 use nd::core::WindowId;
 use nd::prelude::*;
@@ -42,7 +43,7 @@ const LIST_W: f32 = 320.;
 const BAR_W: f32 = 48.;
 /// A file's rectangle carries its name from this size up.
 const NAMED_FILE: (f32, f32) = (96., 40.);
-const VIEWS: [&str; 2] = ["Kinds", "Developer"];
+const VIEWS: [&str; 2] = [tr_mark!("Kinds"), tr_mark!("Developer")];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Scan {
@@ -86,7 +87,7 @@ pub fn open(cx: &mut App, root: PathBuf) -> WindowHandle<UsageView> {
     crate::trace::timed("usage open", || {
         crate::init(cx);
         let options = WindowOptions::main("usage")
-            .title(format!("Disk Usage of {}", title_of(&root)))
+            .title(tr!("Disk Usage of {name}", name = title_of(&root)))
             .size(size(px(1040.), px(680.)))
             .min_size(size(px(680.), px(420.)));
         cx.open_window(options, move |window, cx| {
@@ -102,6 +103,14 @@ pub fn open_demo(cx: &mut App) -> WindowId {
     let window = open(cx, root);
     window.root().clone().update(cx, |v, cx| v.drain(Duration::from_secs(10), cx));
     window.id()
+}
+
+/// What `node` is called on screen. The files folded into one node have no name on disk.
+fn shown_name(node: &DuNode) -> String {
+    match node.kind {
+        DuKind::Rest => tr_n!(node.items, "{count} smaller file", "{count} smaller files"),
+        _ => node.name.clone(),
+    }
 }
 
 fn title_of(path: &std::path::Path) -> String {
@@ -375,9 +384,9 @@ impl UsageView {
         if self.pending.is_some() || !path.starts_with(&self.root) || path == self.root {
             return;
         }
-        let title = format!("Move \u{201c}{}\u{201d} to the Trash?", ops::name_of(&path));
+        let title = tr!("Move \u{201c}{name}\u{201d} to the Trash?", name = ops::name_of(&path));
         let me = cx.weak_entity();
-        ops::confirm(cx, self.window, title, None, "Move to Trash", move |cx| {
+        ops::confirm(cx, self.window, title, None, tr!("Move to Trash"), move |cx| {
             let _ = me.update(cx, |this, cx| this.trash(path, cx));
         });
     }
@@ -407,7 +416,7 @@ impl UsageView {
             }
             Some(Some(error)) => {
                 self.pending = None;
-                self.error = (!error.is_empty()).then_some(error);
+                self.error = (!error.is_empty()).then(|| ops::shown_error(error));
                 cx.notify();
             }
         }
@@ -452,7 +461,7 @@ impl UsageView {
         let Some(folder) = self.folder() else { return String::new() };
         let item = self.hovered.or(self.selected).and_then(|i| folder.children.get(i));
         let (name, node) = match item {
-            Some(node) => (self.folder_path().join(&node.name).display().to_string(), node),
+            Some(node) => (self.folder_path().join(shown_name(node)).display().to_string(), node),
             None => (self.folder_path().display().to_string(), folder),
         };
         let mut line = format!("{name} \u{b7} {}", format::size(node.size));
@@ -469,10 +478,10 @@ impl UsageView {
     }
 
     fn menu_for(menu: ContextMenu, path: PathBuf, folder: bool) -> ContextMenu {
-        menu.item(if folder { "Open in Trove" } else { "Show in Trove" }, ShowInTrove(path.clone()))
-            .item("Copy path", CopyPathOf(path.clone()))
+        menu.item(if folder { tr!("Open in Trove") } else { tr!("Show in Trove") }, ShowInTrove(path.clone()))
+            .item(tr!("Copy path"), CopyPathOf(path.clone()))
             .separator()
-            .item_destructive("Move to Trash", TrashMeasured(path))
+            .item_destructive(tr!("Move to Trash"), TrashMeasured(path))
     }
 
     /// A row of the developer's view: what the folder is, where, and how much it holds.
@@ -555,7 +564,7 @@ impl UsageView {
             .h(px(ROW_H))
             .gap(theme.spacing.sm)
             .child(mark)
-            .child(div().flex_1().min_w_0().child(text(node.name.clone()).truncate()))
+            .child(div().flex_1().min_w_0().child(text(shown_name(node)).truncate()))
             .child(bar)
             .child(
                 div().w(px(64.)).flex_none().child(
@@ -578,7 +587,7 @@ impl UsageView {
         let (tap, open, hover, menu) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let label = |d: Div| {
             d.child(
-                div().flex_1().min_w_0().child(text(node.name.clone()).text_size(theme.type_scale.caption).truncate()),
+                div().flex_1().min_w_0().child(text(shown_name(node)).text_size(theme.type_scale.caption).truncate()),
             )
             .child(
                 text(format::size(node.size))
@@ -774,19 +783,19 @@ impl UsageView {
                 .iter()
                 .enumerate()
                 .map(|(slot, (ext, bytes))| {
-                    let label = if ext.is_empty() { "no extension".to_owned() } else { format!(".{ext}") };
+                    let label = if ext.is_empty() { tr!("no extension").to_owned() } else { format!(".{ext}") };
                     key(slot_color(slot as u8), label, Some(*bytes))
                 })
                 .collect()
         };
         if self.tree.is_some() {
-            let other = if self.dev { "Everything else" } else { "Other" };
+            let other = if self.dev { tr!("Everything else") } else { tr!("Other") };
             keys.push(key(slot_color(SLOTS as u8), other.to_owned(), None));
         }
         if self.dev && self.tree.is_some() {
             keys.push(
                 div().flex_none().child(
-                    text(format!("{} can be rebuilt", format::size(crate::du_cli::reclaimable(&self.finds))))
+                    text(tr!("{size} can be rebuilt", size = format::size(crate::du_cli::reclaimable(&self.finds))))
                         .id("usage-reclaimable")
                         .text_size(theme.type_scale.caption)
                         .text_color(theme.text.secondary)
@@ -816,7 +825,7 @@ impl UsageView {
         let name = title_of(&self.root);
         match &self.scan {
             Scan::Running(p) => {
-                let page = status_page(format!("Measuring {name}"))
+                let page = status_page(tr!("Measuring {name}", name = name))
                     .id("usage-measuring")
                     .icon(icons::for_volume(trove_fs::VolumeKind::Internal))
                     .description(format!("{} \u{b7} {}", format::items(p.items as usize), format::size(p.bytes)))
@@ -830,22 +839,22 @@ impl UsageView {
                     .child(progress(None).id("usage-walking").w(px(220.)))
                     .into_any_element()
             }
-            Scan::Failed => status_page(format!("{name} can\u{2019}t be read"))
+            Scan::Failed => status_page(tr!("{name} can\u{2019}t be read", name = name))
                 .id("usage-failed")
                 .icon(Icon::Folder)
-                .description("Trove has no permission to look inside it, or it is gone.")
+                .description(tr!("Trove has no permission to look inside it, or it is gone."))
                 .into_any_element(),
             Scan::Done if self.folder().is_none_or(|f| f.children.is_empty()) => {
-                status_page("Nothing in here").id("usage-empty").icon(Icon::Folder).compact().into_any_element()
+                status_page(tr!("Nothing in here")).id("usage-empty").icon(Icon::Folder).compact().into_any_element()
             }
             Scan::Done if self.dev && self.finds.is_empty() => {
                 let map = self.map(cx);
                 let theme = &crate::theme::on_view(cx);
                 let map = div().flex_1().min_w_0().h_full().p(theme.spacing.sm).child(map);
-                let none = status_page("Nothing to rebuild")
+                let none = status_page(tr!("Nothing to rebuild"))
                     .id("usage-no-finds")
                     .icon(Icon::symbolic("applications-development-symbolic", Icon::Code))
-                    .description("No worktrees, build output, dependencies or caches in here.")
+                    .description(tr!("No worktrees, build output, dependencies or caches in here."))
                     .compact();
                 h_flex()
                     .size_full()
@@ -919,25 +928,25 @@ impl Render for UsageView {
         }
         let up = self.path.len();
         let toolbar = toolbar()
-            .title(format!("Disk Usage of {}", title_of(&self.root)))
+            .title(tr!("Disk Usage of {name}", name = title_of(&self.root)))
             .navigation(
                 icon_button("usage-up", Icon::ArrowUp)
-                    .tooltip("Enclosing folder")
+                    .tooltip(tr!("Enclosing folder"))
                     .disabled(up == 0)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.go_to(up.saturating_sub(1), cx))),
             )
-            .item(segmented("usage-view", VIEWS).selected(usize::from(self.dev)).on_change(cx.listener(
-                |this, e: &SelectChanged, _, cx| {
+            .item(segmented("usage-view", VIEWS.map(trove_i18n::text)).selected(usize::from(self.dev)).on_change(
+                cx.listener(|this, e: &SelectChanged, _, cx| {
                     let on = e.index == 1;
                     crate::settings::set(cx, "usage_developer", &on);
                     this.set_developer(on, cx);
-                },
-            )));
+                }),
+            ));
         // Where toolbar items share a glass capsule, the rescan button gets its own.
         let toolbar = if nd::platform::has(nd::platform::Feature::ToolbarTitle) { toolbar.space() } else { toolbar };
         let toolbar = toolbar.item(
             icon_button("usage-rescan", Icon::symbolic("view-refresh-symbolic", Icon::RotateCw))
-                .tooltip("Measure again")
+                .tooltip(tr!("Measure again"))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.rescan(cx))),
         );
         let content = v_flex()

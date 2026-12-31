@@ -66,6 +66,7 @@ fn real_header_in_a_narrow_window() {
         img.save(gallery.join(format!("{name}.png"))).unwrap();
     }
     let mut options = LaunchOptions::new(bin())
+        .env("TROVE_LANG", "en")
         .arg(gallery.display().to_string())
         .env("TROVE_DEMO", "1")
         .env("ND_THEME_TOML", toml.display().to_string());

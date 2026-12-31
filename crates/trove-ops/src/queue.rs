@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use trove_i18n::{tr, tr_n};
 
 use crate::fsops::{self, Mode};
 use crate::job::{Ctx, Job, R, Stop, name_of};
@@ -181,7 +182,7 @@ impl Worker {
                 ctx.check_cancel().and_then(|()| execute(&mut ctx, job))
             }
             None => {
-                ctx.emit(OpEvent::Started { job: id, title: "Nothing to undo".into() });
+                ctx.emit(OpEvent::Started { job: id, title: tr!("Nothing to undo").into() });
                 Ok(())
             }
         };
@@ -228,65 +229,84 @@ impl Worker {
     }
 }
 
-fn count_label(n: usize, one: &str) -> String {
-    if n == 1 { format!("\"{one}\"") } else { format!("{n} items") }
-}
-
 fn first_name(paths: &[PathBuf]) -> String {
     paths.first().map(|p| name_of(p)).unwrap_or_default()
 }
 
 fn title_of(job: &Job, origin: Origin) -> String {
-    let prefix = match origin {
-        Origin::Fresh => "",
-        Origin::Undo => "Undo: ",
-        Origin::Redo => "Redo: ",
-    };
     let body = match job {
-        Job::Exchange { restore, .. } => format!("Restoring {}", name_of(restore)),
+        Job::Exchange { restore, .. } => tr!("Restoring {name}", name = name_of(restore)),
         Job::Remove { items } => {
             let one = items.first().map(|(p, _)| name_of(p)).unwrap_or_default();
-            format!("Moving {} to Trash", count_label(items.len(), &one))
+            tr_n!(items.len(), "Moving \"{name}\" to Trash", "Moving {count} items to Trash", name = one)
         }
         Job::Pairs { pairs: p, .. } => {
-            format!("Moving {}", count_label(p.len(), &p.first().map(|(f, _)| name_of(f)).unwrap_or_default()))
+            let one = p.first().map(|(f, _)| name_of(f)).unwrap_or_default();
+            tr_n!(p.len(), "Moving \"{name}\"", "Moving {count} items", name = one)
         }
         Job::Op(op) => op_title(op),
     };
-    format!("{prefix}{body}")
+    match origin {
+        Origin::Fresh => body,
+        Origin::Undo => tr!("Undo: {action}", action = body),
+        Origin::Redo => tr!("Redo: {action}", action = body),
+    }
 }
 
 /// What a job for `op` is called while it waits and runs.
 pub fn op_title(op: &Op) -> String {
     match op {
-        Op::Copy { sources, .. } => format!("Copying {}", count_label(sources.len(), &first_name(sources))),
-        Op::Move { sources, .. } => format!("Moving {}", count_label(sources.len(), &first_name(sources))),
-        Op::Trash { paths } => format!("Moving {} to Trash", count_label(paths.len(), &first_name(paths))),
-        Op::Delete { paths } => format!("Deleting {}", count_label(paths.len(), &first_name(paths))),
-        Op::Rename { path, .. } => format!("Renaming \"{}\"", name_of(path)),
-        Op::NewFolder { name, .. } => format!("Creating folder \"{name}\""),
-        Op::NewFile { name, .. } | Op::NewFileWith { name, .. } => format!("Creating \"{name}\""),
-        Op::NewFromTemplate { template, .. } => format!("Creating \"{}\"", name_of(template)),
-        Op::Restore { trashed } => format!("Restoring {}", count_label(trashed.len(), &first_name(trashed))),
-        Op::EmptyTrash => "Emptying Trash".into(),
-        Op::Duplicate { paths } => format!("Duplicating {}", count_label(paths.len(), &first_name(paths))),
-        Op::MakeLink { paths } => format!("Linking {}", count_label(paths.len(), &first_name(paths))),
-        Op::Compress { paths, .. } => format!("Compressing {}", count_label(paths.len(), &first_name(paths))),
+        Op::Copy { sources, .. } => {
+            tr_n!(sources.len(), "Copying \"{name}\"", "Copying {count} items", name = first_name(sources))
+        }
+        Op::Move { sources, .. } => {
+            tr_n!(sources.len(), "Moving \"{name}\"", "Moving {count} items", name = first_name(sources))
+        }
+        Op::Trash { paths } => {
+            tr_n!(paths.len(), "Moving \"{name}\" to Trash", "Moving {count} items to Trash", name = first_name(paths))
+        }
+        Op::Delete { paths } => {
+            tr_n!(paths.len(), "Deleting \"{name}\"", "Deleting {count} items", name = first_name(paths))
+        }
+        Op::Rename { path, .. } => tr!("Renaming \"{name}\"", name = name_of(path)),
+        Op::NewFolder { name, .. } => tr!("Creating folder \"{name}\"", name = name),
+        Op::NewFile { name, .. } | Op::NewFileWith { name, .. } => tr!("Creating \"{name}\"", name = name),
+        Op::NewFromTemplate { template, .. } => tr!("Creating \"{name}\"", name = name_of(template)),
+        Op::Restore { trashed } => {
+            tr_n!(trashed.len(), "Restoring \"{name}\"", "Restoring {count} items", name = first_name(trashed))
+        }
+        Op::EmptyTrash => tr!("Emptying Trash").into(),
+        Op::Duplicate { paths } => {
+            tr_n!(paths.len(), "Duplicating \"{name}\"", "Duplicating {count} items", name = first_name(paths))
+        }
+        Op::MakeLink { paths } => {
+            tr_n!(paths.len(), "Linking \"{name}\"", "Linking {count} items", name = first_name(paths))
+        }
+        Op::Compress { paths, .. } => {
+            tr_n!(paths.len(), "Compressing \"{name}\"", "Compressing {count} items", name = first_name(paths))
+        }
         Op::Extract { archive, .. } | Op::ExtractAndTrash { archive } => {
-            format!("Extracting \"{}\"", name_of(archive))
+            tr!("Extracting \"{name}\"", name = name_of(archive))
         }
         Op::SetPermissions { modes } => {
             let paths: Vec<PathBuf> = modes.iter().map(|(p, _)| p.clone()).collect();
-            format!("Changing permissions of {}", count_label(paths.len(), &first_name(&paths)))
+            tr_n!(
+                paths.len(),
+                "Changing permissions of \"{name}\"",
+                "Changing permissions of {count} items",
+                name = first_name(&paths)
+            )
         }
-        Op::Convert { paths, .. } => format!("Converting {}", count_label(paths.len(), &first_name(paths))),
+        Op::Convert { paths, .. } => {
+            tr_n!(paths.len(), "Converting \"{name}\"", "Converting {count} items", name = first_name(paths))
+        }
         Op::SetMarks { marks } => {
             let paths: Vec<PathBuf> = marks.iter().map(|(p, _)| p.clone()).collect();
-            format!("Tagging {}", count_label(paths.len(), &first_name(&paths)))
+            tr_n!(paths.len(), "Tagging \"{name}\"", "Tagging {count} items", name = first_name(&paths))
         }
         Op::RenameMany { renames } => {
             let paths: Vec<PathBuf> = renames.iter().map(|(p, _)| p.clone()).collect();
-            format!("Renaming {}", count_label(paths.len(), &first_name(&paths)))
+            tr_n!(paths.len(), "Renaming \"{name}\"", "Renaming {count} items", name = first_name(&paths))
         }
     }
 }
@@ -308,7 +328,7 @@ fn execute(ctx: &mut Ctx, job: &Job) -> R<()> {
         Job::Exchange { restore, trash, expected } => {
             let check = || {
                 if archive::item_version(trash)? != *expected {
-                    return Err(Stop::Changed(format!("{} changed and was left in place", name_of(trash))));
+                    return Err(Stop::Changed(tr!("{name} changed and was left in place", name = name_of(trash))));
                 }
                 Ok(())
             };

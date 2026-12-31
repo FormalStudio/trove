@@ -2,6 +2,7 @@
 //! takes it, goes to UDisks2 and is kept nowhere.
 
 use std::path::PathBuf;
+use trove_i18n::tr;
 
 use nd::core::WindowId;
 use nd::prelude::*;
@@ -21,7 +22,7 @@ pub struct UnlockSheet {
 
 pub fn open(cx: &mut App, parent: WindowId, block: String, name: String) -> WindowHandle<UnlockSheet> {
     let options = WindowOptions::main("main.unlock")
-        .title(format!("Unlock {name}"))
+        .title(tr!("Unlock {name}", name = name))
         .kind(WindowKind::Sheet { parent })
         .size(size(px(420.), px(220.)));
     let sheet = cx.open_window(options, move |_, cx| {
@@ -83,8 +84,8 @@ impl Render for UnlockSheet {
         let theme = cx.theme();
         let (change, submit, press) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let field = secure_field(FIELD)
-            .label("Passphrase")
-            .placeholder("Passphrase")
+            .label(tr!("Passphrase"))
+            .placeholder(tr!("Passphrase"))
             .text(self.passphrase.clone())
             .w_full()
             .on_change(move |e: &TextChanged, _, cx| {
@@ -98,18 +99,20 @@ impl Render for UnlockSheet {
             .error
             .clone()
             .map(|why| text(why).id("unlock-error").text_size(theme.type_scale.footnote).text_color(theme.text.danger));
-        let body = sheet_layout(format!("\u{201c}{}\u{201d} is encrypted", self.name))
+        let body = sheet_layout(tr!("\u{201c}{name}\u{201d} is encrypted", name = self.name))
             .child(v_flex().gap(theme.spacing.sm).child(field).children(note))
             .footer(
-                button("unlock-cancel", "Cancel").on_click(|_: &ClickEvent, window, cx| cx.close_window(window.id())),
+                button("unlock-cancel", tr!("Cancel"))
+                    .on_click(|_: &ClickEvent, window, cx| cx.close_window(window.id())),
             )
             .footer(
-                button("unlock-ok", "Unlock").primary().disabled(self.busy || self.passphrase.is_empty()).on_click(
-                    move |_: &ClickEvent, window, cx| {
+                button("unlock-ok", tr!("Unlock"))
+                    .primary()
+                    .disabled(self.busy || self.passphrase.is_empty())
+                    .on_click(move |_: &ClickEvent, window, cx| {
                         let id = window.id();
                         let _ = press.update(cx, |this, cx| this.unlock(id, cx));
-                    },
-                ),
+                    }),
             );
         div()
             .id("unlock-sheet")

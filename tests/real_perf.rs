@@ -57,7 +57,7 @@ impl Run {
     fn start(c: &Hyprland, args: &[&str], env: &[(&str, &str)]) -> Run {
         let data = tempfile::tempdir().unwrap();
         let mut cmd = c.command("taskset");
-        cmd.arg("-c").arg(cpus()).arg(bin()).args(args);
+        cmd.arg("-c").arg(cpus()).arg(bin()).env("TROVE_LANG", "en").args(args);
         if let Some(driver) = vk_driver() {
             cmd.env("VK_DRIVER_FILES", driver);
         }
@@ -266,6 +266,7 @@ fn perf_startup_touches_no_network_mount() {
         .args(["-f", "-qq", "-e", "trace=%file,%desc,statfs,fstatfs", "-o"])
         .arg(log.path())
         .arg(bin())
+        .env("TROVE_LANG", "en")
         .env("HOME", &home)
         .env("ND_APP_DATA_DIR", data.path())
         .env("XDG_CACHE_HOME", data.path().join("cache"))
@@ -325,6 +326,7 @@ fn perf_dead_mount_tab() {
         .arg("-c")
         .arg(cpus())
         .arg(bin())
+        .env("TROVE_LANG", "en")
         .arg(mount.display().to_string())
         .env("HOME", std::env::home_dir().unwrap().display().to_string())
         .env("XDG_CACHE_HOME", cache.path().display().to_string());
@@ -469,6 +471,7 @@ fn perf_sort_and_filter() {
         .arg("-c")
         .arg(cpus())
         .arg(bin())
+        .env("TROVE_LANG", "en")
         .env("HOME", home.path().display().to_string())
         .env("TROVE_TRACE", "1");
     for (k, v) in c.client_env() {
@@ -583,6 +586,7 @@ fn perf_launch_trace() {
             .command("strace")
             .args(["-f", "-tt", "-qq", "-o", &out])
             .arg(bin())
+            .env("TROVE_LANG", "en")
             .env("TROVE_DEMO", "1")
             .env("TROVE_TRACE", "1")
             .env("ND_EXIT_AFTER_FIRST_FRAME", "1")

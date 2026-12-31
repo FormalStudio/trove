@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
+use trove_i18n::{tr, tr_mark};
 
 use zip::ZipArchive;
 
@@ -19,7 +20,11 @@ use crate::job::{At, Ctx, R, Stop, fail, name_of};
 use crate::names::{exists, keep_both};
 use crate::sys::{self, ModeExt};
 
-const TOO_LARGE: &str = "The file is too large to preview";
+const TOO_LARGE: &str = tr_mark!("The file is too large to preview");
+
+fn said(why: &str) -> String {
+    trove_i18n::text(why).to_owned()
+}
 
 pub(crate) fn is_entry(path: &Path) -> bool {
     resolve(path).is_some_and(|(_, inner)| !inner.as_os_str().is_empty())
@@ -28,11 +33,13 @@ pub(crate) fn is_entry(path: &Path) -> bool {
 /// Copies `entries`, all of them inside archives, into `dest_dir`.
 pub(crate) fn take_out(ctx: &mut Ctx, entries: &[PathBuf], dest_dir: &Path) -> R<()> {
     if !fs::metadata(dest_dir).at(dest_dir)?.is_dir() {
-        return fail(format!("{} is not a folder", name_of(dest_dir)));
+        return fail(tr!("{name} is not a folder", name = name_of(dest_dir)));
     }
     let mut archives: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
     for entry in entries {
-        let Some((archive, inner)) = resolve(entry) else { return fail(format!("\"{}\" is gone", name_of(entry))) };
+        let Some((archive, inner)) = resolve(entry) else {
+            return fail(tr!("\"{name}\" is gone", name = name_of(entry)));
+        };
         match archives.iter_mut().find(|(a, _)| *a == archive) {
             Some((_, inners)) => inners.push(inner),
             None => archives.push((archive, vec![inner])),
@@ -72,7 +79,7 @@ fn take_into(ctx: &mut Ctx, archive: &Path, inners: Vec<PathBuf>, staging: &Path
         ctx.check_cancel()?;
         let staged = staging.join(&rel);
         let Ok(meta) = fs::symlink_metadata(&staged) else {
-            return fail(format!("\"{}\" is not in the archive", name_of(&staged)));
+            return fail(tr!("\"{name}\" is not in the archive", name = name_of(&staged)));
         };
         let mut dest = dest_dir.join(staged.file_name().unwrap_or_default());
         let mut replace = false;
@@ -100,17 +107,17 @@ fn take_into(ctx: &mut Ctx, archive: &Path, inners: Vec<PathBuf>, staging: &Path
 /// `into`, unless `cancel` is set meanwhile. Links are left alone: what one names is a file of this
 /// computer.
 pub fn extract_file(path: &Path, into: &Path, most: u64, cancel: &Arc<AtomicBool>) -> Result<PathBuf, String> {
-    let gone = || format!("\"{}\" is not in the archive", name_of(path));
+    let gone = || tr!("\"{name}\" is not in the archive", name = name_of(path));
     let (archive, inner) = resolve(path).ok_or_else(gone)?;
     let mut until = Until::End;
     if let Some(index) = Index::read_already(&archive) {
         let tree = index.0.tree();
         let item = tree.item(&inner).ok_or_else(gone)?;
         if item.kind != trove_fs::EntryKind::File {
-            return Err(format!("\"{}\" is not a file", name_of(path)));
+            return Err(tr!("\"{name}\" is not a file", name = name_of(path)));
         }
         if item.size > most {
-            return Err(TOO_LARGE.to_owned());
+            return Err(said(TOO_LARGE));
         }
         if let Some(nth) = item.nth {
             until = Until::Record(nth);
@@ -120,8 +127,8 @@ pub fn extract_file(path: &Path, into: &Path, most: u64, cancel: &Arc<AtomicBool
     let mut ctx = Ctx::alone(cancel.clone());
     match unpack(&mut ctx, &archive, HashMap::from([(inner, name.clone())]), into, until, most) {
         Ok(()) => {}
-        Err(Stop::Cancelled) => return Err("Cancelled".to_owned()),
-        Err(Stop::Failed(why) | Stop::Changed(why)) => return Err(why),
+        Err(Stop::Cancelled) => return Err(tr!("Cancelled").to_owned()),
+        Err(Stop::Failed(why) | Stop::Changed(why)) => return Err(said(&why)),
     }
     let out = into.join(name);
     if !fs::symlink_metadata(&out).is_ok_and(|m| m.is_file()) {
@@ -129,7 +136,7 @@ pub fn extract_file(path: &Path, into: &Path, most: u64, cancel: &Arc<AtomicBool
     }
     // An app is about to get it, and the mark is what makes the system ask first.
     if sys::downloaded(&archive).is_some() && sys::downloaded(&out).is_none() {
-        return Err(format!("\"{}\" could not be marked as downloaded", name_of(path)));
+        return Err(tr!("\"{name}\" could not be marked as downloaded", name = name_of(path)));
     }
     // Changes to it would go nowhere, and it is not there to be run.
     sys::set_mode(&out, 0o444).map_err(|e| e.to_string())?;
@@ -165,7 +172,7 @@ fn unpack(
     until: Until,
     most: u64,
 ) -> R<()> {
-    let format = Format::of(&name_of(archive)).ok_or_else(|| Stop::Failed(read::BROKEN.to_owned()))?;
+    let format = Format::of(&name_of(archive)).ok_or_else(|| Stop::Failed(said(read::BROKEN)))?;
     // Each pick has a folder to itself, so nothing but the pick lands there.
     let ours = picks.values().cloned().collect();
     let mut staging = Staging { dir: staging, most, ours, owed: HashMap::new(), downloaded: sys::downloaded(archive) };
@@ -196,7 +203,7 @@ fn unpack(
             return Err(stop);
         }
         ctx.check_cancel()?;
-        read.map_err(Stop::Failed)?;
+        read.map_err(|why| Stop::Failed(said(&why)))?;
         if staging.owed.is_empty() {
             return Ok(());
         }
@@ -206,7 +213,7 @@ fn unpack(
         }
     }
     let link = staging.owed.keys().min().map(|to| name_of(to)).unwrap_or_default();
-    fail(format!("\"{link}\" is a link to a file that is not in the archive"))
+    fail(tr!("\"{link}\" is a link to a file that is not in the archive", link = link))
 }
 
 /// Opens the file already unpacked to `at` for a hard link to it, never through a symlink, which
@@ -214,7 +221,7 @@ fn unpack(
 fn open_staged(staging: &Path, at: &Path, link: &Record) -> R<File> {
     let from = staging.join(at);
     if through_symlink(staging, at) || !fs::symlink_metadata(&from).is_ok_and(|m| m.is_file()) {
-        return fail(format!("Unsafe path in archive: {}", link.path.display()));
+        return fail(tr!("Unsafe path in archive: {path}", path = link.path.display()));
     }
     let mut open = OpenOptions::new();
     sys::no_follow(open.read(true)).open(&from).at(at)
@@ -231,7 +238,7 @@ fn places(picks: &Picks, path: &Path) -> Vec<PathBuf> {
 }
 
 fn unpack_zip(ctx: &mut Ctx, archive: &Path, picks: &Picks, staging: &mut Staging<'_>) -> R<()> {
-    let broken = |_| Stop::Failed(read::BROKEN.to_owned());
+    let broken = |_| Stop::Failed(said(read::BROKEN));
     let mut zip = ZipArchive::new(File::open(archive).at(archive)?).map_err(broken)?;
     // The names are all in memory, so the entries nobody chose are passed over without a read.
     let mut chosen = Vec::new();
@@ -247,10 +254,10 @@ fn unpack_zip(ctx: &mut Ctx, archive: &Path, picks: &Picks, staging: &mut Stagin
         ctx.check_cancel()?;
         let mut entry = zip.by_index(i).map_err(|e| match e {
             zip::result::ZipError::UnsupportedArchive(why) if why == zip::result::ZipError::PASSWORD_REQUIRED => {
-                Stop::Failed(read::LOCKED.to_owned())
+                Stop::Failed(said(read::LOCKED))
             }
             zip::result::ZipError::UnsupportedArchive(why) => Stop::Failed(why.to_owned()),
-            _ => Stop::Failed(read::BROKEN.to_owned()),
+            _ => Stop::Failed(said(read::BROKEN)),
         })?;
         let kind = if entry.is_dir() {
             Kind::Dir
@@ -313,7 +320,7 @@ impl Staging<'_> {
         let out = self.dir.join(rel);
         let parent = rel.parent().unwrap_or(Path::new(""));
         if through_symlink(self.dir, parent) {
-            return fail(format!("Unsafe path in archive: {}", record.path.display()));
+            return fail(tr!("Unsafe path in archive: {path}", path = record.path.display()));
         }
         ctx.set_current(&record.path);
         self.owed.remove(rel);
@@ -328,8 +335,9 @@ impl Staging<'_> {
             // Where case does not count, two names can be one file.
             if !self.ours.contains(rel) {
                 let name = name_of(&record.path);
-                return fail(format!(
-                    "This disk sees no difference between \"{name}\" and another file in the archive"
+                return fail(tr!(
+                    "This disk sees no difference between \"{name}\" and another file in the archive",
+                    name = name
                 ));
             }
             fs::remove_file(&out).at(&out)?;
@@ -340,7 +348,7 @@ impl Staging<'_> {
             from.take(64 * 1024).read_to_end(&mut target).at(&out)?;
             let target = sys::os_name(&target);
             if sys::share(Path::new(&target)).is_some() {
-                return fail(format!("Unsafe path in archive: {}", record.path.display()));
+                return fail(tr!("Unsafe path in archive: {path}", path = record.path.display()));
             }
             sys::symlink(Path::new(&target), &out).at(&out)?;
             ctx.finish_item();
@@ -353,11 +361,11 @@ impl Staging<'_> {
         let mut left = self.most;
         loop {
             ctx.check_cancel()?;
-            let n = from.read(&mut buf).map_err(|_| Stop::Failed(read::BROKEN.to_owned()))?;
+            let n = from.read(&mut buf).map_err(|_| Stop::Failed(said(read::BROKEN)))?;
             if n == 0 {
                 break;
             }
-            left = left.checked_sub(n as u64).ok_or_else(|| Stop::Failed(TOO_LARGE.to_owned()))?;
+            left = left.checked_sub(n as u64).ok_or_else(|| Stop::Failed(said(TOO_LARGE)))?;
             file.write_all(&buf[..n]).at(&out)?;
             ctx.add_bytes(n as u64);
         }

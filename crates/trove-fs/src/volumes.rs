@@ -5,6 +5,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+use trove_i18n::{tr, tr_mark};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -106,19 +107,23 @@ pub fn unmount(v: &Volume) -> flume::Receiver<Result<(), String>> {
     let (tx, rx) = flume::bounded(1);
     let v = v.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(sys::run_unmount(&v));
+        // `MISSING` is matched in English above, so it is translated here, on the way out.
+        let _ = tx.send(sys::run_unmount(&v).map_err(|e| match e.strip_prefix(MISSING) {
+            Some(tool) => format!("{}{tool}", trove_i18n::text(MISSING)),
+            None => e,
+        }));
     });
     rx
 }
 
-const MISSING: &str = "Not installed: ";
+const MISSING: &str = tr_mark!("Not installed: ");
 
 fn run_tool(tool: &str, args: &[&OsStr]) -> Result<(), String> {
     match Command::new(tool).args(args).output() {
         Ok(out) if out.status.success() => Ok(()),
         Ok(out) => {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            Err(if err.is_empty() { format!("{tool} exited with {}", out.status) } else { err })
+            Err(if err.is_empty() { tr!("{tool} exited with {status}", tool = tool, status = out.status) } else { err })
         }
         Err(e) if e.kind() == ErrorKind::NotFound => Err(format!("{MISSING}{tool}")),
         Err(e) => Err(format!("{tool}: {e}")),

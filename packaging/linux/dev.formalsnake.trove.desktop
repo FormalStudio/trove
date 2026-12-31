@@ -2,16 +2,32 @@
 Type=Application
 Name=Trove
 GenericName=Files
+GenericName[nl]=Bestanden
+GenericName[es]=Archivos
+GenericName[de]=Dateien
+GenericName[fr]=Fichiers
 Comment=Browse, search and preview files
+Comment[nl]=Bestanden doorbladeren, zoeken en bekijken
+Comment[es]=Explora, busca y previsualiza archivos
+Comment[de]=Dateien durchsuchen, finden und in der Vorschau ansehen
+Comment[fr]=Parcourir, rechercher et prévisualiser des fichiers
 Exec=trove %U
 Icon=dev.formalsnake.trove
 Terminal=false
 Categories=System;FileTools;FileManager;Utility;
 MimeType=inode/directory;
 Keywords=files;folders;explorer;finder;browse;manager;directory;
+Keywords[nl]=bestanden;mappen;verkenner;bladeren;beheerder;files;folders;
+Keywords[es]=archivos;carpetas;explorador;gestor;directorio;files;folders;
+Keywords[de]=Dateien;Ordner;Explorer;Verwaltung;Verzeichnis;files;folders;
+Keywords[fr]=fichiers;dossiers;explorateur;gestionnaire;répertoire;files;folders;
 StartupWMClass=dev.formalsnake.trove
 Actions=new-window;
 
 [Desktop Action new-window]
 Name=New Window
+Name[nl]=Nieuw venster
+Name[es]=Nueva ventana
+Name[de]=Neues Fenster
+Name[fr]=Nouvelle fenêtre
 Exec=trove

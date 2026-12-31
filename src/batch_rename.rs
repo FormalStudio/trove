@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use trove_i18n::{tr, tr_mark, tr_n};
 
 use nd::prelude::*;
 use trove_ops::Op;
@@ -12,7 +13,7 @@ use trove_ops::batch::{self, Item, Planned, Rule};
 use crate::ops::{self, Origin};
 
 const ROW_HEIGHT: f32 = 26.;
-const MODES: [&str; 2] = ["Replace text", "Number"];
+const MODES: [&str; 2] = [tr_mark!("Replace text"), tr_mark!("Number")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -44,7 +45,7 @@ pub struct BatchRename {
 /// Opens the sheet for `paths`, in the order the listing shows them, over the origin's window.
 pub fn open(cx: &mut App, origin: Origin, paths: Vec<PathBuf>) -> WindowHandle<BatchRename> {
     let options = WindowOptions::main("main.rename")
-        .title(format!("Rename {} items", paths.len()))
+        .title(tr_n!(paths.len(), "Rename {count} item", "Rename {count} items"))
         .kind(WindowKind::Sheet { parent: origin.window })
         .size(size(px(560.), px(540.)));
     cx.open_window(options, move |_, cx| cx.new(|cx| BatchRename::new(origin, paths, cx)))
@@ -217,11 +218,18 @@ impl BatchRename {
         }
         let problems = self.plan.iter().filter(|p| p.problem.is_some()).count();
         if problems > 0 {
-            let names = if problems == 1 { "1 name".to_owned() } else { format!("{problems} names") };
-            return (format!("{names} can\u{2019}t be used"), true);
+            return (tr_n!(problems, "{count} name can\u{2019}t be used", "{count} names can\u{2019}t be used"), true);
         }
         let changed = self.plan.iter().filter(|p| p.changed()).count();
-        (format!("{changed} of {} names change", self.paths.len()), false)
+        (
+            tr_n!(
+                self.paths.len(),
+                "{changed} of {count} name changes",
+                "{changed} of {count} names change",
+                changed = changed
+            ),
+            false,
+        )
     }
 
     fn row(&mut self, key: u32, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -262,12 +270,12 @@ impl Render for BatchRename {
         };
         let mode = {
             let me = cx.weak_entity();
-            segmented("rename-mode", MODES).selected(if self.mode == Mode::Replace { 0 } else { 1 }).on_change(
-                move |e: &SelectChanged, _, cx| {
+            segmented("rename-mode", MODES.map(trove_i18n::text))
+                .selected(if self.mode == Mode::Replace { 0 } else { 1 })
+                .on_change(move |e: &SelectChanged, _, cx| {
                     let mode = if e.index == 0 { Mode::Replace } else { Mode::Number };
                     let _ = me.update(cx, |this, cx| this.set_mode(mode, cx));
-                },
-            )
+                })
         };
         let field = |id: &'static str,
                      label: &'static str,
@@ -285,16 +293,17 @@ impl Render for BatchRename {
                 v_flex()
                     .gap(theme.spacing.sm)
                     .child(labelled(
-                        "Find",
-                        field("rename-find", "Find", self.find.clone(), Self::set_find, cx).into_any_element(),
+                        tr!("Find"),
+                        field("rename-find", tr!("Find"), self.find.clone(), Self::set_find, cx).into_any_element(),
                     ))
                     .child(labelled(
-                        "Replace with",
-                        field("rename-with", "Replace with", self.with.clone(), Self::set_with, cx).into_any_element(),
+                        tr!("Replace with"),
+                        field("rename-with", tr!("Replace with"), self.with.clone(), Self::set_with, cx)
+                            .into_any_element(),
                     ))
                     .child(labelled(
                         "",
-                        checkbox("rename-regex", "Regular expression")
+                        checkbox("rename-regex", tr!("Regular expression"))
                             .checked(self.regex)
                             .on_toggle(move |e: &Toggled, _, cx| {
                                 let _ = me.update(cx, |this, cx| this.set_regex(e.checked, cx));
@@ -307,26 +316,26 @@ impl Render for BatchRename {
                 v_flex()
                     .gap(theme.spacing.sm)
                     .child(labelled(
-                        "Name",
-                        field("rename-base", "Name", self.base.clone(), Self::set_base, cx).into_any_element(),
+                        tr!("Name"),
+                        field("rename-base", tr!("Name"), self.base.clone(), Self::set_base, cx).into_any_element(),
                     ))
                     .child(labelled(
-                        "Start at",
+                        tr!("Start at"),
                         stepper("rename-start", self.start as f64)
                             .range(0.0..=99_999.0)
                             .with_field(0)
-                            .label("Start at")
+                            .label(tr!("Start at"))
                             .on_change(move |e: &StepperChanged, _, cx| {
                                 let _ = start.update(cx, |this, cx| this.set_start(e.value.max(0.) as u64, cx));
                             })
                             .into_any_element(),
                     ))
                     .child(labelled(
-                        "Digits",
+                        tr!("Digits"),
                         stepper("rename-digits", self.digits as f64)
                             .range(1.0..=6.0)
                             .with_field(0)
-                            .label("Digits")
+                            .label(tr!("Digits"))
                             .on_change(move |e: &StepperChanged, _, cx| {
                                 let _ =
                                     digits.update(cx, |this, cx| this.set_digits(e.value.clamp(1., 6.) as usize, cx));
@@ -338,7 +347,7 @@ impl Render for BatchRename {
         let (summary, bad) = self.summary();
         let can_rename = self.renames().is_some();
         let commit = cx.weak_entity();
-        let title = format!("Rename {} items", self.paths.len());
+        let title = tr_n!(self.paths.len(), "Rename {count} item", "Rename {count} items");
         div()
             .id("rename-sheet")
             .size_full()
@@ -368,10 +377,10 @@ impl Render for BatchRename {
                             ),
                     )
                     .footer(
-                        button("rename-cancel", "Cancel")
+                        button("rename-cancel", tr!("Cancel"))
                             .on_click(|_: &ClickEvent, window, cx| cx.close_window(window.id())),
                     )
-                    .footer(button("rename-commit", "Rename").primary().disabled(!can_rename).on_click(
+                    .footer(button("rename-commit", tr!("Rename")).primary().disabled(!can_rename).on_click(
                         move |_: &ClickEvent, window, cx| {
                             let _ = commit.update(cx, |this, cx| this.commit(window, cx));
                         },

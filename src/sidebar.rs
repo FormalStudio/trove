@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
+use trove_i18n::tr;
 
 use nd::prelude::*;
 use trove_fs::{Place, PlaceIcon, Usage, Volume, VolumeKind};
@@ -317,9 +318,13 @@ impl Sidebar {
         let drives = self.drives.read(cx);
         let adwaita = crate::theme::adwaita();
         let mut nodes = Vec::new();
-        let place = |p: &Place| source_node(place_id(&p.path), p.label.clone()).icon(icons::for_place(p.icon));
-        let recent = source_node(RECENT, "Recent").icon(icons::recent());
-        let trash = source_node(TRASH, "Trash").icon(Icon::Trash);
+        let place = |p: &Place| {
+            // Every other label is the folder's name on disk.
+            let label = if p.icon == PlaceIcon::Home { tr!("Home").to_owned() } else { p.label.clone() };
+            source_node(place_id(&p.path), label).icon(icons::for_place(p.icon))
+        };
+        let recent = source_node(RECENT, tr!("Recent")).icon(icons::recent());
+        let trash = source_node(TRASH, tr!("Trash")).icon(Icon::Trash);
         let mut places = self.places.iter().map(place);
         if adwaita {
             nodes.extend(places.next());
@@ -329,17 +334,17 @@ impl Sidebar {
                 nodes.extend(places);
             }
         } else {
-            nodes.push(source_section("favourites", "Favourites"));
+            nodes.push(source_section("favourites", tr!("Favourites")));
             nodes.extend(
                 places.next().into_iter().chain([recent]).chain(places).chain([trash]).map(|n| n.parent("favourites")),
             );
         }
 
         if self.listed_bookmarks().next().is_some() {
-            nodes.push(source_section("bookmarks", "Bookmarks"));
+            nodes.push(source_section("bookmarks", tr!("Bookmarks")));
             nodes.extend(self.listed_bookmarks().map(|p| place(p).parent("bookmarks")));
         }
-        for (section, title, wanted) in [("devices", "Devices", true), ("network", "Network", false)] {
+        for (section, title, wanted) in [("devices", tr!("Devices"), true), ("network", tr!("Network"), false)] {
             let vols: Vec<&Volume> = self.volumes.iter().filter(|v| is_device(v.kind) == wanted).collect();
             let unmounted = if wanted { drives.unmounted() } else { Vec::new() };
             let machines = if wanted { &[] } else { drives.machines() };
@@ -354,7 +359,7 @@ impl Sidebar {
                 let usage = self.usage.get(&v.mount_point).filter(|u| u.total > 0);
                 if let Some(u) = usage {
                     let used = u.total.saturating_sub(u.free) as f64 / u.total as f64;
-                    node = node.caption(format!("{} free", format::size(u.free))).meter(used as f32);
+                    node = node.caption(tr!("{size} free", size = format::size(u.free))).meter(used as f32);
                 }
                 if let Some(why) = self.eject_errors.get(&v.mount_point) {
                     node = node.caption(why.clone());
@@ -369,8 +374,8 @@ impl Sidebar {
                 let size = trove_drives::model::size_text(s.size);
                 let caption = match drives.error(&s.block) {
                     Some(why) => why.to_owned(),
-                    None if s.blank => format!("{size}, not formatted"),
-                    None if s.encrypted => format!("{size}, locked"),
+                    None if s.blank => tr!("{size}, not formatted", size = size),
+                    None if s.encrypted => tr!("{size}, locked", size = size),
                     None => size,
                 };
                 nodes.push(
@@ -411,7 +416,7 @@ fn volume_label(v: &Volume) -> String {
         return v.label.clone();
     }
     if v.kind == VolumeKind::Root {
-        return "Computer".to_owned();
+        return tr!("Computer").to_owned();
     }
     v.mount_point.file_name().map_or_else(|| v.mount_point.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
@@ -425,7 +430,7 @@ impl Render for Sidebar {
         let tree = source_tree("places")
             .size_full()
             .nodes(self.nodes(cx))
-            .actions([source_action(EJECT, icons::eject()).tooltip("Eject")])
+            .actions([source_action(EJECT, icons::eject()).tooltip(tr!("Eject"))])
             .selected_opt(self.current.as_ref().and_then(|l| self.id_for(l)))
             .on_select(move |e: &SourceSelected, window, cx| {
                 Self::activate(&drives, &e.id, window, cx);

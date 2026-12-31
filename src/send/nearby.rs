@@ -2,6 +2,8 @@
 //! first call, so none is made until a sheet opens.
 
 use super::{Bus, Found, Job};
+#[cfg(not(target_os = "linux"))] // nd-allow(cfg-target-os): PolyDrop is a D-Bus service of Linux
+use trove_i18n::tr;
 
 #[cfg(target_os = "linux")] // nd-allow(cfg-target-os): PolyDrop is a D-Bus service of Linux
 pub use linux::{Search, send};
@@ -20,7 +22,7 @@ impl Search {
 
 #[cfg(not(target_os = "linux"))] // nd-allow(cfg-target-os): PolyDrop is a D-Bus service of Linux
 pub fn send(_: Bus, _: String, job: Job) {
-    job.report(super::State::Failed("PolyDrop runs on Linux only".to_owned()));
+    job.report(super::State::Failed(tr!("PolyDrop runs on Linux only").to_owned()));
 }
 
 #[cfg(target_os = "linux")] // nd-allow(cfg-target-os): PolyDrop is a D-Bus service of Linux
@@ -29,6 +31,7 @@ mod linux {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use futures_lite::{StreamExt, future, stream};
+    use trove_i18n::{tr, tr_mark};
     use zbus::fdo::DBusProxy;
     use zbus::zvariant::{DynamicType, OwnedValue, Value};
     use zbus::{Connection, MatchRule, MessageStream};
@@ -40,7 +43,7 @@ mod linux {
     const PATH: &str = "/io/github/v4sj4n/PolyDrop";
     const INTERFACE: &str = "io.github.v4sj4n.PolyDrop1";
     const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
-    const UNSUPPORTED: &str = "This version of PolyDrop is not supported";
+    const UNSUPPORTED: &str = tr_mark!("This version of PolyDrop is not supported");
     /// How long AirDrop visibility lasts, the most the service allows.
     const VISIBLE_SECONDS: u32 = 600;
     /// AirDrop's radio takes about ten seconds to start, and discovery fails until it has.
@@ -87,7 +90,7 @@ mod linux {
     fn explain(error: &zbus::Error) -> String {
         match error {
             zbus::Error::MethodError(name, ..) if name.starts_with("org.freedesktop.DBus.Error.Spawn.") => {
-                "PolyDrop could not start".to_owned()
+                tr!("PolyDrop could not start").to_owned()
             }
             zbus::Error::MethodError(_, Some(why), _) => why.clone(),
             other => other.to_string(),
@@ -229,7 +232,7 @@ mod linux {
             get::<HashMap<String, OwnedValue>>(&all, "Capabilities"),
             get::<HashMap<String, u64>>(&all, "Visibility"),
         ) else {
-            return note(Some(UNSUPPORTED.to_owned()));
+            return note(Some(trove_i18n::text(UNSUPPORTED).to_owned()));
         };
         let available = |protocol: &str| {
             get::<Properties>(&capabilities, protocol).and_then(|c| get::<bool>(&c, "available")).unwrap_or(false)
@@ -315,7 +318,7 @@ mod linux {
         let mut paths = Vec::with_capacity(job.paths.len());
         for path in &job.paths {
             let Some(path) = path.to_str() else {
-                job.report(State::Failed("A file name is not valid UTF-8".to_owned()));
+                job.report(State::Failed(tr!("A file name is not valid UTF-8").to_owned()));
                 return Ok(());
             };
             paths.push(path);
@@ -337,7 +340,7 @@ mod linux {
                 }
                 Step::Lost => {
                     if !dbus.name_has_owner(SERVICE.try_into()?).await? {
-                        job.report(State::Failed("PolyDrop stopped during the transfer".to_owned()));
+                        job.report(State::Failed(tr!("PolyDrop stopped during the transfer").to_owned()));
                         return Ok(());
                     }
                     continue;
@@ -372,8 +375,8 @@ mod linux {
             "completed" => State::Done,
             "declined" => State::Declined,
             "cancelled" => State::Cancelled,
-            "expired" => State::Failed("Nobody answered in time".to_owned()),
-            _ if why.is_empty() => State::Failed("The transfer failed".to_owned()),
+            "expired" => State::Failed(tr!("Nobody answered in time").to_owned()),
+            _ if why.is_empty() => State::Failed(tr!("The transfer failed").to_owned()),
             _ => State::Failed(why),
         }
     }

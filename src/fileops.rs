@@ -3,6 +3,7 @@
 //! submits to the app's `Ops`; what a job makes comes back selected (`ops::Jobs`).
 
 use std::path::{Path, PathBuf};
+use trove_i18n::tr;
 
 use nd::prelude::*;
 use trove_fs::SortKey;
@@ -82,7 +83,7 @@ pub fn register(root: Scaffold, cx: &mut Context<Root>, split: bool) -> Scaffold
                 Err(why) => nd::chrome::alert(
                     cx,
                     window,
-                    Alert::new("Could not open the templates folder").message(why),
+                    Alert::new(tr!("Could not open the templates folder")).message(why),
                     |_, _| {},
                 ),
             },
@@ -306,7 +307,7 @@ fn run_on_paths(
 /// Asks for a folder, then copies or moves there.
 fn send_to(paths: Vec<PathBuf>, cut: bool, origin: Origin, cx: &mut App) {
     let Some(parent) = paths[0].parent() else { return };
-    let (title, prompt) = if cut { ("Move to", "Move") } else { ("Copy to", "Copy") };
+    let (title, prompt) = if cut { (tr!("Move to"), tr!("Move")) } else { (tr!("Copy to"), tr!("Copy")) };
     let parent = crate::archives::on_disk(parent);
     let dialog = OpenDialog::directory().title(title).prompt(prompt).starting_in(parent);
     nd::chrome::open_dialog(cx, origin.window, dialog, move |chosen, cx| {
@@ -321,7 +322,7 @@ fn extract(action: &dyn std::any::Any, path: &Path, origin: Origin, cx: &mut App
     let Some(parent) = path.parent() else { return };
     let archive = path.to_path_buf();
     if action.is::<ExtractTo>() {
-        let dialog = OpenDialog::directory().title("Extract to").prompt("Extract").starting_in(parent);
+        let dialog = OpenDialog::directory().title(tr!("Extract to")).prompt(tr!("Extract")).starting_in(parent);
         nd::chrome::open_dialog(cx, origin.window, dialog, move |chosen, cx| {
             if let Some([dest_dir]) = chosen.as_deref() {
                 ops::submit(cx, origin, Op::Extract { archive, dest_dir: dest_dir.clone() });
@@ -333,8 +334,8 @@ fn extract(action: &dyn std::any::Any, path: &Path, origin: Origin, cx: &mut App
             ops::submit(cx, origin, Op::ExtractAndTrash { archive });
         };
         if crate::settings::get(cx).confirm_trash {
-            let title = format!("Move {} to the Trash after extracting it?", describe(&[path.to_path_buf()]));
-            ops::confirm(cx, window, title, None, "Extract and Trash", submit);
+            let title = tr!("Move {items} to the Trash after extracting it?", items = describe(&[path.to_path_buf()]));
+            ops::confirm(cx, window, title, None, tr!("Extract and Trash"), submit);
         } else {
             submit(cx);
         }
@@ -395,8 +396,8 @@ fn put(paths: Vec<PathBuf>, cut: bool, dest: PathBuf, origin: Origin, cx: &mut A
 /// Delete: to the Trash. Inside a trash it is [`delete`].
 fn trash(paths: Vec<PathBuf>, origin: Origin, cx: &mut Context<Root>) {
     if crate::settings::get(cx).confirm_trash {
-        let title = format!("Move {} to the Trash?", describe(&paths));
-        ops::confirm(cx, origin.window, title, None, "Move to Trash", move |cx| {
+        let title = tr!("Move {items} to the Trash?", items = describe(&paths));
+        ops::confirm(cx, origin.window, title, None, tr!("Move to Trash"), move |cx| {
             ops::submit(cx, origin, Op::Trash { paths });
         });
         return;
@@ -406,16 +407,16 @@ fn trash(paths: Vec<PathBuf>, origin: Origin, cx: &mut Context<Root>) {
 
 /// Shift+Delete, or Delete in the Trash: asks first, naming the item or the count.
 fn delete(paths: Vec<PathBuf>, origin: Origin, cx: &mut Context<Root>) {
-    let title = format!("Delete {} permanently?", describe(&paths));
-    ops::confirm(cx, origin.window, title, Some("This can\u{2019}t be undone."), "Delete", move |cx| {
+    let title = tr!("Delete {items} permanently?", items = describe(&paths));
+    ops::confirm(cx, origin.window, title, Some(tr!("This can\u{2019}t be undone.")), tr!("Delete"), move |cx| {
         ops::submit(cx, origin, Op::Delete { paths });
     });
 }
 
 fn empty_trash(r: &mut Root, cx: &mut Context<Root>) {
     let origin = origin(r, cx);
-    let message = "Everything in the Trash is deleted permanently.";
-    ops::confirm(cx, origin.window, "Empty the Trash?", Some(message), "Empty Trash", move |cx| {
+    let message = tr!("Everything in the Trash is deleted permanently.");
+    ops::confirm(cx, origin.window, tr!("Empty the Trash?"), Some(message), tr!("Empty Trash"), move |cx| {
         ops::submit(cx, origin, Op::EmptyTrash);
     });
 }
@@ -435,7 +436,7 @@ pub(crate) fn launch(cx: &mut App, window: nd::core::WindowId, app: trove_ops::A
         move || trove_ops::open_with(&app, &paths).err().map(|e| (app.name.clone(), e)),
         move |_: &mut ops::Clip, failed, cx| {
             if let Some((name, why)) = failed {
-                let alert = Alert::new(format!("Could not open with {name}")).message(why);
+                let alert = Alert::new(tr!("Could not open with {name}", name = name)).message(why);
                 nd::chrome::alert(cx, window, alert, |_, _| {});
             }
         },
@@ -450,7 +451,7 @@ fn run_custom(cx: &mut App, window: nd::core::WindowId, action: trove_ops::AppIn
         move || trove_ops::run_action(&action, &paths).err().map(|e| (action.name.clone(), e)),
         move |_: &mut ops::Clip, failed, cx| {
             if let Some((name, why)) = failed {
-                let alert = Alert::new(format!("Could not run {name}")).message(why);
+                let alert = Alert::new(tr!("Could not run {name}", name = name)).message(why);
                 nd::chrome::alert(cx, window, alert, |_, _| {});
             }
         },
@@ -496,7 +497,7 @@ fn open_terminal(r: &mut Root, dir: PathBuf, cx: &mut Context<Root>) {
         move || trove_ops::open_terminal(&dir).err(),
         move |_: &mut Root, failed, cx| {
             if let Some(why) = failed {
-                nd::chrome::alert(cx, window, Alert::new("Could not open a terminal").message(why), |_, _| {});
+                nd::chrome::alert(cx, window, Alert::new(tr!("Could not open a terminal")).message(why), |_, _| {});
             }
         },
     );

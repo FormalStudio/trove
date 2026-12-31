@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
+use trove_i18n::{tr, tr_n};
 
 use nd::core::WindowId;
 use nd::prelude::*;
@@ -114,8 +115,11 @@ pub fn notify(cx: &mut App, window: WindowId, title: String) {
 /// Says in `window` how many things a drop left where they were.
 pub fn notify_left_out(cx: &mut App, window: WindowId, count: usize) {
     if count > 0 {
-        let items = if count == 1 { "1 item was".to_owned() } else { format!("{count} items were") };
-        notify(cx, window, format!("{items} left out of the drop"));
+        notify(
+            cx,
+            window,
+            tr_n!(count, "{count} item was left out of the drop", "{count} items were left out of the drop"),
+        );
     }
 }
 
@@ -257,7 +261,7 @@ impl Jobs {
         if !self.open.is_empty() {
             let title = match &op {
                 Some(op) => trove_ops::op_title(op),
-                None => "Undo or redo".to_owned(),
+                None => tr!("Undo or redo").to_owned(),
             };
             self.rows.push(JobRow::new(job, title, true));
         }
@@ -457,9 +461,10 @@ impl Jobs {
         }
         let what = match &tracked.op {
             Some(op) => verb(op),
-            None => "Could not undo",
+            None => tr!("Could not undo"),
         };
-        self.notify_window(window, format!("{what}: {error}"));
+        let error = shown_error(error);
+        self.notify_window(window, tr!("{what}: {error}", what = what, error = error));
     }
 
     fn ask_next(&mut self, cx: &mut Context<Self>) {
@@ -492,25 +497,34 @@ impl Jobs {
     }
 }
 
+/// A failed job's error as it is shown. The one about a missing Trash stays English in the event,
+/// where it is matched.
+pub fn shown_error(error: String) -> String {
+    match error.strip_prefix(trove_ops::trash::NO_VOLUME_TRASH) {
+        Some(rest) => format!("{}{rest}", trove_i18n::text(trove_ops::trash::NO_VOLUME_TRASH)),
+        None => error,
+    }
+}
+
 /// "Could not copy", for a failure message.
 fn verb(op: &Op) -> &'static str {
     match op {
-        Op::Copy { .. } | Op::Duplicate { .. } => "Could not copy",
-        Op::MakeLink { .. } => "Could not make a link",
-        Op::Move { .. } => "Could not move",
-        Op::Trash { .. } => "Could not move to Trash",
-        Op::Delete { .. } => "Could not delete",
-        Op::Rename { .. } | Op::RenameMany { .. } => "Could not rename",
-        Op::SetPermissions { .. } => "Could not change permissions",
-        Op::SetMarks { .. } => "Could not save the tags",
-        Op::NewFolder { .. } => "Could not create the folder",
-        Op::NewFile { .. } | Op::NewFileWith { .. } | Op::NewFromTemplate { .. } => "Could not create the file",
-        Op::Restore { .. } => "Could not restore",
-        Op::EmptyTrash => "Could not empty the Trash",
-        Op::Compress { .. } => "Could not compress",
-        Op::Convert { .. } => "Could not convert",
-        Op::Extract { .. } => "Could not extract",
-        Op::ExtractAndTrash { .. } => "Could not finish extracting and moving to Trash",
+        Op::Copy { .. } | Op::Duplicate { .. } => tr!("Could not copy"),
+        Op::MakeLink { .. } => tr!("Could not make a link"),
+        Op::Move { .. } => tr!("Could not move"),
+        Op::Trash { .. } => tr!("Could not move to Trash"),
+        Op::Delete { .. } => tr!("Could not delete"),
+        Op::Rename { .. } | Op::RenameMany { .. } => tr!("Could not rename"),
+        Op::SetPermissions { .. } => tr!("Could not change permissions"),
+        Op::SetMarks { .. } => tr!("Could not save the tags"),
+        Op::NewFolder { .. } => tr!("Could not create the folder"),
+        Op::NewFile { .. } | Op::NewFileWith { .. } | Op::NewFromTemplate { .. } => tr!("Could not create the file"),
+        Op::Restore { .. } => tr!("Could not restore"),
+        Op::EmptyTrash => tr!("Could not empty the Trash"),
+        Op::Compress { .. } => tr!("Could not compress"),
+        Op::Convert { .. } => tr!("Could not convert"),
+        Op::Extract { .. } => tr!("Could not extract"),
+        Op::ExtractAndTrash { .. } => tr!("Could not finish extracting and moving to Trash"),
     }
 }
 
@@ -524,7 +538,8 @@ pub fn confirm(
     action: &'static str,
     then: impl FnOnce(&mut App) + 'static,
 ) {
-    let mut alert = Alert::confirm(title, action);
+    // nd's `Alert::confirm` writes its Cancel in English.
+    let mut alert = Alert::new(title).style(AlertStyle::Warning).destructive(action).cancel(tr!("Cancel"));
     alert.message = message.map(Into::into);
     nd::chrome::alert(cx, window, alert, move |answer, cx| {
         if answer.button() == Some(0) {
@@ -543,9 +558,16 @@ fn offer_delete(cx: &mut App, origin: Origin, paths: Vec<PathBuf>) {
             if left.is_empty() {
                 return;
             }
-            let title = format!("{} can\u{2019}t be moved to Trash", describe(&left));
-            let message = "This volume has no Trash. Delete permanently? This can\u{2019}t be undone.";
-            confirm(cx, origin.window, title, Some(message), "Delete permanently", move |cx| {
+            let title = match left.as_slice() {
+                [one] => tr!("\u{201c}{name}\u{201d} can\u{2019}t be moved to Trash", name = name_of(one)),
+                many => tr_n!(
+                    many.len(),
+                    "{count} item can\u{2019}t be moved to Trash",
+                    "{count} items can\u{2019}t be moved to Trash"
+                ),
+            };
+            let message = tr!("This volume has no Trash. Delete permanently? This can\u{2019}t be undone.");
+            confirm(cx, origin.window, title, Some(message), tr!("Delete permanently"), move |cx| {
                 submit(cx, origin, Op::Delete { paths: left });
             });
         },
@@ -555,8 +577,8 @@ fn offer_delete(cx: &mut App, origin: Origin, paths: Vec<PathBuf>) {
 /// "“name”" for one path, "3 items" for more.
 pub fn describe(paths: &[PathBuf]) -> String {
     match paths {
-        [one] => format!("\u{201c}{}\u{201d}", name_of(one)),
-        many => format!("{} items", many.len()),
+        [one] => tr!("“{name}”", name = name_of(one)),
+        many => crate::format::items(many.len()),
     }
 }
 

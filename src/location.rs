@@ -1,6 +1,7 @@
 //! Where a tab is: a folder, or the Recent list, which is no folder at all.
 
 use std::path::{Path, PathBuf};
+use trove_i18n::tr;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Location {
@@ -19,12 +20,12 @@ impl Location {
     /// The tab's title and the path bar's last segment.
     pub fn title(&self, home: &Path, trash: &Path) -> String {
         match self {
-            Self::Recent => "Recent".to_owned(),
-            Self::Dir(p) if p == home => "Home".to_owned(),
-            Self::Dir(p) if crate::trash::is_trash_files(p, trash) => "Trash".to_owned(),
+            Self::Recent => tr!("Recent").to_owned(),
+            Self::Dir(p) if p == home => tr!("Home").to_owned(),
+            Self::Dir(p) if crate::trash::is_trash_files(p, trash) => tr!("Trash").to_owned(),
             Self::Dir(p) => match p.file_name() {
                 Some(name) => name.to_string_lossy().into_owned(),
-                None => "Computer".to_owned(),
+                None => tr!("Computer").to_owned(),
             },
         }
     }

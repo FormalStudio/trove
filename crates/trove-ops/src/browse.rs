@@ -235,7 +235,7 @@ impl Index {
     /// The index of `archive`, being read already or from now on by a thread of its own.
     fn open(archive: &Path) -> Result<Looking, String> {
         let stamp = stamp(archive)?;
-        let format = Format::of(&archive.to_string_lossy()).ok_or(read::BROKEN)?;
+        let format = Format::of(&archive.to_string_lossy()).ok_or(trove_i18n::text(read::BROKEN))?;
         let mut open = open_list();
         if let Some(i) = open.iter().position(|index| index.stamp == stamp)
             && let Some(index) = open.remove(i)
@@ -290,7 +290,8 @@ impl Index {
             open_list().retain(|index| !Arc::ptr_eq(index, &self));
         }
         let mut tree = self.tree();
-        tree.done = Some(if tree.is_full() { Err(read::TOO_MANY.to_owned()) } else { result });
+        let result = result.map_err(|why| trove_i18n::text(&why).to_owned());
+        tree.done = Some(if tree.is_full() { Err(trove_i18n::text(read::TOO_MANY).to_owned()) } else { result });
         drop(tree);
         self.grown.notify_all();
     }

@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+use trove_i18n::{tr, tr_n};
 
 use nd::prelude::*;
 use nd::virtual_list::SelectionChanged;
@@ -161,11 +162,9 @@ impl Results {
     pub fn count_label(&self) -> String {
         let n = self.rows.len();
         if self.done.is_some_and(|d| d.truncated) || n >= LIMIT {
-            format!("{}+ results", format::group(n))
-        } else if n == 1 {
-            "1 result".to_owned()
+            tr!("{count}+ results", count = format::group(n))
         } else {
-            format!("{} results", format::group(n))
+            tr_n!(n, "{count} result", "{count} results")
         }
     }
 
@@ -538,11 +537,13 @@ fn columns(width: f32) -> Vec<Column> {
     let rest = if compact { width } else { (width - KIND_W - DATE_W).max(NAME_MIN + PLACE_MIN) };
     let place = (rest / 3.).clamp(PLACE_MIN, PLACE_W);
     let name = rest - place;
-    let mut columns =
-        vec![column("name", "Name").width(name).min_width(120.), column("place", "Folder").width(place).min_width(80.)];
+    let mut columns = vec![
+        column("name", tr!("Name")).width(name).min_width(120.),
+        column("place", tr!("Folder")).width(place).min_width(80.),
+    ];
     if !compact {
-        columns.push(column("kind", "Kind").width(KIND_W).min_width(60.));
-        columns.push(column("modified", "Modified").width(DATE_W).min_width(60.));
+        columns.push(column("kind", tr!("Kind")).width(KIND_W).min_width(60.));
+        columns.push(column("modified", tr!("Modified")).width(DATE_W).min_width(60.));
     }
     columns
 }
@@ -638,19 +639,19 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
     let switch = folder.map(|name| {
         let to = me.clone();
         let folder = if crate::theme::adwaita() {
-            "This Folder".to_owned()
+            tr!("This Folder").to_owned()
         } else {
-            format!("This folder \u{201c}{name}\u{201d}")
+            tr!("This folder \u{201c}{name}\u{201d}", name = name)
         };
         h_flex()
             .id("search-scope")
             .gap(theme.spacing.sm)
             .items_center()
             .flex_shrink_0()
-            .when(!crate::theme::adwaita(), |d| d.child(text("Search:").text_color(theme.text.secondary)))
+            .when(!crate::theme::adwaita(), |d| d.child(text(tr!("Search:")).text_color(theme.text.secondary)))
             .child(
-                segmented(tab.pane_id(SCOPE_SWITCH), [folder, "Home".to_owned()])
-                    .label("Search in")
+                segmented(tab.pane_id(SCOPE_SWITCH), [folder, tr!("Home").to_owned()])
+                    .label(tr!("Search in"))
                     .selected(match scope {
                         Scope::Folder => 0,
                         Scope::Home => 1,
@@ -664,8 +665,8 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
             .into_any_element()
     });
     let to = me.clone();
-    let what = segmented(tab.pane_id(WHAT_SWITCH), ["Names", "Contents"])
-        .label("Search by")
+    let what = segmented(tab.pane_id(WHAT_SWITCH), [tr!("Names"), tr!("Contents")])
+        .label(tr!("Search by"))
         .selected(usize::from(r.contents))
         .on_change(move |e: &SelectChanged, window, cx| {
             Tab::engage(&to, window, cx);
@@ -677,7 +678,7 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
     let info = div()
         .child(
             icon_button("search-help", Icon::symbolic("dialog-information-symbolic", Icon::Info))
-                .tooltip("Search syntax")
+                .tooltip(tr!("Search syntax"))
                 .on_click(move |_: &ClickEvent, window, cx| {
                     Tab::engage(&toggle, window, cx);
                     let _ = toggle.update(cx, |t, cx| {
@@ -717,9 +718,9 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
     let cell = cx.processor(Tab::result_cell);
     let query = r.query.clone();
     let empty = if r.done.is_some() {
-        status_page("No results")
+        status_page(tr!("No results"))
             .icon(icons::no_results())
-            .description(format!("Nothing matches \u{201c}{query}\u{201d}."))
+            .description(tr!("Nothing matches \u{201c}{query}\u{201d}.", query = query))
             .compact()
             .into_any_element()
     } else {
@@ -763,13 +764,13 @@ fn state_line(scope: &Path, home: &Path, done: Option<Done>, index: &IndexState,
     let remote = trove_fs::is_network_path(scope, &crate::env::volumes());
     let message = if remote {
         Some(if done.is_some_and(|d| d.truncated) {
-            "This is a live search of a network folder. It stopped early, so results may be incomplete."
+            tr!("This is a live search of a network folder. It stopped early, so results may be incomplete.")
         } else {
-            "This is a live search of a network folder, so it may be slow."
+            tr!("This is a live search of a network folder, so it may be slow.")
         })
     } else if scope.starts_with(home) {
         matches!(index, IndexState::Absent | IndexState::Loading | IndexState::Building { .. })
-            .then_some("Indexing your files, results may be incomplete.")
+            .then_some(tr!("Indexing your files, results may be incomplete."))
     } else {
         None
     }?;
@@ -790,19 +791,19 @@ fn state_line(scope: &Path, home: &Path, done: Option<Done>, index: &IndexState,
 fn hint(cx: &App) -> AnyElement {
     let theme = cx.theme();
     let rows: [(&str, &str); 8] = [
-        ("report 2026", "every word in the name"),
-        ("\"exact phrase\"", "the words as written"),
-        ("*.rs, img_??", "a pattern over the whole name"),
-        ("ext:pdf,docx", "by extension"),
+        ("report 2026", tr!("every word in the name")),
+        ("\"exact phrase\"", tr!("the words as written")),
+        ("*.rs, img_??", tr!("a pattern over the whole name")),
+        ("ext:pdf,docx", tr!("by extension")),
         ("kind:image", "image, video, audio, doc, code, folder, archive"),
-        ("size:>10mb", "larger than; also <, >=, <="),
-        ("modified:week", "today, yesterday, week, month, year, or a date"),
-        ("in:src", "inside a folder of that name"),
+        ("size:>10mb", tr!("larger than; also <, >=, <=")),
+        ("modified:week", &tr!("{keywords}, or a date", keywords = "today, yesterday, week, month, year")),
+        ("in:src", tr!("inside a folder of that name")),
     ];
     v_flex()
         .id("search-hint-body")
         .gap(theme.spacing.sm)
-        .child(text("Search syntax").font_weight(FontWeight::SEMIBOLD))
+        .child(text(tr!("Search syntax")).font_weight(FontWeight::SEMIBOLD))
         .children(rows.into_iter().map(|(example, what)| {
             v_flex()
                 .child(text(example).text_size(theme.type_scale.footnote).font_family(theme.fonts.mono.family.clone()))
@@ -810,7 +811,7 @@ fn hint(cx: &App) -> AnyElement {
                 .into_any_element()
         }))
         .child(
-            text("A capital letter makes that word match case.")
+            text(tr!("A capital letter makes that word match case."))
                 .text_size(theme.type_scale.footnote)
                 .text_color(theme.text.secondary),
         )

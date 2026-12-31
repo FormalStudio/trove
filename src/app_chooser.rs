@@ -1,6 +1,7 @@
 //! "Other Application\u{2026}": every installed app in a sheet, narrowed by what is typed.
 
 use std::path::PathBuf;
+use trove_i18n::tr;
 
 use nd::components::{MenuImage, TextEvent};
 use nd::prelude::*;
@@ -32,7 +33,7 @@ pub struct AppChooser {
 /// Opens the sheet for `paths` over the window `parent`.
 pub fn open(cx: &mut App, parent: nd::core::WindowId, paths: Vec<PathBuf>) -> WindowHandle<AppChooser> {
     let options = WindowOptions::main("main.apps")
-        .title("Open with")
+        .title(tr!("Open with"))
         .kind(WindowKind::Sheet { parent })
         .size(size(px(440.), px(520.)));
     cx.open_window(options, move |_, cx| cx.new(|cx| AppChooser::new(parent, paths, cx)))
@@ -74,7 +75,7 @@ fn read_apps(demo: bool) -> Vec<Choice> {
 
 impl AppChooser {
     fn new(parent: nd::core::WindowId, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|_| TextFieldState::default().placeholder("Search apps"));
+        let search = cx.new(|_| TextFieldState::default().placeholder(tr!("Search apps")));
         cx.observe(&search, |this: &mut Self, search, cx| {
             if search.read(cx).last_event() == Some(TextEvent::Edited) {
                 this.filter(cx);
@@ -144,13 +145,13 @@ impl Render for AppChooser {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (select, activate, submit, pressed) =
             (cx.weak_entity(), cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
-        let field = search_field("apps-search", &self.search).label("Search apps").w_full().on_submit(
+        let field = search_field("apps-search", &self.search).label(tr!("Search apps")).w_full().on_submit(
             move |_: &TextSubmitted, window, cx| {
                 let _ = submit.update(cx, |this, cx| this.choose(this.selected_app(), window, cx));
             },
         );
         let body = if self.apps.is_some() && self.shown.is_empty() {
-            status_page("No apps found").id("apps-none").compact().into_any_element()
+            status_page(tr!("No apps found")).id("apps-none").compact().into_any_element()
         } else {
             list("apps-list", &self.list, cx.processor(Self::row))
                 .inset()
@@ -166,10 +167,13 @@ impl Render for AppChooser {
                 })
                 .into_any_element()
         };
-        let sheet = sheet_layout("Open with")
+        let sheet = sheet_layout(tr!("Open with"))
             .child(v_flex().size_full().gap_2().child(field).child(div().flex_1().min_h_0().child(body)))
-            .footer(button("apps-cancel", "Cancel").on_click(|_: &ClickEvent, window, cx| cx.close_window(window.id())))
-            .footer(button("apps-open", "Open").primary().disabled(self.selected_app().is_none()).on_click(
+            .footer(
+                button("apps-cancel", tr!("Cancel"))
+                    .on_click(|_: &ClickEvent, window, cx| cx.close_window(window.id())),
+            )
+            .footer(button("apps-open", tr!("Open")).primary().disabled(self.selected_app().is_none()).on_click(
                 move |_: &ClickEvent, window, cx| {
                     let _ = pressed.update(cx, |this, cx| this.choose(this.selected_app(), window, cx));
                 },

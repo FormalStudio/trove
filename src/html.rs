@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use trove_i18n::tr;
 
 use nd::preview::{Content, Data, Item, ItemAction};
 
@@ -30,11 +31,11 @@ impl Mode {
         ItemAction::new(
             TOGGLE,
             match self {
-                Self::Source => "Rendered",
-                Self::Unavailable => "WebKitGTK Required",
-                Self::Loading(_) => "Cancel Rendering",
-                Self::Rendered(_) => "Source",
-                Self::Failed => "Retry Rendering",
+                Self::Source => tr!("Rendered"),
+                Self::Unavailable => tr!("WebKitGTK Required"),
+                Self::Loading(_) => tr!("Cancel Rendering"),
+                Self::Rendered(_) => tr!("Source"),
+                Self::Failed => tr!("Retry Rendering"),
             },
         )
         .any_state()

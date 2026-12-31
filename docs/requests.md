@@ -57,4 +57,4 @@ What has been asked for and whether it shipped. Tick an item when it is on main 
 
 - [x] Git status on files
 - [x] Browse archives as folders
-- [ ] Translations
+- [x] Translations

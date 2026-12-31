@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::ffi::{CStr, CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use trove_i18n::tr;
 
 use super::{MISSING, Usage, Volume, VolumeKind, is_network_path, run_tool};
 
@@ -65,7 +66,7 @@ fn build_volumes(mounts: &[Mount]) -> Vec<Volume> {
                 VolumeKind::Removable
             };
             let label = match kind {
-                VolumeKind::Root => "Computer".to_owned(),
+                VolumeKind::Root => tr!("Computer").to_owned(),
                 _ => m.point.file_name().map_or_else(|| m.source.clone(), |n| n.to_string_lossy().into_owned()),
             };
             // The sealed system volume is read-only, but everything a user writes lands on the
@@ -173,7 +174,7 @@ pub(super) fn watch_loop(tx: &flume::Sender<Vec<Volume>>) {
 
 pub(super) fn run_unmount(v: &Volume) -> Result<(), String> {
     if v.kind == VolumeKind::Root {
-        return Err("The system volume cannot be unmounted".into());
+        return Err(tr!("The system volume cannot be unmounted").into());
     }
     let mp = v.mount_point.as_os_str();
     match run_tool("diskutil", &["unmount".as_ref(), mp]) {

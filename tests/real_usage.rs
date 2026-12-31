@@ -40,8 +40,11 @@ fn real_usage_measures_enters_and_leaves() {
     for scheme in ["dark", "light"] {
         let toml = shots.join(format!("theme-{scheme}.toml"));
         std::fs::write(&toml, format!("appearance = \"{scheme}\"\n")).unwrap();
-        let mut options =
-            LaunchOptions::new(bin()).arg("--usage").arg(&target).env("ND_THEME_TOML", toml.display().to_string());
+        let mut options = LaunchOptions::new(bin())
+            .env("TROVE_LANG", "en")
+            .arg("--usage")
+            .arg(&target)
+            .env("ND_THEME_TOML", toml.display().to_string());
         for (key, value) in &env {
             options = options.env(*key, value.clone());
         }
@@ -68,6 +71,7 @@ fn real_usage_measures_enters_and_leaves() {
 
         // The developer's view: this checkout's build output is the first thing it lists.
         let mut options = LaunchOptions::new(bin())
+            .env("TROVE_LANG", "en")
             .arg("--usage")
             .arg(&target)
             .arg("--dev")

@@ -90,6 +90,7 @@ impl Rig {
         let toml = self.shots.join(format!("theme-{scheme}.toml"));
         std::fs::write(&toml, format!("appearance = \"{scheme}\"\n")).unwrap();
         let mut options = LaunchOptions::new(bin())
+            .env("TROVE_LANG", "en")
             .arg(self.root.join(at).display().to_string())
             .env("TROVE_DEMO", "1")
             .env("ND_THEME_TOML", toml.display().to_string());

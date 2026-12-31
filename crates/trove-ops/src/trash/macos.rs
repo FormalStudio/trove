@@ -7,6 +7,7 @@ use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
+use trove_i18n::tr;
 
 use objc2_foundation::{NSCocoaErrorDomain, NSFeatureUnsupportedError, NSFileManager, NSURL};
 
@@ -93,13 +94,13 @@ pub(super) fn trash_paths(ctx: &mut Ctx, paths: &[PathBuf]) -> R<()> {
 /// Moves `path` into the Trash and returns where it now lives.
 fn trash_one(path: &Path) -> R<PathBuf> {
     let Some(name) = path.file_name() else {
-        return fail("Cannot move the root folder to Trash");
+        return fail(tr!("Cannot move the root folder to Trash"));
     };
     let parent = path.parent().unwrap_or(Path::new("/"));
     let full = fs::canonicalize(parent).at(parent)?.join(name);
     fs::symlink_metadata(&full).at(&full)?;
     let Some(url) = NSURL::from_file_path(&full) else {
-        return fail(format!("Cannot move \"{}\" to Trash", name_of(&full)));
+        return fail(tr!("Cannot move \"{name}\" to Trash", name = name_of(&full)));
     };
     // Without the record the item still goes to the Trash; only restoring it fails later.
     let _ = set_origin(&full);
@@ -107,7 +108,7 @@ fn trash_one(path: &Path) -> R<PathBuf> {
     let moved = NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, Some(&mut out));
     match (moved, out.and_then(|u| u.to_file_path())) {
         (Ok(()), Some(dest)) => Ok(dest),
-        (Ok(()), None) => fail(format!("Moved \"{}\" to Trash, but cannot tell where", name_of(&full))),
+        (Ok(()), None) => fail(tr!("Moved \"{name}\" to Trash, but cannot tell where", name = name_of(&full))),
         (Err(e), _) => {
             remove_origin(&full);
             // SAFETY: NSCocoaErrorDomain is an immutable string constant.
@@ -141,10 +142,10 @@ fn restore_one(ctx: &mut Ctx, item: &Path) -> R<PathBuf> {
     let name = name_of(item);
     fs::symlink_metadata(item).at(item)?;
     let Some(original) = origin_of(item) else {
-        return fail(format!("\"{name}\" has no original location recorded"));
+        return fail(tr!("\"{name}\" has no original location recorded", name = name));
     };
     let Some(dir) = original.parent() else {
-        return fail(format!("\"{name}\" has no original location recorded"));
+        return fail(tr!("\"{name}\" has no original location recorded", name = name));
     };
     fs::create_dir_all(dir).at(dir)?;
     let is_dir = fs::symlink_metadata(item).at(item)?.file_type().is_dir();

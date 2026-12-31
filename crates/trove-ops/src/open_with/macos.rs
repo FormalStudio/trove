@@ -5,6 +5,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use trove_i18n::tr;
 
 use super::{AppInfo, Apps};
 use crate::job::io_message;
@@ -54,7 +55,7 @@ pub fn open_terminal(dir: &Path) -> Result<(), String> {
 }
 
 pub fn set_default(_app: &AppInfo, _mime: &str) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "Choose the default app in Finder's Get Info"))
+    Err(io::Error::new(io::ErrorKind::Unsupported, tr!("Choose the default app in Finder's Get Info")))
 }
 
 /// `open` hands the launch to LaunchServices and exits, so the app outlives Trove.
@@ -64,7 +65,7 @@ fn run(cmd: &mut Command) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Cannot start open: {}", io_message(&e)))?;
+        .map_err(|e| tr!("Cannot start {program}: {error}", program = "open", error = io_message(&e)))?;
     let stderr = child.stderr.take();
     let status = child.wait().map_err(|e| io_message(&e))?;
     if status.success() {
@@ -74,5 +75,5 @@ fn run(cmd: &mut Command) -> Result<(), String> {
     if let Some(mut s) = stderr {
         let _ = io::Read::read_to_string(&mut s, &mut err);
     }
-    Err(err.lines().next().unwrap_or("open failed").to_owned())
+    Err(err.lines().next().unwrap_or(tr!("open failed")).to_owned())
 }

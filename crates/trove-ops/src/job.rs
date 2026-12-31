@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+use trove_i18n::tr;
 
 use crate::archive::{Version, item_version};
 use crate::trash::TrashConfig;
@@ -189,7 +190,7 @@ impl Ctx {
     pub fn check_expected(&self, path: &Path) -> R<()> {
         match self.expected.get(path) {
             Some(version) if !version.still(&item_version(path)?) => {
-                Err(Stop::Changed(format!("{} changed and was left in place", name_of(path))))
+                Err(Stop::Changed(tr!("{name} changed and was left in place", name = name_of(path))))
             }
             _ => Ok(()),
         }

@@ -4,6 +4,7 @@
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use trove_i18n::tr;
 
 use super::{AppInfo, Env};
 use crate::desktop::{Launch, expand_exec, in_terminal};
@@ -25,7 +26,7 @@ pub(super) fn launch_app(env: &Env, app: &AppInfo, paths: &[PathBuf], launch: La
 /// with it.
 pub(super) fn spawn_detached(launch: &Launch) -> Result<(), String> {
     let Some((program, args)) = launch.argv.split_first() else {
-        return Err("Empty command".into());
+        return Err(tr!("Empty command").into());
     };
     let mut cmd = Command::new(program);
     cmd.args(args).envs(launch.env.iter().cloned()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -39,7 +40,9 @@ pub(super) fn spawn_detached(launch: &Launch) -> Result<(), String> {
             Ok(())
         });
     }
-    let mut child = cmd.spawn().map_err(|e| format!("Cannot start {}: {}", program.display(), io_message(&e)))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| tr!("Cannot start {program}: {error}", program = program.display(), error = io_message(&e)))?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });

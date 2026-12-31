@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
+use trove_i18n::{tr, tr_mark, tr_n};
 
 use nd::prelude::*;
 use trove_fs::FileKind;
@@ -19,8 +20,10 @@ use crate::format::{self, Today};
 use crate::ops::{self, Origin};
 
 /// Who a permission row is for, by the shift of its three bits.
-const WHO: [(&str, &str, u32); 3] = [("Owner", "owner", 6), ("Group", "group", 3), ("Others", "others", 0)];
-const WHAT: [(&str, &str, u32); 3] = [("Read", "read", 4), ("Write", "write", 2), ("Execute", "execute", 1)];
+const WHO: [(&str, &str, u32); 3] =
+    [(tr_mark!("Owner"), "owner", 6), (tr_mark!("Group"), "group", 3), (tr_mark!("Others"), "others", 0)];
+const WHAT: [(&str, &str, u32); 3] =
+    [(tr_mark!("Read"), "read", 4), (tr_mark!("Write"), "write", 2), (tr_mark!("Execute"), "execute", 1)];
 
 /// What the sheet reads about its items, off the main thread.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -114,8 +117,8 @@ pub struct PropertiesSheet {
 /// Opens the sheet for `paths` over the window `parent`.
 pub fn open(cx: &mut App, parent: nd::core::WindowId, paths: Vec<PathBuf>) -> WindowHandle<PropertiesSheet> {
     let title = match paths.as_slice() {
-        [one] => format!("Properties of {}", ops::name_of(one)),
-        many => format!("Properties of {} items", many.len()),
+        [one] => tr!("Properties of {name}", name = ops::name_of(one)),
+        many => tr_n!(many.len(), "Properties of {count} item", "Properties of {count} items"),
     };
     let options = WindowOptions::main("main.properties")
         .title(title)
@@ -249,11 +252,11 @@ impl PropertiesSheet {
     fn title(&self) -> String {
         match self.paths.as_slice() {
             [one] => ops::name_of(one),
-            many => format!("{} items", many.len()),
+            many => format::items(many.len()),
         }
     }
 
-    /// The label and value rows above the permissions.
+    /// The label and value rows above the permissions, the labels in English: they are the ids.
     pub fn rows(&self) -> Vec<(&'static str, String)> {
         let Some(f) = &self.facts else { return Vec::new() };
         let today = Today::now();
@@ -261,41 +264,47 @@ impl PropertiesSheet {
         let kind = match (&f.kind, self.paths.len()) {
             (Some(kind), 1) => kind.clone(),
             _ => match (f.files, f.folders) {
-                (0, d) => format!("{d} folders"),
-                (n, 0) => format!("{n} files"),
-                (n, d) => format!("{n} {}, {d} {}", plural(n, "file"), plural(d, "folder")),
+                (0, d) => folders(d),
+                (n, 0) => files(n),
+                (n, d) => tr!("{files}, {folders}", files = files(n), folders = folders(d)),
             },
         };
-        rows.push(("Kind", kind));
+        rows.push((tr_mark!("Kind"), kind));
         let size = match self.usage {
-            None => "Calculating\u{2026}".to_owned(),
+            None => tr!("Calculating\u{2026}").to_owned(),
             Some(u) if f.folders > 0 => format!("{}, {}", format::size_long(u.bytes), format::items(u.items as usize)),
             Some(u) => format::size_long(u.bytes),
         };
-        rows.push(("Size", size));
+        rows.push((tr_mark!("Size"), size));
         if let Some(dir) = &f.location {
-            rows.push(("Where", home_relative(dir)));
+            rows.push((tr_mark!("Where"), home_relative(dir)));
         }
         if let Some(target) = &f.link_target {
-            rows.push(("Points to", target.display().to_string()));
+            rows.push((tr_mark!("Points to"), target.display().to_string()));
         }
-        for (label, t) in [("Created", f.created), ("Modified", f.modified), ("Accessed", f.accessed)] {
+        for (label, t) in
+            [(tr_mark!("Created"), f.created), (tr_mark!("Modified"), f.modified), (tr_mark!("Accessed"), f.accessed)]
+        {
             if let Some(t) = t {
                 rows.push((label, today.long(t)));
             }
         }
         if let Some(owner) = &f.owner {
-            rows.push(("Owner", owner.clone()));
+            rows.push((tr_mark!("Owner"), owner.clone()));
         }
         if let Some(group) = &f.group {
-            rows.push(("Group", group.clone()));
+            rows.push((tr_mark!("Group"), group.clone()));
         }
         rows
     }
 }
 
-fn plural(n: usize, word: &str) -> String {
-    if n == 1 { word.to_owned() } else { format!("{word}s") }
+fn files(n: usize) -> String {
+    tr_n!(n, "{count} file", "{count} files")
+}
+
+fn folders(n: usize) -> String {
+    tr_n!(n, "{count} folder", "{count} folders")
 }
 
 impl Drop for PropertiesSheet {
@@ -312,14 +321,14 @@ impl Render for PropertiesSheet {
                 .w_full()
                 .gap(theme.spacing.md)
                 .items_start()
-                .child(text(label).text_color(theme.text.secondary).flex_none().w(px(84.)).text_right())
+                .child(text(label).text_color(theme.text.secondary).flex_none().w(px(108.)).text_right())
                 .child(value.flex_1().min_w_0())
         };
-        let facts = v_flex().id("properties-facts").gap(theme.spacing.sm).children(
-            self.rows()
-                .into_iter()
-                .map(|(label, value)| row(label, div().child(text(value).tabular_nums().line_clamp(2))).id(label)),
-        );
+        let facts = v_flex().id("properties-facts").gap(theme.spacing.sm).children(self.rows().into_iter().map(
+            |(label, value)| {
+                row(trove_i18n::text(label), div().child(text(value).tabular_nums().line_clamp(2))).id(label)
+            },
+        ));
         let modes = self.facts.as_ref().map(|f| f.modes.clone()).unwrap_or_default();
         let editable = self.facts.as_ref().is_some_and(|f| f.editable);
         let mut perms = v_flex().id("properties-permissions").gap(theme.spacing.sm);
@@ -330,7 +339,7 @@ impl Render for PropertiesSheet {
                 let state = bit(&modes, mask);
                 let me = cx.weak_entity();
                 boxes = boxes.child(
-                    checkbox(format!("perm-{who_id}-{what_id}"), what)
+                    checkbox(format!("perm-{who_id}-{what_id}"), trove_i18n::text(what))
                         .checked(state == Bit::On)
                         .mixed(state == Bit::Mixed)
                         .disabled(!editable)
@@ -339,15 +348,15 @@ impl Render for PropertiesSheet {
                         }),
                 );
             }
-            perms = perms.child(row(who, boxes).items_center());
+            perms = perms.child(row(trove_i18n::text(who), boxes).items_center());
         }
         let mut marking = v_flex().id("properties-marks").gap(theme.spacing.sm);
         if marks::TAGS && self.facts.is_some() {
             let (tags, mixed) = self.tags();
             let (typed, ended) = (cx.weak_entity(), cx.weak_entity());
             let field = text_field("properties-tags")
-                .label("Tags")
-                .placeholder(if mixed { "Mixed" } else { "Separated by commas" })
+                .label(tr!("Tags"))
+                .placeholder(if mixed { tr!("Mixed") } else { tr!("Separated by commas") })
                 .text(tags.to_owned())
                 .w_full()
                 .on_change(move |e: &TextChanged, _, cx| {
@@ -356,7 +365,7 @@ impl Render for PropertiesSheet {
                 .on_end_editing(move |_: &TextEditingEnded, _, cx| {
                     let _ = ended.update(cx, |this, cx| this.apply_tags(cx));
                 });
-            marking = marking.child(row("Tags", div().child(field)).items_center());
+            marking = marking.child(row(tr!("Tags"), div().child(field)).items_center());
         }
         if marks::RATINGS && self.facts.is_some() {
             let rating = self.rating();
@@ -366,15 +375,15 @@ impl Render for PropertiesSheet {
                 let star = if on { "starred-symbolic" } else { "non-starred-symbolic" };
                 icon_button(format!("properties-star-{n}"), Icon::symbolic(star, Icon::Star))
                     .text_color(if on { theme.accent } else { theme.text.secondary })
-                    .tooltip(format!("{n} of 5 stars"))
+                    .tooltip(tr!("{n} of 5 stars", n = n))
                     .on_click(move |_: &ClickEvent, _, cx| {
                         let _ = me.update(cx, |this, cx| this.rate(n, cx));
                     })
             }));
-            marking = marking.child(row("Rating", div().child(stars)).items_center());
+            marking = marking.child(row(tr!("Rating"), div().child(stars)).items_center());
         }
         let note = (self.facts.is_some() && !editable).then(|| {
-            text("Only the owner can change permissions.")
+            text(tr!("Only the owner can change permissions."))
                 .id("properties-note")
                 .text_size(theme.type_scale.footnote)
                 .text_color(theme.text.secondary)
@@ -386,11 +395,11 @@ impl Render for PropertiesSheet {
                     .child(facts)
                     .child(marking)
                     .child(separator())
-                    .child(text("Permissions").font_weight(FontWeight::SEMIBOLD))
+                    .child(text(tr!("Permissions")).font_weight(FontWeight::SEMIBOLD))
                     .child(perms)
                     .children(note),
             )
-            .footer(button("properties-done", "Done").primary().on_click({
+            .footer(button("properties-done", tr!("Done")).primary().on_click({
                 let me = cx.weak_entity();
                 move |_: &ClickEvent, window, cx| {
                     let _ = me.update(cx, |this, cx| this.apply_tags(cx));

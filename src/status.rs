@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use trove_i18n::{tr, tr_n};
 
 use nd::core::WindowId;
 use nd::prelude::*;
@@ -99,13 +100,14 @@ impl StatusBar {
             let mut left = tab.results().count_label();
             let selected = tab.selected_paths().len();
             if selected > 0 {
-                left.push_str(&format!(" \u{b7} {} selected", format::group(selected)));
+                left.push_str(" \u{b7} ");
+                left.push_str(&tr_n!(selected, "{count} selected", "{count} selected"));
             }
             return (left, String::new());
         }
         let shown = tab.visible().len();
         let mut left = if !tab.query().is_empty() {
-            format!("{} of {}", format::group(shown), format::items(tab.total()))
+            tr!("{shown} of {total}", shown = format::group(shown), total = format::items(tab.total()))
         } else {
             match tab.load_state() {
                 Load::Loading | Load::Slow if shown == 0 => String::new(),
@@ -121,8 +123,13 @@ impl StatusBar {
             let files: Vec<_> = entries.iter().filter(|e| !e.is_dir()).collect();
             let bytes: u64 = files.iter().filter_map(|e| e.meta.as_ref().map(|m| m.size)).sum();
             left = match entries.as_slice() {
-                [one] => format!("\u{201c}{}\u{201d} selected", one.name),
-                _ => format!("{} of {} selected", format::group(selected.len()), format::group(shown)),
+                [one] => tr!("\u{201c}{name}\u{201d} selected", name = one.name),
+                _ => tr_n!(
+                    selected.len(),
+                    "{count} of {shown} selected",
+                    "{count} of {shown} selected",
+                    shown = format::group(shown)
+                ),
             };
             let folders = entries.len() - files.len();
             let walked = self.measured.as_ref().and_then(|m| m.bytes).filter(|_| folders > 0);
@@ -132,7 +139,7 @@ impl StatusBar {
                 left.push_str(&format!(", {}", format::size(bytes)));
             }
         }
-        let right = tab.free().map(|u| format!("{} free", format::size(u.free))).unwrap_or_default();
+        let right = tab.free().map(|u| tr!("{size} free", size = format::size(u.free))).unwrap_or_default();
         (left, right)
     }
 }
@@ -148,24 +155,29 @@ impl Drop for StatusBar {
 /// "1.2 MB of 4 MB · 3 of 10 files", or "Done" once the job finished.
 pub fn job_detail(row: &JobRow) -> String {
     if row.finished {
-        return "Done".to_owned();
+        return tr!("Done").to_owned();
     }
     if row.waiting {
-        return "Waiting".to_owned();
+        return tr!("Waiting").to_owned();
     }
     let mut parts = Vec::new();
     if row.total_bytes > 0 {
-        parts.push(format!("{} of {}", format::size(row.done_bytes), format::size(row.total_bytes)));
+        parts.push(tr!(
+            "{done} of {total}",
+            done = format::size(row.done_bytes),
+            total = format::size(row.total_bytes)
+        ));
     }
     if row.total_files > 1 {
-        parts.push(format!(
-            "{} of {} files",
-            format::group(row.done_files as usize),
-            format::group(row.total_files as usize)
+        parts.push(tr_n!(
+            row.total_files,
+            "{done} of {count} file",
+            "{done} of {count} files",
+            done = format::group(row.done_files as usize)
         ));
     }
     if parts.is_empty() {
-        return "Preparing\u{2026}".to_owned();
+        return tr!("Preparing\u{2026}").to_owned();
     }
     parts.join(" \u{b7} ")
 }
@@ -222,7 +234,7 @@ impl Render for StatusBar {
                 .child(line(job_detail(&row), format!("job-detail-{}", id.0).into()))
                 .child(
                     icon_button(format!("job-cancel-{}", id.0), Icon::symbolic("process-stop-symbolic", Icon::X))
-                        .tooltip(if row.waiting { "Remove from queue" } else { "Cancel" })
+                        .tooltip(if row.waiting { tr!("Remove from queue") } else { tr!("Cancel") })
                         .disabled(row.finished)
                         .on_click(move |_: &ClickEvent, _, cx| ops::cancel(cx, id)),
                 )
@@ -235,7 +247,7 @@ impl Render for StatusBar {
                 .range(0. ..=last as f32)
                 .step(1.)
                 .small()
-                .label("Size")
+                .label(tr!("Size"))
                 .w(px(96.))
                 .on_change(|e: &SliderChanged, window, cx| {
                     cx.dispatch_action(window.id(), &ZoomTo(e.value.round().max(0.) as usize));

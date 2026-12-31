@@ -6,6 +6,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use trove_i18n::tr;
 
 use super::{MISSING, Usage, Volume, VolumeKind, is_network_path, run_tool};
 
@@ -108,7 +109,7 @@ pub(super) fn watch_loop(tx: &flume::Sender<Vec<Volume>>) {
 
 pub(super) fn run_unmount(v: &Volume) -> Result<(), String> {
     if v.kind == VolumeKind::Root {
-        return Err("The system volume cannot be unmounted".into());
+        return Err(tr!("The system volume cannot be unmounted").into());
     }
     let mp = v.mount_point.as_os_str();
     if v.device.starts_with("/dev/") {
@@ -334,7 +335,7 @@ pub(crate) fn build_volumes(mounts: &[MountInfo], labels: &HashMap<String, Strin
 
 fn label_of(m: &MountInfo, kind: VolumeKind, labels: &HashMap<String, String>) -> String {
     if kind == VolumeKind::Root {
-        return "Computer".into();
+        return tr!("Computer").into();
     }
     let dev = Path::new(&m.source).file_name().map(|n| n.to_string_lossy().into_owned());
     if let Some(label) = dev.and_then(|d| labels.get(&d)) {

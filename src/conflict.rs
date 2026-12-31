@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use trove_i18n::tr;
 
 use nd::prelude::*;
 use trove_ops::{Resolution, ResolutionChoice};
@@ -32,7 +33,7 @@ fn side(path: &PathBuf) -> Option<Side> {
 
 /// Opens the sheet for `ask` over `parent`.
 pub fn open(cx: &mut App, parent: nd::core::WindowId, ask: Ask) -> WindowHandle<ConflictSheet> {
-    let title = format!("\u{201c}{}\u{201d} already exists", ops::name_of(&ask.existing));
+    let title = tr!("\u{201c}{name}\u{201d} already exists", name = ops::name_of(&ask.existing));
     let options = WindowOptions::main("main.conflict")
         .title(title)
         .kind(WindowKind::Sheet { parent })
@@ -62,9 +63,9 @@ impl ConflictSheet {
     fn describe(&self, side: &Option<Side>) -> String {
         let Some(side) = side else { return String::new() };
         let today = format::Today::now();
-        let size = if side.is_dir { "Folder".to_owned() } else { side.size.map(format::size).unwrap_or_default() };
+        let size = if side.is_dir { tr!("Folder").to_owned() } else { side.size.map(format::size).unwrap_or_default() };
         match side.modified {
-            Some(t) => format!("{size} \u{b7} modified {}", today.modified(t)),
+            Some(t) => tr!("{size} \u{b7} modified {date}", size = size, date = today.modified(t)),
             None => size,
         }
     }
@@ -85,11 +86,19 @@ impl Render for ConflictSheet {
         let name = ops::name_of(&self.ask.existing);
         let folder = self.ask.existing.parent().map(ops::name_of).unwrap_or_default();
         let title = if self.both_folders() {
-            format!("A folder named \u{201c}{name}\u{201d} already exists in \u{201c}{folder}\u{201d}")
+            tr!(
+                "A folder named \u{201c}{name}\u{201d} already exists in \u{201c}{folder}\u{201d}",
+                name = name,
+                folder = folder
+            )
         } else {
-            format!("An item named \u{201c}{name}\u{201d} already exists in \u{201c}{folder}\u{201d}")
+            tr!(
+                "An item named \u{201c}{name}\u{201d} already exists in \u{201c}{folder}\u{201d}",
+                name = name,
+                folder = folder
+            )
         };
-        let replace = if self.both_folders() { "Merge" } else { "Replace" };
+        let replace = if self.both_folders() { tr!("Merge") } else { tr!("Replace") };
         let line = |label: &'static str, path: &Path, about: String, id: &'static str| {
             v_flex()
                 .id(id)
@@ -113,9 +122,14 @@ impl Render for ConflictSheet {
             .child(
                 v_flex()
                     .gap(theme.spacing.md)
-                    .child(line("Existing", &self.ask.existing, self.describe(&self.existing), "conflict-existing"))
-                    .child(line("Incoming", &self.ask.source, self.describe(&self.source), "conflict-incoming"))
-                    .child(checkbox("conflict-all", "Apply to all").checked(self.all).on_toggle(
+                    .child(line(
+                        tr!("Existing"),
+                        &self.ask.existing,
+                        self.describe(&self.existing),
+                        "conflict-existing",
+                    ))
+                    .child(line(tr!("Incoming"), &self.ask.source, self.describe(&self.source), "conflict-incoming"))
+                    .child(checkbox("conflict-all", tr!("Apply to all")).checked(self.all).on_toggle(
                         move |e: &Toggled, _, cx| {
                             let _ = toggle.update(cx, |this, cx| {
                                 this.all = e.checked;
@@ -124,9 +138,9 @@ impl Render for ConflictSheet {
                         },
                     )),
             )
-            .footer(button("conflict-cancel", "Cancel").on_click(pick(Resolution::Cancel)))
-            .footer(button("conflict-skip", "Skip").on_click(pick(Resolution::Skip)))
+            .footer(button("conflict-cancel", tr!("Cancel")).on_click(pick(Resolution::Cancel)))
+            .footer(button("conflict-skip", tr!("Skip")).on_click(pick(Resolution::Skip)))
             .footer(button("conflict-replace", replace).on_click(pick(Resolution::Replace)))
-            .footer(button("conflict-keep", "Keep both").primary().on_click(pick(Resolution::KeepBoth)))
+            .footer(button("conflict-keep", tr!("Keep both")).primary().on_click(pick(Resolution::KeepBoth)))
     }
 }

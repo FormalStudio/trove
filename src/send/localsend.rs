@@ -7,6 +7,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use trove_i18n::tr;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
@@ -124,7 +125,7 @@ impl Search {
         if let Some(group) = group {
             let spawned = std::thread::Builder::new().name("trove-localsend".into()).spawn(move || {
                 if let Err(why) = search(group, &stopped, &found) {
-                    let note = format!("LocalSend could not look for devices: {why}");
+                    let note = tr!("LocalSend could not look for devices: {why}", why = why);
                     let _ = found.send(Found::Note(Source::LocalSend, Some(note)));
                 }
             });
@@ -198,7 +199,7 @@ fn device(ip: IpAddr, info: Info, default_port: u16) -> (String, Device) {
         https: info.protocol.as_deref() != Some("http"),
         fingerprint: info.fingerprint.clone(),
     };
-    let via = if peer.https { "LocalSend" } else { "LocalSend, not encrypted" }.to_owned();
+    let via = if peer.https { "LocalSend" } else { tr!("LocalSend, not encrypted") }.to_owned();
     let device = Device { name: info.alias, kind, via, problem: None, route: Route::LocalSend(peer) };
     (info.fingerprint, device)
 }
@@ -303,7 +304,7 @@ impl ServerCertVerifier for Pinned {
         if fingerprint_of(end_entity).eq_ignore_ascii_case(&self.fingerprint) {
             Ok(ServerCertVerified::assertion())
         } else {
-            Err(rustls::Error::General("its certificate is not the one it announced".to_owned()))
+            Err(rustls::Error::General(tr!("its certificate is not the one it announced").to_owned()))
         }
     }
 
@@ -413,7 +414,7 @@ fn post(
         }
         let read = body.read(&mut chunk[..CHUNK.min(usize::try_from(left).unwrap_or(CHUNK))])?;
         if read == 0 {
-            return Err(io::Error::other("a file got shorter while it was sent"));
+            return Err(io::Error::other(tr!("a file got shorter while it was sent")));
         }
         stream.write_all(&chunk[..read])?;
         left -= read as u64;
@@ -427,7 +428,7 @@ fn response(mut reader: impl BufRead) -> io::Result<(u16, Vec<u8>)> {
     let mut line = String::new();
     reader.by_ref().take(ANSWER).read_line(&mut line)?;
     let status = line.split_whitespace().nth(1).and_then(|s| s.parse().ok());
-    let status = status.ok_or_else(|| io::Error::other("it did not answer"))?;
+    let status = status.ok_or_else(|| io::Error::other(tr!("it did not answer")))?;
     let headers = headers(&mut reader)?;
     let mut body = Vec::new();
     if headers.get("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
@@ -435,13 +436,13 @@ fn response(mut reader: impl BufRead) -> io::Result<(u16, Vec<u8>)> {
             let mut size = String::new();
             reader.by_ref().take(64).read_line(&mut size)?;
             let size = u64::from_str_radix(size.split(';').next().unwrap_or("").trim(), 16)
-                .map_err(|_| io::Error::other("its answer is cut short"))?;
+                .map_err(|_| io::Error::other(tr!("its answer is cut short")))?;
             if size == 0 {
                 break;
             }
             // Compared this way round: a size near `u64::MAX` would overflow a sum.
             if size > ANSWER - body.len() as u64 {
-                return Err(io::Error::other("its answer is too long"));
+                return Err(io::Error::other(tr!("its answer is too long")));
             }
             reader.by_ref().take(size).read_to_end(&mut body)?;
             let mut end = [0; 2];
@@ -494,7 +495,7 @@ pub fn send(peer: Peer, job: Job) {
         let state = if job.cancelled() {
             State::Cancelled
         } else {
-            end.unwrap_or_else(|why| State::Failed(format!("Could not send: {why}")))
+            end.unwrap_or_else(|why| State::Failed(tr!("Could not send: {why}", why = why)))
         };
         // The other side drops what it has of a session that did not finish.
         if !matches!(state, State::Done | State::Partly { .. })
@@ -519,7 +520,7 @@ fn transfer(peer: &Peer, job: &Job, session: &mut Option<String>) -> io::Result<
     for (i, path) in job.paths.iter().enumerate() {
         let meta = std::fs::metadata(path)?;
         if !meta.is_file() {
-            return Ok(State::Failed("Only files can be sent".to_owned()));
+            return Ok(State::Failed(tr!("Only files can be sent").to_owned()));
         }
         let id = i.to_string();
         let file_name = path.file_name().map_or_else(|| id.clone(), |n| n.to_string_lossy().into_owned());
@@ -543,9 +544,9 @@ fn transfer(peer: &Peer, job: &Job, session: &mut Option<String>) -> io::Result<
         204 => return Ok(none_taken()),
         401 => return Ok(State::NeedsPin { wrong: job.pin.is_some() }),
         403 => return Ok(State::Declined),
-        409 => return Ok(State::Failed("It is busy with another transfer".to_owned())),
-        429 => return Ok(State::Failed("Too many wrong PINs, try again later".to_owned())),
-        other => return Ok(State::Failed(format!("It answered with error {other}"))),
+        409 => return Ok(State::Failed(tr!("It is busy with another transfer").to_owned())),
+        429 => return Ok(State::Failed(tr!("Too many wrong PINs, try again later").to_owned())),
+        other => return Ok(State::Failed(tr!("It answered with error {status}", status = other))),
     };
     *session = Some(accepted.session_id.clone());
     let mut left_out = Vec::new();
@@ -575,7 +576,7 @@ fn transfer(peer: &Peer, job: &Job, session: &mut Option<String>) -> io::Result<
             }
         })?;
         if status != 200 {
-            return Ok(State::Failed(format!("It stopped taking the files (error {status})")));
+            return Ok(State::Failed(tr!("It stopped taking the files (error {status})", status = status)));
         }
     }
     Ok(match left_out.len() {
@@ -586,5 +587,5 @@ fn transfer(peer: &Peer, job: &Job, session: &mut Option<String>) -> io::Result<
 }
 
 fn none_taken() -> State {
-    State::Failed("It did not take any of the files".to_owned())
+    State::Failed(tr!("It did not take any of the files").to_owned())
 }

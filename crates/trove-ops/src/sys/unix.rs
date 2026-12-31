@@ -7,11 +7,12 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
+use trove_i18n::tr_mark;
 
 /// The raw error a rename across file systems fails with.
 pub(crate) const CROSS_DEVICE: i32 = libc::EXDEV;
 
-pub(crate) const BAD_NAME: &str = "The name cannot contain \"/\"";
+pub(crate) const BAD_NAME: &str = tr_mark!("The name cannot contain \"/\"");
 
 pub(crate) fn bad_name_char(c: char) -> bool {
     c == '/' || c == '\0'

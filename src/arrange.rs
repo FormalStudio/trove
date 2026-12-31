@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 use std::time::SystemTime;
+use trove_i18n::{tr, tr_mark};
 
 use nd::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -98,16 +99,16 @@ impl Col {
 
     pub fn title(self) -> &'static str {
         match self {
-            Col::Size => "Size",
-            Col::Kind => "Kind",
-            Col::Modified => "Modified",
-            Col::Created => "Created",
-            Col::Permissions => "Permissions",
-            Col::Owner => "Owner",
-            Col::Dimensions => "Dimensions",
-            Col::Duration => "Duration",
-            Col::Artist => "Artist",
-            Col::Album => "Album",
+            Col::Size => tr!("Size"),
+            Col::Kind => tr!("Kind"),
+            Col::Modified => tr!("Modified"),
+            Col::Created => tr!("Created"),
+            Col::Permissions => tr!("Permissions"),
+            Col::Owner => tr!("Owner"),
+            Col::Dimensions => tr!("Dimensions"),
+            Col::Duration => tr!("Duration"),
+            Col::Artist => tr!("Artist"),
+            Col::Album => tr!("Album"),
         }
     }
 
@@ -237,9 +238,22 @@ struct Ages {
     starts: [SystemTime; 4],
 }
 
-const AGES: [&str; 5] = ["Today", "Yesterday", "Previous 7 days", "Earlier this year", "Older"];
-const SIZES: [&str; 7] =
-    ["Folders", "Over 1 GB", "100 MB to 1 GB", "1 MB to 100 MB", "100 KB to 1 MB", "Under 100 KB", "Unknown size"];
+const AGES: [&str; 5] = [
+    tr_mark!("Today"),
+    tr_mark!("Yesterday"),
+    tr_mark!("Previous 7 days"),
+    tr_mark!("Earlier this year"),
+    tr_mark!("Older"),
+];
+const SIZES: [&str; 7] = [
+    tr_mark!("Folders"),
+    tr_mark!("Over 1 GB"),
+    tr_mark!("100 MB to 1 GB"),
+    tr_mark!("1 MB to 100 MB"),
+    tr_mark!("100 KB to 1 MB"),
+    tr_mark!("Under 100 KB"),
+    tr_mark!("Unknown size"),
+];
 const KINDS: [&str; 14] = [
     "Folder",
     "Application",
@@ -261,7 +275,7 @@ fn bucket(group: Group, e: &Entry, ages: &Ages) -> usize {
     match group {
         Group::None => 0,
         Group::Kind => {
-            let label = if e.is_dir() { "Folder" } else { e.file_kind.label() };
+            let label = if e.is_dir() { "Folder" } else { e.file_kind.name() };
             KINDS.iter().position(|k| *k == label).unwrap_or(5)
         }
         Group::Date => {
@@ -502,7 +516,7 @@ impl Tab {
 
     pub fn open_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.extras.arrange.filter.is_none() {
-            let field = cx.new(|_| TextFieldState::default().placeholder("Filter this folder"));
+            let field = cx.new(|_| TextFieldState::default().placeholder(tr!("Filter this folder")));
             let sub = cx.observe(&field, |t: &mut Tab, field, cx| {
                 if field.read(cx).last_event() == Some(TextEvent::Edited) {
                     let text = field.read(cx).text().clone();
@@ -545,7 +559,8 @@ impl Tab {
         let bar = self.extras.arrange.filter.as_ref().filter(|_| !self.showing_results())?;
         let theme = &crate::theme::on_view(cx);
         let me = cx.weak_entity();
-        let count = format!("{} of {}", format::group(self.visible.len()), format::group(self.total()));
+        let count =
+            tr!("{shown} of {total}", shown = format::group(self.visible.len()), total = format::group(self.total()));
         Some(
             h_flex()
                 .id(self.pane_id(FILTER_BAR))
@@ -556,9 +571,9 @@ impl Tab {
                 .py(theme.spacing.xs)
                 .gap(theme.spacing.md)
                 .items_center()
-                .child(search_field(self.pane_id(FILTER_FIELD), &bar.field).label("Filter").flex_1().min_w_0())
+                .child(search_field(self.pane_id(FILTER_FIELD), &bar.field).label(tr!("Filter")).flex_1().min_w_0())
                 .child(text(count).text_size(theme.type_scale.footnote).text_color(theme.text.secondary).tabular_nums())
-                .child(icon_button(self.pane_id(FILTER_CLOSE), Icon::X).tooltip("Close the filter").on_click(
+                .child(icon_button(self.pane_id(FILTER_CLOSE), Icon::X).tooltip(tr!("Close the filter")).on_click(
                     move |_: &ClickEvent, window, cx| {
                         Tab::engage(&me, window, cx);
                         cx.dispatch_action(window.id(), &CloseFilter);

@@ -6,12 +6,14 @@ use jiff::ToSpan;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
+use trove_i18n::{tr, tr_mark, tr_n};
 
 /// Decimal units, as GNOME Files and Finder count: "820 bytes", "1.6 kB", "12 MB".
 pub fn size(bytes: u64) -> String {
-    const UNITS: [&str; 6] = ["kB", "MB", "GB", "TB", "PB", "EB"];
+    const UNITS: [&str; 6] =
+        [tr_mark!("kB"), tr_mark!("MB"), tr_mark!("GB"), tr_mark!("TB"), tr_mark!("PB"), tr_mark!("EB")];
     if bytes < 1000 {
-        return if bytes == 1 { "1 byte".to_owned() } else { format!("{bytes} bytes") };
+        return tr_n!(bytes, "{count} byte", "{count} bytes");
     }
     let mut value = bytes as f64 / 1000.;
     let mut unit = 0;
@@ -19,29 +21,45 @@ pub fn size(bytes: u64) -> String {
         value /= 1000.;
         unit += 1;
     }
-    if value < 9.95 { format!("{value:.1} {}", UNITS[unit]) } else { format!("{value:.0} {}", UNITS[unit]) }
+    let unit = trove_i18n::text(UNITS[unit]);
+    if value < 9.95 { trove_i18n::decimal(format!("{value:.1} {unit}")) } else { format!("{value:.0} {unit}") }
 }
 
 /// "4.1 MB (4 100 000 bytes)", the exact count beside the rounded one past a kilobyte.
 pub fn size_long(bytes: u64) -> String {
-    if bytes < 1000 { size(bytes) } else { format!("{} ({} bytes)", size(bytes), group(bytes as usize)) }
+    if bytes < 1000 {
+        size(bytes)
+    } else {
+        tr!("{size} ({count} bytes)", size = size(bytes), count = group(bytes as usize))
+    }
 }
 
 pub fn items(n: usize) -> String {
-    if n == 1 { "1 item".to_owned() } else { format!("{} items", group(n)) }
+    tr_n!(n, "{count} item", "{count} items")
 }
 
-/// Thousands grouped with a thin space, so a 100k folder's count reads at a glance.
+/// Thousands grouped as the language writes them, so a 100k folder's count reads at a glance.
 pub fn group(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push('\u{202f}');
-        }
-        out.push(c);
-    }
-    out
+    trove_i18n::group(n as u64)
+}
+
+const MONTHS: [&str; 12] = [
+    tr_mark!("Jan"),
+    tr_mark!("Feb"),
+    tr_mark!("Mar"),
+    tr_mark!("Apr"),
+    tr_mark!("May"),
+    tr_mark!("Jun"),
+    tr_mark!("Jul"),
+    tr_mark!("Aug"),
+    tr_mark!("Sep"),
+    tr_mark!("Oct"),
+    tr_mark!("Nov"),
+    tr_mark!("Dec"),
+];
+
+fn month(z: &Zoned) -> &'static str {
+    trove_i18n::text(MONTHS[usize::from(z.month().unsigned_abs()) - 1])
 }
 
 /// The local calendar day a listing's dates are read against, taken once per listing so a row
@@ -81,11 +99,11 @@ impl Today {
         let Some(z) = self.zoned(t) else { return String::new() };
         let day = z.date();
         if day == self.date {
-            format!("Today, {}", z.strftime("%H:%M"))
+            tr!("Today, {time}", time = z.strftime("%H:%M"))
         } else if self.date.yesterday().is_ok_and(|y| y == day) {
-            format!("Yesterday, {}", z.strftime("%H:%M"))
+            tr!("Yesterday, {time}", time = z.strftime("%H:%M"))
         } else {
-            z.strftime("%-d %b %Y").to_string()
+            tr!("{day} {month} {year}", day = z.day(), month = month(&z), year = z.year())
         }
     }
 
@@ -96,7 +114,13 @@ impl Today {
         if day == self.date || self.date.yesterday().is_ok_and(|y| y == day) {
             self.modified(t)
         } else {
-            z.strftime("%-d %b %Y, %H:%M").to_string()
+            tr!(
+                "{day} {month} {year}, {time}",
+                day = z.day(),
+                month = month(&z),
+                year = z.year(),
+                time = z.strftime("%H:%M")
+            )
         }
     }
 }

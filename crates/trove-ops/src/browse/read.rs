@@ -9,14 +9,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use trove_i18n::{tr, tr_mark};
 
 use flate2::read::MultiGzDecoder;
 
 use crate::archive::find_in_path;
 use crate::sys;
 
-pub(crate) const BROKEN: &str = "The archive is damaged";
-pub(crate) const LOCKED: &str = "The archive is locked with a password";
+pub(crate) const BROKEN: &str = tr_mark!("The archive is damaged");
+pub(crate) const LOCKED: &str = tr_mark!("The archive is locked with a password");
 /// More than this is no archive anyone looks through, and each name costs memory.
 const MOST: u32 = 5_000_000;
 /// The longest path, in bytes and in folders, that an entry can have.
@@ -24,7 +25,7 @@ const LONGEST: usize = 4096;
 const DEEPEST: usize = 256;
 /// The most that names too long for an entry's own header may take, before each entry.
 const LONG_NAMES: u64 = 1 << 20;
-pub(crate) const TOO_MANY: &str = "The archive holds too many files to show";
+pub(crate) const TOO_MANY: &str = tr_mark!("The archive holds too many files to show");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Format {
@@ -116,8 +117,8 @@ pub(crate) fn clean(path: &Path) -> Option<PathBuf> {
 
 pub(crate) fn io_text(e: &io::Error) -> String {
     match e.kind() {
-        io::ErrorKind::NotFound => "The archive is gone".to_owned(),
-        io::ErrorKind::PermissionDenied => "You cannot read this archive".to_owned(),
+        io::ErrorKind::NotFound => tr!("The archive is gone").to_owned(),
+        io::ErrorKind::PermissionDenied => tr!("You cannot read this archive").to_owned(),
         _ => e.to_string(),
     }
 }
@@ -197,7 +198,7 @@ fn bsdtar_for(archive: &Path, format: Format, alive: &Alive) -> Result<PathBuf, 
 
 fn missing(format: Format) -> String {
     let tool = if let Format::Packed(tool) = format { tool } else { "bsdtar" };
-    format!("Opening this archive needs {tool}")
+    tr!("Opening this archive needs {tool}", tool = tool)
 }
 
 /// False when `each` had enough. `left` is how much of the input may still be read.

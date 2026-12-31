@@ -2,6 +2,7 @@
 //! zoom, their keys, and the window's handlers for them.
 
 use std::path::Path;
+use trove_i18n::tr;
 
 use nd::core::WindowId;
 use nd::prelude::*;
@@ -119,6 +120,6 @@ pub fn open_file(path: &Path, window: WindowId, cx: &mut App) {
 
 pub fn could_not_open(path: &Path, why: String, window: WindowId, cx: &mut App) {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let alert = Alert::new(format!("Could not open \u{201c}{name}\u{201d}")).message(why);
+    let alert = Alert::new(tr!("Could not open \u{201c}{name}\u{201d}", name = name)).message(why);
     nd::chrome::alert(cx, window, alert, |_, _| {});
 }

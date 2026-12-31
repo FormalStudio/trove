@@ -6,6 +6,7 @@ use std::hash::{BuildHasher, BuildHasherDefault, Hasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::SystemTime;
+use trove_i18n::tr_mark;
 
 /// Key for one name inside one directory: the list's row key. A hash of the name's bytes, so it
 /// survives re-listing and re-sorting, keyed per process so names cannot be crafted to collide.
@@ -216,22 +217,27 @@ impl FileKind {
 
     /// The Kind column's words.
     pub fn label(self) -> &'static str {
+        trove_i18n::text(self.name())
+    }
+
+    /// The label in English: what kinds sort and group by.
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Folder => "Folder",
-            Self::Image => "Image",
-            Self::Video => "Video",
-            Self::Audio => "Audio",
-            Self::Text => "Text",
-            Self::Code => "Source code",
-            Self::Pdf => "PDF document",
-            Self::Document => "Document",
-            Self::Spreadsheet => "Spreadsheet",
-            Self::Presentation => "Presentation",
-            Self::Archive => "Archive",
-            Self::DiskImage => "Disk image",
-            Self::Font => "Font",
-            Self::Executable => "Application",
-            Self::Unknown => "Document",
+            Self::Folder => tr_mark!("Folder"),
+            Self::Image => tr_mark!("Image"),
+            Self::Video => tr_mark!("Video"),
+            Self::Audio => tr_mark!("Audio"),
+            Self::Text => tr_mark!("Text"),
+            Self::Code => tr_mark!("Source code"),
+            Self::Pdf => tr_mark!("PDF document"),
+            Self::Document => tr_mark!("Document"),
+            Self::Spreadsheet => tr_mark!("Spreadsheet"),
+            Self::Presentation => tr_mark!("Presentation"),
+            Self::Archive => tr_mark!("Archive"),
+            Self::DiskImage => tr_mark!("Disk image"),
+            Self::Font => tr_mark!("Font"),
+            Self::Executable => tr_mark!("Application"),
+            Self::Unknown => tr_mark!("Document"),
         }
     }
 }
@@ -362,7 +368,7 @@ pub fn compare_entries(a: &Entry, b: &Entry, order: SortOrder) -> Ordering {
     let by_key = match order.key {
         SortKey::Name => Ordering::Equal,
         SortKey::Size => size_of(a).cmp(&size_of(b)),
-        SortKey::Kind => a.file_kind.label().cmp(b.file_kind.label()).then_with(|| a.extension().cmp(b.extension())),
+        SortKey::Kind => a.file_kind.name().cmp(b.file_kind.name()).then_with(|| a.extension().cmp(b.extension())),
         SortKey::Modified => meta_time(a, |m| m.modified).cmp(&meta_time(b, |m| m.modified)),
         SortKey::Created => meta_time(a, |m| m.created).cmp(&meta_time(b, |m| m.created)),
     };

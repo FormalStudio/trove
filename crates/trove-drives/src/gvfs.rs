@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use trove_i18n::tr;
 
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 
@@ -40,7 +41,7 @@ impl Address {
             let scheme = match name.to_ascii_lowercase().as_str() {
                 "sftp" | "ssh" => Scheme::Sftp,
                 "smb" => Scheme::Smb,
-                _ => return Err("Use an sftp:// or smb:// address".to_owned()),
+                _ => return Err(tr!("Use an sftp:// or smb:// address").to_owned()),
             };
             (scheme, rest.to_owned())
         } else {
@@ -48,16 +49,16 @@ impl Address {
         };
         let (authority, path) = rest.split_once('/').map_or((rest.as_str(), ""), |(a, p)| (a, p));
         if name_and_colon(authority).is_some() && path.contains('@') {
-            return Err("Write an @ or / inside a password or folder name as %40 or %2F".to_owned());
+            return Err(tr!("Write an @ or / inside a password or folder name as %40 or %2F").to_owned());
         }
         let (login, host) = authority.rsplit_once('@').map_or((None, authority), |(l, h)| (Some(l), h));
         if host.is_empty() || host.starts_with('-') || host.chars().any(char::is_whitespace) {
-            return Err("Enter a server name".to_owned());
+            return Err(tr!("Enter a server name").to_owned());
         }
         // A password with a `/` in it, or without its `@host`, ends up here and must go no further.
         let after_name = host.rfind(']').map_or(host, |i| &host[i..]);
         if after_name.split_once(':').is_some_and(|(_, port)| port.parse::<u16>().is_err()) {
-            return Err("Enter the server as user@host or host:port".to_owned());
+            return Err(tr!("Enter the server as user@host or host:port").to_owned());
         }
         let decode = |s: &str| percent_decode_str(s).decode_utf8_lossy().into_owned();
         let (user, password) = match login.map(|l| l.split_once(':').map_or((l, None), |(u, p)| (u, Some(p)))) {
@@ -351,9 +352,9 @@ fn run(
     // A share mounted already answers with an error and has its folder all the same.
     Some(local_path(program, &uri).ok_or_else(|| {
         if mounted {
-            return "The server is mounted, but its folder is not available (GVfs FUSE is off)".to_owned();
+            return tr!("The server is mounted, but its folder is not available (GVfs FUSE is off)").to_owned();
         }
-        let why = failure.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("Could not connect");
+        let why = failure.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or(tr!("Could not connect"));
         let mut why = why.strip_prefix("gio: ").unwrap_or(why).to_owned();
         for secret in sent.iter().filter(|s| s.len() > 2) {
             why = why.replace(secret.as_str(), "\u{2026}");

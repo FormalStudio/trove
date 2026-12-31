@@ -6,6 +6,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use trove_i18n::tr;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
 
@@ -456,7 +457,7 @@ pub(crate) fn tokenize_exec(exec: &str) -> Result<Vec<String>, String> {
         }
     }
     if quoted {
-        return Err("Unterminated quote in the Exec line".into());
+        return Err(tr!("Unterminated quote in the Exec line").into());
     }
     if in_arg {
         args.push(cur);
@@ -649,7 +650,7 @@ fn has_code(token: &str, codes: &str) -> bool {
 pub(crate) fn expand_exec(app: &AppInfo, files: &[PathBuf]) -> Result<Vec<Launch>, String> {
     let tokens = tokenize_exec(&app.exec)?;
     if tokens.is_empty() {
-        return Err(format!("{} has an empty Exec line", app.name));
+        return Err(tr!("{app} has an empty Exec line", app = app.name));
     }
     let script = script_arg(&tokens);
     let multi =
@@ -705,7 +706,7 @@ fn terminal(env: &Env) -> Result<(String, Vec<String>), String> {
         .chain(TERMINALS.iter())
         .find(|t| env.has_tool(t))
         .map(|t| ((*t).to_owned(), Vec::new()))
-        .ok_or_else(|| "No terminal emulator found".to_owned())
+        .ok_or_else(|| tr!("No terminal emulator found").to_owned())
 }
 
 fn base_name(program: &str) -> String {
@@ -714,7 +715,8 @@ fn base_name(program: &str) -> String {
 
 /// Wraps `argv` so it runs inside a terminal emulator.
 pub(crate) fn in_terminal(env: &Env, argv: Vec<OsString>) -> Result<Vec<OsString>, String> {
-    let (term, mut lead) = terminal(env).map_err(|_| "No terminal emulator found to run this app in".to_owned())?;
+    let (term, mut lead) =
+        terminal(env).map_err(|_| tr!("No terminal emulator found to run this app in").to_owned())?;
     if lead.is_empty() {
         lead = match base_name(&term).as_str() {
             "foot" | "kitty" | "xdg-terminal-exec" => vec![],

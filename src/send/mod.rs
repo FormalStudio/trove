@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::net::SocketAddrV4;
 use std::path::PathBuf;
 use std::time::Duration;
+use trove_i18n::{tr, tr_n};
 
 use nd::prelude::*;
 
@@ -64,10 +65,10 @@ pub enum Kind {
 impl Kind {
     fn label(self) -> &'static str {
         match self {
-            Self::Phone => "Phone",
-            Self::Tablet => "Tablet",
-            Self::Computer => "Computer",
-            Self::Unknown => "Device",
+            Self::Phone => tr!("Phone"),
+            Self::Tablet => tr!("Tablet"),
+            Self::Computer => tr!("Computer"),
+            Self::Unknown => tr!("Device"),
         }
     }
 
@@ -161,7 +162,7 @@ fn title_of(paths: &[PathBuf]) -> String {
     let first = paths.first().map(|p| one_line(&ops::name_of(p))).unwrap_or_default();
     match paths.len() {
         0 | 1 => first,
-        n => format!("{first} and {} more", n - 1),
+        n => tr_n!(n - 1, "{name} and {count} more", "{name} and {count} more", name = first),
     }
 }
 
@@ -204,7 +205,7 @@ fn open_on(cx: &mut App, origin: Origin, paths: Vec<PathBuf>, look: bool) -> Win
     let config = config(cx);
     let transfers = transfers(cx);
     let options = WindowOptions::main("main.nearby")
-        .title("Send to Nearby Device")
+        .title(tr!("Send to Nearby Device"))
         .kind(WindowKind::Sheet { parent: origin.window })
         .size(size(px(460.), px(520.)));
     let sheet = cx.open_window(options, {
@@ -469,9 +470,11 @@ impl SendSheet {
                     theme.text.primary
                 }))
                 .when(!state.is_over(), |row| {
-                    row.child(button(format!("send-cancel-{id}"), "Cancel").on_click(move |_: &ClickEvent, _, cx| {
-                        cancel.update(cx, |t, cx| t.cancel(id, cx));
-                    }))
+                    row.child(button(format!("send-cancel-{id}"), tr!("Cancel")).on_click(
+                        move |_: &ClickEvent, _, cx| {
+                            cancel.update(cx, |t, cx| t.cancel(id, cx));
+                        },
+                    ))
                 }),
         );
         match state {
@@ -490,7 +493,7 @@ impl SendSheet {
                         .child(
                             div().flex_1().child(
                                 secure_field(format!("send-pin-{id}"))
-                                    .label("PIN")
+                                    .label(tr!("PIN"))
                                     .text(self.pins.get(&id).cloned().unwrap_or_default())
                                     .w_full()
                                     .on_change(move |e: &TextChanged, _, cx| {
@@ -498,12 +501,14 @@ impl SendSheet {
                                     }),
                             ),
                         )
-                        .child(button(format!("send-pin-ok-{id}"), "Send").on_click(move |_: &ClickEvent, _, cx| {
-                            let _ = retry.update(cx, |s, cx| {
-                                let pin = s.pins.remove(&id).unwrap_or_default().to_string();
-                                s.transfers.update(cx, |t, cx| t.retry_with_pin(id, pin, cx));
-                            });
-                        })),
+                        .child(button(format!("send-pin-ok-{id}"), tr!("Send")).on_click(
+                            move |_: &ClickEvent, _, cx| {
+                                let _ = retry.update(cx, |s, cx| {
+                                    let pin = s.pins.remove(&id).unwrap_or_default().to_string();
+                                    s.transfers.update(cx, |t, cx| t.retry_with_pin(id, pin, cx));
+                                });
+                            },
+                        )),
                 );
             }
             _ => {}
@@ -520,8 +525,8 @@ impl Render for SendSheet {
             text(words).id(id).text_size(theme.type_scale.footnote).text_color(theme.text.secondary)
         };
         let apple = match self.apple {
-            Apple::Find => Some("Find Apple Devices"),
-            Apple::TurnOn => Some("Turn On AirDrop"),
+            Apple::Find => Some(tr!("Find Apple Devices")),
+            Apple::TurnOn => Some(tr!("Turn On AirDrop")),
             Apple::Unavailable | Apple::Starting | Apple::Searching => None,
         };
         let me = cx.weak_entity();
@@ -534,7 +539,7 @@ impl Render for SendSheet {
                 let _ = escape.update(cx, |s, cx| s.close(window, cx));
             })
             .child(
-                sheet_layout("Send to Nearby Device")
+                sheet_layout(tr!("Send to Nearby Device"))
                     .child(
                         v_flex()
                             .size_full()
@@ -551,7 +556,7 @@ impl Render for SendSheet {
                                 cx.processor(Self::row),
                             )))
                             .when(self.devices.is_empty(), |c| {
-                                c.child(note("send-looking".into(), "Looking for devices\u{2026}".into()))
+                                c.child(note("send-looking".into(), tr!("Looking for devices\u{2026}").into()))
                             })
                             .children(
                                 self.notes
@@ -560,7 +565,10 @@ impl Render for SendSheet {
                                     .map(|(i, words)| note(format!("send-note-{i}"), one_line(words))),
                             )
                             .when(self.apple == Apple::Starting, |c| {
-                                c.child(note("send-apple-starting".into(), "Looking for Apple devices\u{2026}".into()))
+                                c.child(note(
+                                    "send-apple-starting".into(),
+                                    tr!("Looking for Apple devices\u{2026}").into(),
+                                ))
                             })
                             .children(apple.map(|label| {
                                 v_flex()
@@ -579,7 +587,7 @@ impl Render for SendSheet {
                             }))
                             .children(transfers),
                     )
-                    .footer(button("send-close", "Close").on_click(move |_: &ClickEvent, window, cx| {
+                    .footer(button("send-close", tr!("Close")).on_click(move |_: &ClickEvent, window, cx| {
                         let _ = close.update(cx, |s, cx| s.close(window, cx));
                     })),
             )

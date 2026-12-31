@@ -8,6 +8,7 @@ license = "MIT"
 rust-version = "1.98"
 
 [workspace.dependencies]
+trove-i18n = { path = "crates/trove-i18n" }
 trove-fs = { path = "crates/trove-fs" }
 trove-ops = { path = "crates/trove-ops" }
 trove-drives = { path = "crates/trove-drives" }
@@ -41,6 +42,7 @@ edition = "2024"
 rust-version = "1.98"
 
 [dependencies]
+trove-i18n.workspace = true
 trove-fs.workspace = true
 trove-preview.workspace = true
 trove-search.workspace = true

@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use trove_i18n::tr;
 
 use crate::Disks;
 use crate::model::{Filesystem, Refusal, Target, may_erase};
@@ -51,10 +52,10 @@ impl std::fmt::Display for EraseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Refused(why) => why.fmt(f),
-            Self::Changed => f.write_str("The drive changed since it was confirmed. Nothing was erased."),
-            Self::Cancelled { partly: false } => f.write_str("Cancelled. Nothing was erased."),
+            Self::Changed => f.write_str(tr!("The drive changed since it was confirmed. Nothing was erased.")),
+            Self::Cancelled { partly: false } => f.write_str(tr!("Cancelled. Nothing was erased.")),
             Self::Cancelled { partly: true } => {
-                f.write_str("Cancelled. The drive is unfinished and has to be formatted.")
+                f.write_str(tr!("Cancelled. The drive is unfinished and has to be formatted."))
             }
             Self::Failed(why) => f.write_str(why),
         }
@@ -90,7 +91,7 @@ fn release(disks: &dyn Disks, confirmed: &Target, cancel: &Cancel) -> Result<(),
         .iter()
         .any(|b| (confirmed.whole || b.id == confirmed.block) && !b.mounts.is_empty())
     {
-        return Err(EraseError::Failed("Something mounted the drive again".to_owned()));
+        return Err(EraseError::Failed(tr!("Something mounted the drive again").to_owned()));
     }
     if cancel.is_cancelled() {
         return Err(EraseError::Cancelled { partly: false });
@@ -116,7 +117,7 @@ pub fn format(
         let work = || {
             checked(disks.as_ref(), confirmed).map_err(|why| match why {
                 EraseError::Changed if partly => {
-                    EraseError::Failed("The drive changed while it was formatted".to_owned())
+                    EraseError::Failed(tr!("The drive changed while it was formatted").to_owned())
                 }
                 other => other,
             })?;
@@ -200,15 +201,15 @@ const FLUSH_EVERY: u64 = 32 << 20;
 /// Why `image` cannot be written to `target`, from its size and place alone.
 pub fn image_problem(image: &Path, size: u64, target: &Target, mounts: &[std::path::PathBuf]) -> Option<String> {
     if !target.whole {
-        return Some("An image replaces a whole drive, not one partition".to_owned());
+        return Some(tr!("An image replaces a whole drive, not one partition").to_owned());
     }
     if size == 0 {
-        return Some("The image is empty".to_owned());
+        return Some(tr!("The image is empty").to_owned());
     }
     if size > target.size {
-        return Some("The image is larger than the drive".to_owned());
+        return Some(tr!("The image is larger than the drive").to_owned());
     }
-    mounts.iter().any(|m| image.starts_with(m)).then(|| "The image is on the drive it would erase".to_owned())
+    mounts.iter().any(|m| image.starts_with(m)).then(|| tr!("The image is on the drive it would erase").to_owned())
 }
 
 pub fn write_image(
@@ -222,7 +223,7 @@ pub fn write_image(
     let image = image.canonicalize().map_err(failed)?;
     let meta = image.metadata().map_err(failed)?;
     if !meta.is_file() {
-        return Err(EraseError::Failed("The image is not a file".to_owned()));
+        return Err(EraseError::Failed(tr!("The image is not a file").to_owned()));
     }
     let snapshot = checked(disks.as_ref(), confirmed)?;
     let mounts: Vec<_> = snapshot.on_drive(&confirmed.drive).iter().flat_map(|b| b.mounts.clone()).collect();
@@ -279,7 +280,7 @@ fn copy(
         progress(Step::Working(Some((written as f64 / total as f64).min(1.) as f32)));
     }
     if written != total {
-        return Err(EraseError::Failed("The image changed while it was written".to_owned()));
+        return Err(EraseError::Failed(tr!("The image changed while it was written").to_owned()));
     }
     Ok(())
 }

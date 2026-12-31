@@ -5,6 +5,8 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+#[cfg(not(unix))]
+use trove_i18n::tr_n;
 
 pub use crate::desktop::{AppInfo, Apps, Env, Registry};
 
@@ -91,7 +93,12 @@ pub fn run_action(action: &AppInfo, paths: &[std::path::PathBuf]) -> Result<(), 
     #[cfg(unix)]
     return spawn::launch_app(&Env::from_env(), action, paths, &spawn::spawn_detached);
     #[cfg(not(unix))]
-    Err(format!("{} cannot run on {} items here", action.name, paths.len()))
+    Err(tr_n!(
+        paths.len(),
+        "{action} cannot run on {count} item here",
+        "{action} cannot run on {count} items here",
+        action = action.name
+    ))
 }
 
 /// Whether [`all_apps`] can find the installed apps here.

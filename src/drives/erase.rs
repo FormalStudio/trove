@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use trove_i18n::tr;
 
 use nd::core::WindowId;
 use nd::prelude::*;
@@ -67,7 +68,7 @@ pub(super) fn ask(cx: &mut App, parent: WindowId, block: &str, image: Option<Pat
                 });
             }
             Err(why) => {
-                nd::chrome::alert(cx, parent, Alert::new("Can\u{2019}t erase this drive").message(why), |_, _| {})
+                nd::chrome::alert(cx, parent, Alert::new(tr!("Can\u{2019}t erase this drive")).message(why), |_, _| {})
             }
         },
     );
@@ -75,8 +76,8 @@ pub(super) fn ask(cx: &mut App, parent: WindowId, block: &str, image: Option<Pat
 
 pub fn open(cx: &mut App, parent: WindowId, target: Target, kind: Kind) -> WindowHandle<EraseSheet> {
     let title = match kind {
-        Kind::Format => "Format Drive",
-        Kind::Image(_) => "Write Disk Image",
+        Kind::Format => tr!("Format Drive"),
+        Kind::Image(_) => tr!("Write Disk Image"),
     };
     let options = WindowOptions::main("main.erase")
         .title(title)
@@ -169,7 +170,7 @@ impl EraseSheet {
 
     /// "SanDisk Ultra, 32.0 GB, /dev/sda".
     pub fn named(&self) -> String {
-        format!("{}, {}, {}", self.target.model, size_text(self.target.size), self.target.device)
+        format!("{}, {}, {}", self.target.name(), size_text(self.target.size), self.target.device)
     }
 
     pub fn set_format(&mut self, format: Filesystem, cx: &mut Context<Self>) {
@@ -242,8 +243,8 @@ impl EraseSheet {
                 match done {
                     Ok(()) => {
                         let done = match self.kind {
-                            Kind::Format => "The drive is formatted.",
-                            Kind::Image(_) => "The image is written. The drive can be removed.",
+                            Kind::Format => tr!("The drive is formatted."),
+                            Kind::Image(_) => tr!("The image is written. The drive can be removed."),
                         };
                         Stage::Ended(done.to_owned(), false)
                     }
@@ -277,26 +278,31 @@ impl EraseSheet {
         let formats = self.formats.clone();
         let at = formats.iter().position(|f| *f == self.format).unwrap_or(0);
         let too_long = (!self.label_fits()).then(|| {
-            text(format!("{} names hold {} characters", self.format.label(), self.format.label_limit()))
-                .text_size(theme.type_scale.footnote)
-                .text_color(theme.text.danger)
+            text(tr!(
+                "{format} names hold {limit} characters",
+                format = self.format.label(),
+                limit = self.format.label_limit()
+            ))
+            .text_size(theme.type_scale.footnote)
+            .text_color(theme.text.danger)
         });
         v_flex()
             .gap(theme.spacing.sm)
             .child(text(self.named()).text_color(theme.text.secondary))
             .child(
-                select("erase-format", formats.iter().map(|f| f.label())).label("File system").selected(at).on_change(
-                    move |e: &SelectChanged, _, cx| {
+                select("erase-format", formats.iter().map(|f| f.label()))
+                    .label(tr!("File system"))
+                    .selected(at)
+                    .on_change(move |e: &SelectChanged, _, cx| {
                         if let Some(format) = formats.get(e.index).copied() {
                             let _ = pick.update(cx, |this, cx| this.set_format(format, cx));
                         }
-                    },
-                ),
+                    }),
             )
             .child(
                 text_field("erase-label")
-                    .label("Name")
-                    .placeholder("Name")
+                    .label(tr!("Name"))
+                    .placeholder(tr!("Name"))
                     .text(self.label.clone())
                     .w_full()
                     .on_change(move |e: &TextChanged, _, cx| {
@@ -312,21 +318,21 @@ impl EraseSheet {
             Stage::Choose => self.choices(cx),
             Stage::Confirm => {
                 let what = match &self.kind {
-                    Kind::Format => format!("Format it as {}?", self.format.label()),
-                    Kind::Image(image) => format!("Write {} over it?", ops::name_of(image)),
+                    Kind::Format => tr!("Format it as {format}?", format = self.format.label()),
+                    Kind::Image(image) => tr!("Write {image} over it?", image = ops::name_of(image)),
                 };
                 v_flex()
                     .gap(theme.spacing.sm)
                     .child(text(self.named()).id("erase-named").font_weight(FontWeight::SEMIBOLD))
                     .child(text(what))
-                    .child(text("Everything on the drive is lost. This can\u{2019}t be undone."))
+                    .child(text(tr!("Everything on the drive is lost. This can\u{2019}t be undone.")))
             }
             Stage::Working(step) => {
                 let (says, at) = match step {
-                    Step::Unmounting => ("Unmounting\u{2026}", None),
-                    Step::Working(at) if self.kind == Kind::Format => ("Formatting\u{2026}", *at),
-                    Step::Working(at) => ("Writing\u{2026}", *at),
-                    Step::Finishing => ("Finishing. Keep the drive plugged in.", None),
+                    Step::Unmounting => (tr!("Unmounting\u{2026}"), None),
+                    Step::Working(at) if self.kind == Kind::Format => (tr!("Formatting\u{2026}"), *at),
+                    Step::Working(at) => (tr!("Writing\u{2026}"), *at),
+                    Step::Finishing => (tr!("Finishing. Keep the drive plugged in."), None),
                 };
                 v_flex().gap(theme.spacing.sm).child(text(says)).child(progress(at).id("erase-progress").label(says))
             }
@@ -352,10 +358,10 @@ impl Render for EraseSheet {
         let body = self.body(cx);
         let (stop, escape, go) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let title = match self.kind {
-            Kind::Format => "Format Drive",
-            Kind::Image(_) => "Write Disk Image",
+            Kind::Format => tr!("Format Drive"),
+            Kind::Image(_) => tr!("Write Disk Image"),
         };
-        let close = if matches!(self.stage, Stage::Ended(..)) { "Done" } else { "Cancel" };
+        let close = if matches!(self.stage, Stage::Ended(..)) { tr!("Done") } else { tr!("Cancel") };
         let mut sheet = sheet_layout(title).child(body).footer(button("erase-cancel", close).on_click(
             move |_: &ClickEvent, window, cx| {
                 let _ = stop.update(cx, |this, cx| this.stop(window, cx));
@@ -364,7 +370,7 @@ impl Render for EraseSheet {
         match self.stage {
             Stage::Choose => {
                 sheet = sheet.footer(
-                    button("erase-continue", "Continue").primary().disabled(!self.can_proceed()).on_click(
+                    button("erase-continue", tr!("Continue")).primary().disabled(!self.can_proceed()).on_click(
                         move |_: &ClickEvent, _, cx| {
                             let _ = go.update(cx, |this, cx| this.proceed(cx));
                         },
@@ -372,7 +378,7 @@ impl Render for EraseSheet {
                 );
             }
             Stage::Confirm => {
-                sheet = sheet.footer(button("erase-confirm", "Erase").destructive().on_click(
+                sheet = sheet.footer(button("erase-confirm", tr!("Erase")).destructive().on_click(
                     move |_: &ClickEvent, _, cx| {
                         let _ = go.update(cx, |this, cx| this.erase(cx));
                     },

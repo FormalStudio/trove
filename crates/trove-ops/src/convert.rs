@@ -6,6 +6,7 @@ use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
+use trove_i18n::tr;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
@@ -35,7 +36,7 @@ impl Format {
         match self {
             Self::Png => "PNG",
             Self::Jpeg => "JPEG",
-            Self::Webp => "WebP (lossless)",
+            Self::Webp => tr!("WebP (lossless)"),
             Self::Mp4 => "MP4",
             Self::Webm => "WebM",
         }
@@ -89,7 +90,7 @@ pub(crate) fn convert(ctx: &mut Ctx, paths: &[PathBuf], to: Format) -> R<()> {
     for (source, size) in sources {
         ctx.check_cancel()?;
         ctx.set_current(source);
-        let Some(dir) = source.parent() else { return fail("Invalid location") };
+        let Some(dir) = source.parent() else { return fail(tr!("Invalid location")) };
         let name = name_of(source);
         let staging = Staging::in_dir(dir)?;
         // ffmpeg picks the container by the extension, so the temporary name keeps it.
@@ -203,7 +204,7 @@ fn duration(source: &Path) -> Option<u64> {
 }
 
 fn video(ctx: &mut Ctx, source: &Path, tmp: &Path, size: u64) -> R<()> {
-    let Some(ffmpeg) = find_in_path("ffmpeg") else { return fail("ffmpeg is not installed") };
+    let Some(ffmpeg) = find_in_path("ffmpeg") else { return fail(tr!("ffmpeg is not installed")) };
     let length = duration(source);
     let mut cmd = Command::new(ffmpeg);
     cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-nostats", "-progress", "pipe:1", "-i"]).arg(source);
@@ -214,7 +215,7 @@ fn video(ctx: &mut Ctx, source: &Path, tmp: &Path, size: u64) -> R<()> {
     cmd.arg(tmp).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = Running(cmd.spawn().map_err(|e| Stop::Failed(io_message(&e)))?);
     let (Some(stdout), Some(mut stderr)) = (child.0.stdout.take(), child.0.stderr.take()) else {
-        return fail("Cannot follow ffmpeg");
+        return fail(tr!("Cannot follow ffmpeg"));
     };
     let (tx, rx) = flume::unbounded();
     std::thread::spawn(move || {
@@ -253,7 +254,7 @@ fn video(ctx: &mut Ctx, source: &Path, tmp: &Path, size: u64) -> R<()> {
         return Ok(());
     }
     let said = errors.join().unwrap_or_default();
-    let why = said.lines().last().unwrap_or("ffmpeg failed");
+    let why = said.lines().last().unwrap_or(tr!("ffmpeg failed"));
     fail(format!("{}: {why}", name_of(source)))
 }
 

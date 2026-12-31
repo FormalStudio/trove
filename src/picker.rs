@@ -7,6 +7,7 @@
 //! Activating a file accepts, Escape cancels. It opens over the caller's window, modal to it.
 
 use std::path::{Path, PathBuf};
+use trove_i18n::{tr, tr_n};
 
 use nd::prelude::*;
 use nd::settings::Store;
@@ -122,9 +123,9 @@ impl Request {
     pub fn accept_label(&self) -> String {
         match self.accept_label.as_deref().filter(|l| !l.trim().is_empty()) {
             Some(label) => strip_mnemonic(label),
-            None if self.saving() => "Save".to_owned(),
-            None if self.directory => "Select".to_owned(),
-            None => "Open".to_owned(),
+            None if self.saving() => tr!("Save").to_owned(),
+            None if self.directory => tr!("Select").to_owned(),
+            None => tr!("Open").to_owned(),
         }
     }
 
@@ -133,11 +134,11 @@ impl Request {
             return self.title.clone();
         }
         match self.mode {
-            Mode::Open if self.directory => "Select Folder",
-            Mode::Open if self.multiple => "Open Files",
-            Mode::Open => "Open File",
-            Mode::Save => "Save File",
-            Mode::SaveFiles => "Save Files",
+            Mode::Open if self.directory => tr!("Select Folder"),
+            Mode::Open if self.multiple => tr!("Open Files"),
+            Mode::Open => tr!("Open File"),
+            Mode::Save => tr!("Save File"),
+            Mode::SaveFiles => tr!("Save Files"),
         }
         .to_owned()
     }
@@ -335,7 +336,7 @@ pub fn decide(request: &Request, choice: &Choice, listed: impl Fn(&Path) -> Opti
             match listed(&path) {
                 Some(true) => Decision::Enter(path),
                 Some(false) => Decision::Replace {
-                    title: format!("\u{201c}{name}\u{201d} already exists. Replace it?"),
+                    title: tr!("\u{201c}{name}\u{201d} already exists. Replace it?", name = name),
                     paths: vec![path],
                 },
                 None => Decision::Accept(vec![path]),
@@ -349,16 +350,20 @@ pub fn decide(request: &Request, choice: &Choice, listed: impl Fn(&Path) -> Opti
             let paths: Vec<PathBuf> = request.names().iter().map(|n| dir.join(n)).collect();
             if let Some(folder) = paths.iter().find(|p| listed(p) == Some(true)) {
                 let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                return Decision::Refuse(format!("\u{201c}{name}\u{201d} is a folder here. Choose another folder."));
+                return Decision::Refuse(tr!(
+                    "\u{201c}{name}\u{201d} is a folder here. Choose another folder.",
+                    name = name
+                ));
             }
             let existing = paths.iter().filter(|p| listed(p).is_some()).count();
             if existing == 0 {
                 return Decision::Accept(paths);
             }
-            let title = match existing {
-                1 => "One of the files already exists. Replace it?".to_owned(),
-                n => format!("{n} of the files already exist. Replace them?"),
-            };
+            let title = tr_n!(
+                existing,
+                "One of the files already exists. Replace it?",
+                "{count} of the files already exist. Replace them?"
+            );
             Decision::Replace { paths, title }
         }
     }
@@ -511,11 +516,11 @@ impl Render for Picker {
                 .items_center()
                 .flex_1()
                 .min_w_0()
-                .child(text("Name").text_color(theme.text.secondary))
+                .child(text(tr!("Name")).text_color(theme.text.secondary))
                 .child(
                     text_field(NAME_FIELD)
                         .text(self.name.clone())
-                        .label("Name")
+                        .label(tr!("Name"))
                         .select_on_focus(0..stem)
                         .flex_1()
                         .min_w_0()
@@ -536,7 +541,7 @@ impl Render for Picker {
         let filters = (!self.filters.is_empty()).then(|| {
             let me = me.clone();
             select("pick-filter", self.filters.iter().map(|f| f.name.clone()))
-                .label("File type")
+                .label(tr!("File type"))
                 .selected(self.filter)
                 .on_change(move |e: &SelectChanged, _, cx| {
                     let _ = me.update(cx, |p, cx| p.set_filter(e.index, cx));
@@ -571,7 +576,7 @@ impl Render for Picker {
                 .children(name)
                 .children(spacer)
                 .children(filters)
-                .child(button("pick-cancel", "Cancel").dispatch(PickCancel))
+                .child(button("pick-cancel", tr!("Cancel")).dispatch(PickCancel))
                 .child(button("pick-accept", self.request.accept_label()).primary().dispatch(PickAccept)),
         )
     }

@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use trove_i18n::tr;
 
 use nd::core::WindowId;
 use nd::platform::Target as Os;
@@ -133,7 +134,7 @@ pub fn on_root(root: Scaffold, cx: &mut Context<crate::root::Root>) -> Scaffold 
     }))
     .on_action(cx.listener(|_, drive: &WriteImage, window, cx| {
         let (window, block) = (window.id(), drive.0.clone());
-        let dialog = OpenDialog::file().title("Write disk image").prompt("Choose").extensions(["iso", "img"]);
+        let dialog = OpenDialog::file().title(tr!("Write disk image")).prompt(tr!("Choose")).extensions(["iso", "img"]);
         nd::chrome::open_dialog(cx, window, dialog, move |chosen, cx| {
             if let Some([image]) = chosen.as_deref() {
                 erase::ask(cx, window, &block, Some(image.clone()));

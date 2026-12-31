@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::time::Duration;
+use trove_i18n::tr;
 
 use nd::core::WindowId;
 use nd::prelude::*;
@@ -80,20 +81,26 @@ impl Transfer {
     pub fn status(&self) -> String {
         let name = one_line(&self.device.name);
         match &self.state {
-            State::Waiting(Some(code)) => format!("Check that {name} shows {code}"),
-            State::Waiting(None) => format!("Waiting for {name}"),
-            State::Sending { .. } => format!("Sending to {name}"),
-            State::Done => format!("Sent to {name}"),
+            State::Waiting(Some(code)) => tr!("Check that {name} shows {code}", name = name, code = code),
+            State::Waiting(None) => tr!("Waiting for {name}", name = name),
+            State::Sending { .. } => tr!("Sending to {name}", name = name),
+            State::Done => tr!("Sent to {name}", name = name),
             State::Partly { left_out } => {
                 let all = self.paths.len();
                 let sent = all - left_out.len();
-                format!("Sent {sent} of {all} files to {name}. Not taken: {}", title_of(left_out))
+                tr!(
+                    "Sent {sent} of {all} files to {name}. Not taken: {files}",
+                    sent = sent,
+                    all = all,
+                    name = name,
+                    files = title_of(left_out)
+                )
             }
-            State::Declined => format!("{name} declined"),
-            State::Cancelled => "Cancelled".to_owned(),
+            State::Declined => tr!("{name} declined", name = name),
+            State::Cancelled => tr!("Cancelled").to_owned(),
             State::Failed(why) => one_line(why),
-            State::NeedsPin { wrong: false } => format!("{name} asks for its PIN"),
-            State::NeedsPin { wrong: true } => format!("{name} did not take that PIN"),
+            State::NeedsPin { wrong: false } => tr!("{name} asks for its PIN", name = name),
+            State::NeedsPin { wrong: true } => tr!("{name} did not take that PIN", name = name),
         }
     }
 }
@@ -208,12 +215,14 @@ impl Transfers {
         let activity = ActivityId(format!("{ACTIVITY}{}.{id}", std::process::id()));
         let activities = self.config.system.activities();
         let end = match &t.state {
-            State::Done => Some(ActivityEnd::Done(Notification::new(format!("Sent to {name}")).body(what.clone()))),
+            State::Done => {
+                Some(ActivityEnd::Done(Notification::new(tr!("Sent to {name}", name = name)).body(what.clone())))
+            }
             State::Partly { .. } => {
-                Some(ActivityEnd::Done(Notification::new(format!("Partly sent to {name}")).body(t.status())))
+                Some(ActivityEnd::Done(Notification::new(tr!("Partly sent to {name}", name = name)).body(t.status())))
             }
             State::Declined | State::Failed(_) => {
-                Some(ActivityEnd::Failed(Notification::new(format!("Not sent to {name}")).body(t.status())))
+                Some(ActivityEnd::Failed(Notification::new(tr!("Not sent to {name}", name = name)).body(t.status())))
             }
             State::Cancelled => Some(ActivityEnd::Cancelled),
             _ => None,
@@ -226,10 +235,10 @@ impl Transfers {
             State::Sending { done, total } if total > 0 => ActivityProgress::Bytes { done, total },
             _ => ActivityProgress::Working,
         };
-        let shown = Activity::new(activity.0, ActivityKind::Task, format!("Sending to {name}"))
+        let shown = Activity::new(activity.0, ActivityKind::Task, tr!("Sending to {name}", name = name))
             .detail(what)
             .progress(progress)
-            .action("cancel", "Cancel");
+            .action("cancel", tr!("Cancel"));
         drop(activities.set(shown));
     }
 

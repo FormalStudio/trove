@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
+use trove_i18n::tr;
 
 use nd::components::services::show_context_menu;
 use nd::components::{ContextMenuRequested, MenuTie, ScopedContainer};
@@ -190,7 +191,7 @@ impl Tab {
         let zoom = Zoom::of(&crate::settings::get(cx));
         let table = ListState::new(cx).estimated_row_height(px(zoom.file_row().height));
         let grid = ListState::new(cx).estimated_row_height(px(zoom.tile().tile.1));
-        let search = cx.new(|_| TextFieldState::default().placeholder("Search"));
+        let search = cx.new(|_| TextFieldState::default().placeholder(tr!("Search")));
         cx.observe(&search, |this: &mut Tab, search, cx| {
             if search.read(cx).last_event() == Some(TextEvent::Edited) {
                 this.query = search.read(cx).text().clone();
@@ -934,7 +935,7 @@ impl Tab {
     }
 
     fn volume_name(&self) -> String {
-        let Some(dir) = self.location.dir() else { return "the folder".to_owned() };
+        let Some(dir) = self.location.dir() else { return tr!("the folder").to_owned() };
         let vols = crate::env::volumes();
         vols.iter()
             .filter(|v| dir.starts_with(&v.mount_point))
@@ -945,10 +946,10 @@ impl Tab {
                 } else {
                     v.mount_point
                         .file_name()
-                        .map_or_else(|| "the disk".to_owned(), |n| n.to_string_lossy().into_owned())
+                        .map_or_else(|| tr!("the disk").to_owned(), |n| n.to_string_lossy().into_owned())
                 }
             })
-            .unwrap_or_else(|| "the folder".to_owned())
+            .unwrap_or_else(|| tr!("the folder").to_owned())
     }
 
     // View settings.
@@ -1244,7 +1245,7 @@ impl Tab {
         let by = |key: SortKey| (column_sort.is_none() && sort.key == key).then_some(sort.ascending);
         let ids = self.column_ids();
         if ids.len() == 1 {
-            return vec![col("name", "Name", self.table_width, by(SortKey::Name))];
+            return vec![col("name", tr!("Name"), self.table_width, by(SortKey::Name))];
         }
         let width_of = |id: &str| match id {
             "deleted" => DATE_W,
@@ -1263,9 +1264,9 @@ impl Tab {
         let squeeze = ((self.table_width - NAME_MIN) / rest).clamp(0., 1.);
         ids.iter()
             .map(|&id| match id {
-                "name" => col("name", "Name", name, by(SortKey::Name)),
-                "origin" => column("origin", "Original location").width(ORIGIN_W).min_width(60.),
-                "deleted" => column("deleted", "Date deleted").width(DATE_W).min_width(60.),
+                "name" => col("name", tr!("Name"), name, by(SortKey::Name)),
+                "origin" => column("origin", tr!("Original location")).width(ORIGIN_W).min_width(60.),
+                "deleted" => column("deleted", tr!("Date deleted")).width(DATE_W).min_width(60.),
                 id => {
                     let c = Col::from_id(id).unwrap_or(Col::Size);
                     let sorted = match c.sort_key() {
@@ -1351,7 +1352,7 @@ impl Tab {
             Some(head) => row
                 .id(group_id(head.label))
                 .gap(theme.spacing.sm)
-                .child(text(head.label).font_weight(FontWeight::SEMIBOLD).truncate())
+                .child(text(trove_i18n::text(head.label)).font_weight(FontWeight::SEMIBOLD).truncate())
                 .child(text(format::group(head.len)).text_color(theme.text.secondary).tabular_nums())
                 .into_any_element(),
             None => row.into_any_element(),
@@ -1365,7 +1366,7 @@ impl Tab {
         match self.extras.arrange.head(&id) {
             Some(head) => tile
                 .id(group_id(head.label))
-                .child(text(head.label).font_weight(FontWeight::SEMIBOLD).text_center().line_clamp(2))
+                .child(text(trove_i18n::text(head.label)).font_weight(FontWeight::SEMIBOLD).text_center().line_clamp(2))
                 .child(text(format::group(head.len)).text_color(theme.text.secondary).tabular_nums())
                 .into_any_element(),
             None => tile.into_any_element(),
@@ -1458,7 +1459,7 @@ impl Tab {
         let folder = self.listed_folder(&r.id);
         let field = text_field(self.pane_id(RENAME_FIELD))
             .text(r.text.clone())
-            .label("Name")
+            .label(tr!("Name"))
             .disabled(r.job.is_some())
             .select_on_focus(0..stem_chars(&r.original, folder))
             .flex_1()
@@ -1496,7 +1497,7 @@ impl Tab {
     /// "Documents" for a folder inside the home, else the full path.
     fn place_label(&self, p: &Path) -> String {
         if p == self.home {
-            return "Home".to_owned();
+            return tr!("Home").to_owned();
         }
         match p.strip_prefix(&self.home) {
             Ok(rel) => rel.display().to_string(),
@@ -1586,34 +1587,34 @@ impl Tab {
     fn empty_state(&self) -> AnyElement {
         let filter = self.extras.arrange.filter_text();
         if self.query.is_empty() && !filter.is_empty() && !self.entries.is_empty() {
-            return status_page("No matches")
+            return status_page(tr!("No matches"))
                 .icon(icons::no_results())
-                .description(format!("Nothing in this folder is named like \u{201c}{filter}\u{201d}."))
+                .description(tr!("Nothing in this folder is named like \u{201c}{filter}\u{201d}.", filter = filter))
                 .compact()
                 .into_any_element();
         }
         if !self.query.is_empty() {
-            return status_page("No matches")
+            return status_page(tr!("No matches"))
                 .icon(icons::no_results())
-                .description(format!("Nothing here is named like \u{201c}{}\u{201d}.", self.query))
+                .description(tr!("Nothing here is named like \u{201c}{query}\u{201d}.", query = self.query))
                 .compact()
                 .into_any_element();
         }
         match self.load {
             _ if self.arranging.is_some() => div().into_any_element(),
             Load::Listed | Load::Complete if self.location == Location::Recent => {
-                status_page("Nothing recent").icon(icons::recent()).compact().into_any_element()
+                status_page(tr!("Nothing recent")).icon(icons::recent()).compact().into_any_element()
             }
             Load::Listed | Load::Complete if self.in_trash && self.entries.is_empty() => {
-                status_page("Trash is empty").id("trash-empty").icon(Icon::Trash).compact().into_any_element()
+                status_page(tr!("Trash is empty")).id("trash-empty").icon(Icon::Trash).compact().into_any_element()
             }
-            Load::Listed | Load::Complete if !self.entries.is_empty() => status_page("Only hidden files")
+            Load::Listed | Load::Complete if !self.entries.is_empty() => status_page(tr!("Only hidden files"))
                 .icon(Icon::EyeOff)
-                .description("Press Ctrl+H to show them.")
+                .description(tr!("Press Ctrl+H to show them."))
                 .compact()
                 .into_any_element(),
             Load::Listed | Load::Complete => {
-                status_page("Folder is empty").icon(Icon::Folder).compact().into_any_element()
+                status_page(tr!("Folder is empty")).icon(Icon::Folder).compact().into_any_element()
             }
             _ => div().into_any_element(),
         }
@@ -1622,26 +1623,28 @@ impl Tab {
     fn failure(&self, e: &ListError) -> AnyElement {
         let name = self.title();
         let (title, icon, description) = match e {
-            ListError::NotFound => {
-                ("Folder not found", Icon::TriangleAlert, format!("\u{201c}{name}\u{201d} was moved or deleted."))
-            }
+            ListError::NotFound => (
+                tr!("Folder not found"),
+                Icon::TriangleAlert,
+                tr!("\u{201c}{name}\u{201d} was moved or deleted.", name = name),
+            ),
             ListError::PermissionDenied => (
-                "Permission denied",
+                tr!("Permission denied"),
                 Icon::Lock,
-                format!("You don\u{2019}t have permission to open \u{201c}{name}\u{201d}."),
+                tr!("You don\u{2019}t have permission to open \u{201c}{name}\u{201d}.", name = name),
             ),
             ListError::NotADirectory => {
-                ("Not a folder", Icon::TriangleAlert, format!("\u{201c}{name}\u{201d} is a file."))
+                (tr!("Not a folder"), Icon::TriangleAlert, tr!("\u{201c}{name}\u{201d} is a file.", name = name))
             }
-            ListError::Archive(why) => ("Could not open the archive", Icon::Archive, format!("{why}.")),
-            ListError::Io(why) => ("Could not read the folder", Icon::TriangleAlert, why.to_string()),
+            ListError::Archive(why) => (tr!("Could not open the archive"), Icon::Archive, format!("{why}.")),
+            ListError::Io(why) => (tr!("Could not read the folder"), Icon::TriangleAlert, why.to_string()),
         };
         status_page(title)
             .id("listing-error")
             .icon(icon)
             .description(description)
             .when(crate::theme::adwaita(), |page| {
-                page.child(button("retry", "Try Again").dispatch(crate::actions::Reload))
+                page.child(button("retry", tr!("Try Again")).dispatch(crate::actions::Reload))
             })
             .into_any_element()
     }
@@ -1820,7 +1823,7 @@ impl Render for Tab {
                 .justify_center()
                 .pt(theme.spacing.xl)
                 .child(
-                    text(format!("Waiting for {}\u{2026}", self.waiting_for))
+                    text(tr!("Waiting for {name}\u{2026}", name = self.waiting_for))
                         .id("waiting")
                         .text_color(theme.text.secondary),
                 )
@@ -1855,11 +1858,11 @@ impl Render for Tab {
         };
         let (resize, menu, zoom, pinch) = (me.clone(), me.clone(), me.clone(), me);
         let banner = (self.in_trash && !self.entries.is_empty()).then(|| {
-            banner("trash-banner", "Items stay in the Trash until you empty it.").action("Empty Trash").on_action(
-                |_: &BannerActionClicked, window, cx| {
+            banner("trash-banner", tr!("Items stay in the Trash until you empty it."))
+                .action(tr!("Empty Trash"))
+                .on_action(|_: &BannerActionClicked, window, cx| {
                     cx.dispatch_action(window.id(), &crate::actions::EmptyTrash);
-                },
-            )
+                })
         });
         let body = div().id(self.pane_id("files-body")).flex_1().min_h_0().child(body);
         // The columns take drops each for its own folder. A folder a drag just opened has no list
@@ -2319,11 +2322,11 @@ impl Tab {
             return;
         }
         let why = if name.trim().is_empty() {
-            Some("A name can\u{2019}t be empty")
+            Some(tr!("A name can\u{2019}t be empty"))
         } else if name.contains('/') {
-            Some("A name can\u{2019}t contain \u{201c}/\u{201d}")
+            Some(tr!("A name can\u{2019}t contain \u{201c}/\u{201d}"))
         } else if name == "." || name == ".." {
-            Some("That name is reserved")
+            Some(tr!("That name is reserved"))
         } else {
             None
         };
@@ -2540,7 +2543,7 @@ impl Tab {
             crate::archives::open(path, window.id(), cx);
         } else if let Err(e) = nd::system::open_path(path) {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let alert = Alert::new(format!("Could not open \u{201c}{name}\u{201d}")).message(e.to_string());
+            let alert = Alert::new(tr!("Could not open \u{201c}{name}\u{201d}", name = name)).message(e.to_string());
             window.alert(cx, alert, |_, _| {});
         }
     }

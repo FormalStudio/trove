@@ -8157,7 +8157,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
+ "js-sys",
  "libc",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -8660,6 +8663,7 @@ dependencies = [
  "tempfile",
  "trove-drives",
  "trove-fs",
+ "trove-i18n",
  "trove-ops",
  "trove-preview",
  "trove-search",
@@ -8677,6 +8681,7 @@ dependencies = [
  "percent-encoding",
  "serde_json",
  "tempfile",
+ "trove-i18n",
  "zbus",
 ]
 
@@ -8691,7 +8696,18 @@ dependencies = [
  "notify",
  "percent-encoding",
  "tempfile",
+ "trove-i18n",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "trove-i18n"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
+ "sys-locale",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]
@@ -8714,6 +8730,7 @@ dependencies = [
  "tempfile",
  "trash",
  "trove-fs",
+ "trove-i18n",
  "windows-sys 0.61.2",
  "zip 9.2.1",
 ]
@@ -8737,6 +8754,7 @@ dependencies = [
  "png 0.18.1",
  "tempfile",
  "trove-fs",
+ "trove-i18n",
 ]
 
 [[package]]

@@ -3,6 +3,7 @@ use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::Duration;
+use trove_i18n::tr;
 
 use windows_sys::Win32::NetworkManagement::WNet::WNetGetConnectionW;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -78,8 +79,8 @@ pub fn volumes() -> Vec<Volume> {
             (from_wide(&name), from_wide(&fs), flags & FILE_READ_ONLY_VOLUME != 0, root.clone())
         };
         let shown = match (label.is_empty(), kind) {
-            (true, VolumeKind::Removable) => format!("Removable Disk ({letter}:)"),
-            (true, _) => format!("Local Disk ({letter}:)"),
+            (true, VolumeKind::Removable) => tr!("Removable Disk ({letter}:)", letter = letter),
+            (true, _) => tr!("Local Disk ({letter}:)", letter = letter),
             (false, _) => format!("{label} ({letter}:)"),
         };
         out.push(Volume { mount_point: PathBuf::from(&root), device, fs_type, label: shown, kind, read_only });
@@ -161,7 +162,7 @@ pub(super) fn watch_loop(tx: &flume::Sender<Vec<Volume>>) {
 }
 
 pub(super) fn run_unmount(v: &Volume) -> Result<(), String> {
-    let letter = drive_letter(&v.mount_point).ok_or("Not a drive")?;
+    let letter = drive_letter(&v.mount_point).ok_or(tr!("Not a drive"))?;
     let drive = format!("{letter}:");
     match v.kind {
         VolumeKind::Network => run_tool("net", &["use".as_ref(), drive.as_ref(), "/delete".as_ref(), "/y".as_ref()]),
@@ -171,6 +172,6 @@ pub(super) fn run_unmount(v: &Volume) -> Result<(), String> {
             );
             run_tool("powershell", &["-NoProfile".as_ref(), "-Command".as_ref(), script.as_ref()])
         }
-        _ => Err("This drive cannot be ejected".into()),
+        _ => Err(tr!("This drive cannot be ejected").into()),
     }
 }

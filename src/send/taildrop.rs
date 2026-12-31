@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
+use trove_i18n::tr;
 
 use serde_json::Value;
 
@@ -77,7 +78,7 @@ pub fn send(program: PathBuf, target: String, job: Job) {
                 job.report(State::Sending { done: 0, total: 0 });
                 job.report(wait(child, &job));
             }
-            Err(why) => job.report(State::Failed(format!("Could not run tailscale: {why}"))),
+            Err(why) => job.report(State::Failed(tr!("Could not run tailscale: {why}", why = why))),
         }
     });
     drop(spawned);
@@ -100,9 +101,11 @@ fn wait(mut child: Child, job: &Job) -> State {
             Ok(Some(status)) => {
                 let said = stderr.and_then(|t| t.join().ok()).unwrap_or_default();
                 let why = said.lines().rev().find(|l| !l.trim().is_empty());
-                return State::Failed(why.map_or_else(|| format!("tailscale failed: {status}"), str::to_owned));
+                return State::Failed(
+                    why.map_or_else(|| tr!("tailscale failed: {status}", status = status), str::to_owned),
+                );
             }
-            Err(why) => return State::Failed(format!("Could not follow tailscale: {why}")),
+            Err(why) => return State::Failed(tr!("Could not follow tailscale: {why}", why = why)),
         }
         if !matches!(cancel.recv_timeout(Duration::from_millis(100)), Err(flume::RecvTimeoutError::Timeout)) {
             let _ = child.kill();

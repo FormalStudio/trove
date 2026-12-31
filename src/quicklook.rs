@@ -236,12 +236,16 @@ impl QuickLook {
                 move |this, result, cx| {
                     if request == this.render_id {
                         if matches!(result, Mode::Rendered(_)) {
-                            this.view.update(cx, |v, cx| v.confirm(crate::html::TOGGLE, "Source", cx));
+                            this.view.update(cx, |v, cx| v.confirm(crate::html::TOGGLE, trove_i18n::tr!("Source"), cx));
                         }
                         this.html = result;
                         if let Some(message) = match this.html {
-                            Mode::Unavailable => Some("Install WebKitGTK 4.1 and Python GObject to render HTML."),
-                            Mode::Failed => Some("Couldn’t render this page. Source is still available."),
+                            Mode::Unavailable => {
+                                Some(trove_i18n::tr!("Install WebKitGTK 4.1 and Python GObject to render HTML."))
+                            }
+                            Mode::Failed => {
+                                Some(trove_i18n::tr!("Couldn’t render this page. Source is still available."))
+                            }
                             _ => None,
                         } {
                             this.view.update(cx, |v, cx| v.fail(crate::html::TOGGLE, message, cx));

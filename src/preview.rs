@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
+use trove_i18n::tr;
 
 use nd::prelude::*;
 use nd::preview::{Content, Data, Event, Form, ItemIcon, Kind, Preview as View, kind_of};
@@ -299,7 +300,7 @@ impl Loaded {
 pub fn place_of(path: &Path, home: &Path) -> String {
     let Some(dir) = path.parent() else { return String::new() };
     match dir.strip_prefix(home) {
-        Ok(rel) if rel.as_os_str().is_empty() => "Home".to_owned(),
+        Ok(rel) if rel.as_os_str().is_empty() => tr!("Home").to_owned(),
         Ok(rel) => rel.display().to_string(),
         Err(_) => dir.display().to_string(),
     }
@@ -694,7 +695,7 @@ pub fn facts(item: &Item, loaded: &Loaded, today: &Today) -> Vec<String> {
         out.push(format!("{w} \u{d7} {h}"));
     }
     if let Some(t) = info.modified {
-        out.push(format!("Modified {}", today.long(t)));
+        out.push(tr!("Modified {date}", date = today.long(t)));
     }
     out
 }
@@ -727,33 +728,33 @@ pub fn info_rows(item: &Item, loaded: &Loaded, today: &Today) -> Vec<(&'static s
     let mut rows = Vec::new();
     if let Some(info) = &loaded.info {
         if let Some((w, h)) = info.dimensions {
-            rows.push(("Dimensions", format!("{w} \u{d7} {h}")));
+            rows.push((tr!("Dimensions"), format!("{w} \u{d7} {h}")));
         }
         if let Some(t) = info.created {
-            rows.push(("Created", today.long(t)));
+            rows.push((tr!("Created"), today.long(t)));
         }
         if let Some(t) = info.modified {
-            rows.push(("Modified", today.long(t)));
+            rows.push((tr!("Modified"), today.long(t)));
         }
         if trove_ops::browse::is_inside(&item.path) {
             return with_place(rows, item);
         }
-        rows.push(("Permissions", info.access.label().to_owned()));
+        rows.push((tr!("Permissions"), info.access.label().to_owned()));
         let owner = if info.group.is_empty() || info.group == info.owner {
             info.owner.clone()
         } else {
             format!("{} ({})", info.owner, info.group)
         };
-        rows.push(("Owner", owner));
+        rows.push((tr!("Owner"), owner));
         if let Some(target) = &info.link_target {
-            rows.push(("Points to", target.display().to_string()));
+            rows.push((tr!("Points to"), target.display().to_string()));
         }
     }
     with_place(rows, item)
 }
 
 fn with_place(mut rows: Vec<(&'static str, String)>, item: &Item) -> Vec<(&'static str, String)> {
-    rows.extend(item.place.clone().map(|place| ("Where", place)));
+    rows.extend(item.place.clone().map(|place| (tr!("Where"), place)));
     rows
 }
 
@@ -765,7 +766,7 @@ pub fn info_section(item: &Item, loaded: &Loaded, today: &Today, theme: &Theme) 
         .pt(theme.spacing.md)
         .gap(theme.spacing.xs)
         .child(
-            text("Information")
+            text(tr!("Information"))
                 .text_size(theme.type_scale.footnote)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text.secondary),

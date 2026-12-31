@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+use trove_i18n::tr;
 
 use nd::prelude::*;
 
@@ -125,7 +126,7 @@ pub fn copy_link(cx: &mut App, path: PathBuf, window: nd::core::WindowId) {
         move |_: &mut Dropbox, link, cx| match link {
             Ok(link) => nd::clipboard::write_text(cx, link),
             Err(e) => {
-                let alert = Alert::new("Could not get a Dropbox link").message(e.to_string());
+                let alert = Alert::new(tr!("Could not get a Dropbox link")).message(e.to_string());
                 nd::chrome::alert(cx, window, alert, |_, _| {});
             }
         },
@@ -298,7 +299,7 @@ pub fn share_link(dir: &Path, path: &Path) -> io::Result<String> {
     let reply = command(&mut connect(dir, LINK_WAIT)?, "get_shared_link", path)?;
     match first(&reply, "link") {
         Some(link) if link.starts_with("https://") => Ok(link.to_owned()),
-        _ => Err(io::Error::other("Dropbox has no link for this file.")),
+        _ => Err(io::Error::other(tr!("Dropbox has no link for this file."))),
     }
 }
 
@@ -332,7 +333,7 @@ fn connect(dir: &Path, wait: Duration) -> io::Result<BufReader<Socket>> {
 /// `name`, its `path` argument and `done`; the answer is `ok` or an error word, then lines of
 /// tab separated key and values up to `done`.
 fn command(daemon: &mut BufReader<Socket>, name: &str, path: &Path) -> io::Result<Reply> {
-    let path = path.to_str().ok_or_else(|| io::Error::other("Its name is not text Dropbox can take."))?;
+    let path = path.to_str().ok_or_else(|| io::Error::other(tr!("Its name is not text Dropbox can take.")))?;
     let request = format!("{name}\npath\t{}\ndone\n", escape(path));
     daemon.get_mut().write_all(request.as_bytes())?;
     let mut line = || -> io::Result<String> {

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use trove_i18n::tr;
 
 use crate::entry::FileKind;
 
@@ -41,10 +42,10 @@ impl DevTag {
 
     pub fn label(self) -> &'static str {
         match self {
-            DevTag::Worktree => "Worktree",
-            DevTag::Build => "Build output",
-            DevTag::Deps => "Dependencies",
-            DevTag::Cache => "Cache",
+            DevTag::Worktree => tr!("Worktree"),
+            DevTag::Build => tr!("Build output"),
+            DevTag::Deps => tr!("Dependencies"),
+            DevTag::Cache => tr!("Cache"),
         }
     }
 

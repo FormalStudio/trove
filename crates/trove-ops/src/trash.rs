@@ -18,11 +18,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use trove_fs::trash_info_file;
+use trove_i18n::tr_mark;
 
 use crate::job::{At, Ctx, R, TrashInfoFile};
 use crate::sys::ModeExt;
 
-pub const NO_VOLUME_TRASH: &str = "Cannot move to Trash on this volume";
+pub const NO_VOLUME_TRASH: &str = tr_mark!("Cannot move to Trash on this volume");
 
 #[derive(Clone, Debug)]
 pub struct TrashConfig {

@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use trove_i18n::tr;
 
 use nd::prelude::*;
 use trove_fs::Volume;
@@ -325,23 +326,23 @@ fn common_prefix<'a>(a: &'a str, b: &str) -> &'a str {
 /// computer), then every folder down to it.
 pub fn segments(location: &Location, volumes: &[Volume]) -> Vec<Segment> {
     let Location::Dir(path) = location else {
-        return vec![Segment { label: "Recent".into(), location: Location::Recent, icon: Some(icons::recent()) }];
+        return vec![Segment { label: tr!("Recent").into(), location: Location::Recent, icon: Some(icons::recent()) }];
     };
     let env = crate::env::get();
     let mount = crate::location::volume_above(path, &env.home, volumes);
     let (base, label, icon) = if let Some(files) = trove_fs::trash_root(path, &env.trash) {
-        (files, "Trash".to_owned(), Icon::Trash)
+        (files, tr!("Trash").to_owned(), Icon::Trash)
     } else if let Some(v) = mount {
         let label = if v.label.is_empty() {
-            v.mount_point.file_name().map_or_else(|| "Volume".to_owned(), |n| n.to_string_lossy().into_owned())
+            v.mount_point.file_name().map_or_else(|| tr!("Volume").to_owned(), |n| n.to_string_lossy().into_owned())
         } else {
             v.label.clone()
         };
         (v.mount_point.clone(), label, icons::for_volume(v.kind))
     } else if path.starts_with(&env.home) {
-        (env.home.clone(), "Home".to_owned(), icons::for_place(trove_fs::PlaceIcon::Home))
+        (env.home.clone(), tr!("Home").to_owned(), icons::for_place(trove_fs::PlaceIcon::Home))
     } else {
-        (PathBuf::from("/"), "Computer".to_owned(), icons::for_volume(trove_fs::VolumeKind::Root))
+        (PathBuf::from("/"), tr!("Computer").to_owned(), icons::for_volume(trove_fs::VolumeKind::Root))
     };
     let mut out = vec![Segment { label, location: Location::Dir(base.clone()), icon: Some(icon) }];
     let mut at = base.clone();
@@ -415,7 +416,7 @@ fn enclosing_folders(id: &'static str, items: Vec<(String, PathBuf)>) -> Button 
         }
         menu
     })
-    .tooltip("Enclosing folders")
+    .tooltip(tr!("Enclosing folders"))
 }
 
 fn separator(color: Hsla, window: &Window) -> AnyElement {
@@ -487,8 +488,8 @@ impl Render for PathBar {
                 .child(
                     text_field(FIELD)
                         .text(self.typed.clone())
-                        .label("Location")
-                        .placeholder("Go to a folder")
+                        .label(tr!("Location"))
+                        .placeholder(tr!("Go to a folder"))
                         .when(crate::theme::adwaita(), |f| f.select_on_focus(0..self.typed.chars().count()))
                         .key_context(PATH_EDIT)
                         .flex_1()

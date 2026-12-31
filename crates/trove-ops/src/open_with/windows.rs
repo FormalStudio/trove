@@ -7,6 +7,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use trove_i18n::tr;
 
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS};
@@ -50,7 +51,7 @@ pub fn open(paths: &[PathBuf]) -> Result<(), String> {
         };
         // Anything above 32 is success.
         if rc as usize <= 32 {
-            errors.push(format!("Cannot open \"{}\"", name_of(path)));
+            errors.push(tr!("Cannot open \"{name}\"", name = name_of(path)));
         }
     }
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
@@ -70,7 +71,7 @@ pub fn open_terminal(dir: &Path) -> Result<(), String> {
 }
 
 pub fn set_default(_app: &AppInfo, _mime: &str) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "Choose the default app in Windows Settings"))
+    Err(io::Error::new(io::ErrorKind::Unsupported, tr!("Choose the default app in Windows Settings")))
 }
 
 /// Starts `cmd` with no stdio and outside Trove's console group, so closing Trove never takes
@@ -80,7 +81,7 @@ fn spawn(cmd: &mut Command, what: &str) -> Result<(), String> {
     let mut child = cmd
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
         .spawn()
-        .map_err(|e| format!("Cannot start {what}: {}", io_message(&e)))?;
+        .map_err(|e| tr!("Cannot start {program}: {error}", program = what, error = io_message(&e)))?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });

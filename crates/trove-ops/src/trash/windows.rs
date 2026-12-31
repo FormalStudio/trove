@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use trove_i18n::tr;
 
 use trash::TrashItem;
 use trash::os_limited;
@@ -33,8 +34,8 @@ fn failed(what: &Path, e: trash::Error) -> Stop {
         trash::Error::Os { description, .. } | trash::Error::Unknown { description } => {
             description.strip_prefix("windows error: ").unwrap_or(&description).to_owned()
         }
-        trash::Error::CouldNotAccess { .. } => "cannot be reached".to_owned(),
-        trash::Error::RestoreCollision { .. } => "already exists in its original folder".to_owned(),
+        trash::Error::CouldNotAccess { .. } => tr!("cannot be reached").to_owned(),
+        trash::Error::RestoreCollision { .. } => tr!("already exists in its original folder").to_owned(),
         other => format!("{other:?}"),
     };
     Stop::Failed(format!("{name}: {text}"))
@@ -77,7 +78,7 @@ fn delete_each(ctx: &mut Ctx, paths: &[PathBuf], done: &mut Vec<PathBuf>) -> R<(
         ctx.check_cancel()?;
         ctx.set_current(path);
         if path.parent().is_none() {
-            return fail("Cannot move the root folder to Trash");
+            return fail(tr!("Cannot move the root folder to Trash"));
         }
         ctx.check_expected(path)?;
         trash::delete(path).map_err(|e| failed(path, e))?;
@@ -94,7 +95,7 @@ pub(super) fn restore_paths(ctx: &mut Ctx, trashed: &[PathBuf]) -> R<()> {
         ctx.check_cancel()?;
         ctx.set_current(path);
         let Some(item) = items.iter().find(|i| Path::new(&i.id) == path) else {
-            return Err(Stop::Changed(format!("\"{}\" is not in the Recycle Bin", name_of(path))));
+            return Err(Stop::Changed(tr!("\"{name}\" is not in the Recycle Bin", name = name_of(path))));
         };
         let dir = &item.original_parent;
         fs::create_dir_all(dir).at(dir)?;

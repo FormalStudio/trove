@@ -5,6 +5,7 @@ use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use trove_i18n::tr;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
@@ -112,7 +113,7 @@ pub(super) fn trash_paths(ctx: &mut Ctx, paths: &[PathBuf]) -> R<()> {
 /// Moves `path` into the right trash and returns where it now lives.
 fn trash_one(cfg: &TrashConfig, path: &Path) -> R<PathBuf> {
     let Some(name) = path.file_name() else {
-        return fail("Cannot move the root folder to Trash");
+        return fail(tr!("Cannot move the root folder to Trash"));
     };
     let parent = path.parent().unwrap_or(Path::new("/"));
     let full = fs::canonicalize(parent).at(parent)?.join(name);
@@ -214,16 +215,16 @@ pub(super) fn restore_paths(ctx: &mut Ctx, trashed: &[PathBuf]) -> R<()> {
 fn restore_one(ctx: &mut Ctx, item: &Path) -> R<PathBuf> {
     let files = item.parent().filter(|p| p.file_name().is_some_and(|n| n == "files"));
     let Some(trash) = files.and_then(Path::parent) else {
-        return fail(format!("\"{}\" is not in a Trash folder", name_of(item)));
+        return fail(tr!("\"{name}\" is not in a Trash folder", name = name_of(item)));
     };
     let is_dir = fs::symlink_metadata(item).at(item)?.file_type().is_dir();
     let name = name_of(item);
     let info_path = trash.join("info").join(format!("{name}.trashinfo"));
     let Ok(text) = fs::read_to_string(&info_path) else {
-        return fail(format!("\"{name}\" has no restore information"));
+        return fail(tr!("\"{name}\" has no restore information", name = name));
     };
     let Some(recorded) = parse_trashinfo_path(&text) else {
-        return fail(format!("\"{name}\" has no original location recorded"));
+        return fail(tr!("\"{name}\" has no original location recorded", name = name));
     };
     let original = if recorded.is_absolute() {
         recorded
@@ -237,7 +238,7 @@ fn restore_one(ctx: &mut Ctx, item: &Path) -> R<PathBuf> {
         top.join(recorded)
     };
     let Some(dir) = original.parent() else {
-        return fail(format!("\"{name}\" has no original location recorded"));
+        return fail(tr!("\"{name}\" has no original location recorded", name = name));
     };
     fs::create_dir_all(dir).at(dir)?;
     let dest = dir.join(free_name(dir, &name_of(&original), is_dir));

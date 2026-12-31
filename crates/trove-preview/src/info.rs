@@ -1,6 +1,7 @@
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use trove_i18n::tr;
 
 use crate::mime;
 use crate::size::image_size;
@@ -108,10 +109,10 @@ pub enum Access {
 impl Access {
     pub fn label(self) -> &'static str {
         match self {
-            Access::ReadWrite => "Read and write",
-            Access::ReadOnly => "Read only",
-            Access::WriteOnly => "Write only",
-            Access::None => "No access",
+            Access::ReadWrite => tr!("Read and write"),
+            Access::ReadOnly => tr!("Read only"),
+            Access::WriteOnly => tr!("Write only"),
+            Access::None => tr!("No access"),
         }
     }
 }

@@ -3,10 +3,13 @@
 
 use std::sync::Arc;
 
+use nd::components::{Form, FormRow};
 use nd::prelude::*;
-use nd::settings::{Event, Options, SettingsHandle, WatchGuard};
+use nd::settings::{Event, Field, FieldKind, KeyState, Options, SettingsHandle, SettingsSchema, WatchGuard};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use trove_fs::{SortKey, SortOrder};
+use trove_i18n::tr;
 
 use crate::arrange::{ColumnSet, Group};
 use crate::tab::View;
@@ -155,7 +158,6 @@ pub fn init(cx: &mut App) {
     let (tx, reports) = flume::unbounded();
     let mut watch = None;
     if let Some(h) = &handle {
-        nd::components::forms::settings::provide(cx, h.clone());
         h.on_event(move |e| {
             if matches!(e, Event::Changed(_)) {
                 let _ = tx.send(());
@@ -193,6 +195,152 @@ pub fn get(cx: &App) -> Arc<TroveSettings> {
         Some(l) => l.fallback.clone(),
         None => Arc::new(TroveSettings::default()),
     }
+}
+
+/// The Preferences form. nd's `settings_form` takes its titles, help and choices from the
+/// schema and has no way to translate them.
+pub fn form_view(cx: &App) -> Form {
+    let handle = cx.try_global::<Loaded>().and_then(|l| l.handle.clone());
+    let schema = handle.as_ref().map_or_else(SettingsSchema::of::<TroveSettings>, |h| h.schema().clone());
+    let values = serde_json::to_value(&*get(cx)).unwrap_or_default();
+    form().child(form_section().children(schema.fields.iter().map(|f| field_row(f, &values, handle.as_ref()))))
+}
+
+fn field_texts(path: &str) -> Option<(&'static str, &'static str)> {
+    Some(match path {
+        "show_hidden" => (tr!("Show hidden"), tr!("Show hidden files (Ctrl+H).")),
+        "folders_first" => (tr!("Folders first"), tr!("Folders before files, whatever the sort.")),
+        "default_view" => (tr!("Default view"), tr!("The view a new tab opens in.")),
+        "default_sort" => (
+            tr!("Default sort"),
+            tr!("What a new tab sorts by. Created is when the file arrived at its path, such as a download."),
+        ),
+        "default_column_sort" => (
+            tr!("Default column sort"),
+            tr!("A list view column to sort by instead, by id, while it is among the default columns: \
+                 permissions, owner, dimensions, duration, artist or album. Empty for none."),
+        ),
+        "default_sort_order" => {
+            (tr!("Default sort order"), tr!("Which way a new tab sorts: descending puts the newest and largest first."))
+        }
+        "default_group" => {
+            (tr!("Default group"), tr!("What the list and grid group by in folders with no view of their own."))
+        }
+        "default_columns" => (
+            tr!("Default columns"),
+            tr!("The list view's columns there, by id: size, kind, modified, created, permissions, owner, \
+                 dimensions, duration, artist, album."),
+        ),
+        "single_click" => (tr!("Single click"), tr!("Open folders and files with one click instead of two.")),
+        "confirm_trash" => (tr!("Confirm trash"), tr!("Ask before moving items to the Trash.")),
+        "network_thumbnails" => {
+            (tr!("Network thumbnails"), tr!("Read files on network mounts to make their thumbnails."))
+        }
+        "list_zoom" => {
+            (tr!("List zoom"), tr!("Row size in the list and columns views, 0 to 2 (Ctrl+= and Ctrl+- there)."))
+        }
+        "grid_zoom" => (tr!("Grid zoom"), tr!("Tile size in the grid view, 0 to 4 (Ctrl+= and Ctrl+- there).")),
+        "usage_developer" => {
+            (tr!("Usage developer"), tr!("Open Disk Usage on worktrees, build output, dependencies and caches."))
+        }
+        _ => return None,
+    })
+}
+
+fn choice_text(value: &str) -> &str {
+    match value {
+        "list" => tr!("List"),
+        "grid" => tr!("Grid"),
+        "columns" => tr!("Columns"),
+        "name" => tr!("Name"),
+        "size" => tr!("Size"),
+        "kind" => tr!("Kind"),
+        "modified" => tr!("Modified"),
+        "created" => tr!("Created"),
+        "ascending" => tr!("Ascending"),
+        "descending" => tr!("Descending"),
+        "none" => tr!("None"),
+        "date" => tr!("Date"),
+        other => other,
+    }
+}
+
+fn write(handle: Option<&SettingsHandle<TroveSettings>>, key: &str, value: Value, cx: &mut App) {
+    let Some(handle) = handle else { return };
+    if let Err(e) = handle.set(key, &value) {
+        eprintln!("trove: settings: {key}: {e}");
+    }
+    cx.refresh_windows();
+}
+
+fn field_row(field: &Field, values: &Value, handle: Option<&SettingsHandle<TroveSettings>>) -> FormRow {
+    let path = field.path.clone();
+    let value = values.get(&path);
+    let state = handle.map_or(KeyState::Editable, |h| h.key_state(&path));
+    let locked = handle.is_none() || state != KeyState::Editable;
+    let note = match &state {
+        KeyState::ManagedByNix { option, .. } => Some(tr!("Set in your Nix configuration: {option}", option = option)),
+        KeyState::ManagedByFspec { option, .. } => Some(tr!("Set in your fspec spec: {option}", option = option)),
+        KeyState::Overridden { by } => Some(tr!("Overridden by {source}", source = by.label)),
+        KeyState::Editable => None,
+    };
+    let (title, help) = match field_texts(&path) {
+        Some((title, help)) => (title.to_owned(), Some(help.to_owned())),
+        None => (field.title.clone(), field.help.clone()),
+    };
+    let help = match (help, note) {
+        (Some(help), Some(note)) => Some(format!("{help}\n{note}")),
+        (help, note) => help.or(note),
+    };
+    let mut row = form_row(title.clone()).id(format!("{path}.row"));
+    if let Some(help) = help {
+        row = row.help(help);
+    }
+    let handle = handle.cloned();
+    let key = path.clone();
+    let control: AnyElement = match &field.kind {
+        FieldKind::Toggle => switch(path.clone())
+            .label(title)
+            .checked(value.and_then(Value::as_bool).unwrap_or(false))
+            .disabled(locked)
+            .on_toggle(move |e: &Toggled, _, cx| write(handle.as_ref(), &key, Value::Bool(e.checked), cx))
+            .into_any_element(),
+        FieldKind::Integer { min, max } => stepper(path.clone(), value.and_then(Value::as_f64).unwrap_or(0.))
+            .range(min.unwrap_or(0.)..=max.unwrap_or(f64::from(u8::MAX)))
+            .with_field(0)
+            .label(title)
+            .disabled(locked)
+            .on_change(move |e: &StepperChanged, _, cx| {
+                write(handle.as_ref(), &key, Value::from(e.value.round() as i64), cx)
+            })
+            .into_any_element(),
+        FieldKind::Choice(choices) => {
+            let current = value.and_then(Value::as_str).unwrap_or_default();
+            let index = choices.iter().position(|c| c.value == current).unwrap_or(0);
+            let labels: Vec<String> = choices.iter().map(|c| choice_text(&c.value).to_owned()).collect();
+            let values: Vec<String> = choices.iter().map(|c| c.value.clone()).collect();
+            select(path.clone(), labels)
+                .selected(index)
+                .label(title)
+                .disabled(locked)
+                .on_change(move |e: &SelectChanged, _, cx| {
+                    if let Some(v) = values.get(e.index) {
+                        write(handle.as_ref(), &key, Value::String(v.clone()), cx);
+                    }
+                })
+                .into_any_element()
+        }
+        _ => text_field(path.clone())
+            .text(value.and_then(Value::as_str).unwrap_or_default().to_owned())
+            .label(title)
+            .disabled(locked)
+            .w(px(220.))
+            .on_change(move |e: &TextChanged, _, cx| {
+                write(handle.as_ref(), &key, Value::String(e.text.to_string()), cx)
+            })
+            .into_any_element(),
+    };
+    row.child(control)
 }
 
 /// Writes one key, keeping the file's comments. A key Nix or fspec manages stays as it is.

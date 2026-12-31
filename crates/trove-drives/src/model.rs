@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use trove_i18n::{tr, tr_mark};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Drive {
@@ -19,11 +20,19 @@ pub struct Drive {
     pub media_detected: u64,
 }
 
+/// What a drive of this model is called on screen.
+fn named(model: &str) -> String {
+    if model.is_empty() { tr!("Unnamed drive").to_owned() } else { model.to_owned() }
+}
+
 impl Drive {
-    /// "SanDisk Ultra".
+    /// "SanDisk Ultra", empty when the drive says neither.
+    fn full_model(&self) -> String {
+        format!("{} {}", self.vendor.trim(), self.model.trim()).trim().to_owned()
+    }
+
     pub fn name(&self) -> String {
-        let name = format!("{} {}", self.vendor.trim(), self.model.trim()).trim().to_owned();
-        if name.is_empty() { "Unnamed drive".to_owned() } else { name }
+        named(&self.full_model())
     }
 
     pub fn is_removable(&self) -> bool {
@@ -227,8 +236,8 @@ impl Snapshot {
         }
         let drive = self.drive_of(block)?;
         let name = if block.label.is_empty() {
-            let what = if encrypted { "encrypted" } else { "volume" };
-            format!("{} {what}", size_text(block.size))
+            let size = size_text(block.size);
+            if encrypted { tr!("{size} encrypted", size = size) } else { tr!("{size} volume", size = size) }
         } else {
             block.label.clone()
         };
@@ -250,14 +259,15 @@ impl Snapshot {
 
 /// "32.0 GB", in the powers of ten that drives are sold in.
 pub fn size_text(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
+    const UNITS: [&str; 5] = [tr_mark!("bytes"), tr_mark!("KB"), tr_mark!("MB"), tr_mark!("GB"), tr_mark!("TB")];
     let mut value = bytes as f64;
     let mut unit = 0;
     while value >= 1000. && unit + 1 < UNITS.len() {
         value /= 1000.;
         unit += 1;
     }
-    if unit == 0 { format!("{bytes} bytes") } else { format!("{value:.1} {}", UNITS[unit]) }
+    let number = if unit == 0 { bytes.to_string() } else { trove_i18n::decimal(format!("{value:.1}")) };
+    format!("{number} {}", trove_i18n::text(UNITS[unit]))
 }
 
 /// Why a block may not be erased.
@@ -280,15 +290,17 @@ pub enum Refusal {
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Gone => f.write_str("The drive is no longer there"),
-            Self::NotADisk => f.write_str("This is not a drive"),
-            Self::Internal => f.write_str("Only removable drives can be erased"),
-            Self::ReadOnly => f.write_str("The drive is read-only"),
-            Self::Empty => f.write_str("There is no disk in the drive"),
-            Self::SystemPath(at) => write!(f, "The drive holds {}, which the system uses", at.display()),
-            Self::Swap => f.write_str("The drive is in use as swap space"),
-            Self::Pooled => f.write_str("The drive is part of a RAID or volume group"),
-            Self::Configured => f.write_str("The drive is set up in /etc/fstab or /etc/crypttab"),
+            Self::Gone => f.write_str(tr!("The drive is no longer there")),
+            Self::NotADisk => f.write_str(tr!("This is not a drive")),
+            Self::Internal => f.write_str(tr!("Only removable drives can be erased")),
+            Self::ReadOnly => f.write_str(tr!("The drive is read-only")),
+            Self::Empty => f.write_str(tr!("There is no disk in the drive")),
+            Self::SystemPath(at) => {
+                f.write_str(&tr!("The drive holds {path}, which the system uses", path = at.display()))
+            }
+            Self::Swap => f.write_str(tr!("The drive is in use as swap space")),
+            Self::Pooled => f.write_str(tr!("The drive is part of a RAID or volume group")),
+            Self::Configured => f.write_str(tr!("The drive is set up in /etc/fstab or /etc/crypttab")),
         }
     }
 }
@@ -298,6 +310,7 @@ impl std::fmt::Display for Refusal {
 pub struct Target {
     pub block: String,
     pub device: String,
+    /// As the drive reports it, empty when it does not: the target is compared, never shown.
     pub model: String,
     pub size: u64,
     /// A whole disk, not one of its partitions.
@@ -307,6 +320,12 @@ pub struct Target {
     pub media_detected: u64,
     pub number: u64,
     pub sequence: Option<u64>,
+}
+
+impl Target {
+    pub fn name(&self) -> String {
+        named(&self.model)
+    }
 }
 
 /// The folders a desktop mounts removable media under. A mount anywhere else belongs to the
@@ -352,7 +371,7 @@ pub fn may_erase(snapshot: &Snapshot, id: &str) -> Result<Target, Refusal> {
     Ok(Target {
         block: block.id.clone(),
         device: block.device.clone(),
-        model: drive.name(),
+        model: drive.full_model(),
         size: block.size,
         whole: !block.partition,
         drive: drive.id.clone(),
@@ -442,6 +461,13 @@ mod tests {
         let target = may_erase(&snapshot(), "sda").unwrap();
         assert_eq!((target.device.as_str(), target.model.as_str(), target.whole), ("/dev/sda", "SanDisk Ultra", true));
         assert!(!may_erase(&snapshot(), "sda2").unwrap().whole);
+    }
+
+    #[test]
+    fn a_target_keeps_an_unnamed_drive_unnamed() {
+        let s = with(|s| s.drives.iter_mut().for_each(|d| (d.vendor, d.model) = (String::new(), String::new())));
+        let target = may_erase(&s, "sda").unwrap();
+        assert_eq!((target.model.as_str(), target.name().as_str()), ("", "Unnamed drive"));
     }
 
     #[test]
