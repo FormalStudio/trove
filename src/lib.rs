@@ -397,6 +397,12 @@ pub fn answer(option: &str) -> Option<Result<String, String>> {
     }
 }
 
+/// Before the app starts: a text already on screen keeps its language.
+fn choose_language() {
+    trove_i18n::init();
+    nd::texts::translate_with(trove_i18n::framework);
+}
+
 pub fn run() -> nd::Result<()> {
     // In a helper process this does not return.
     let app = app();
@@ -405,7 +411,7 @@ pub fn run() -> nd::Result<()> {
         // nd-allow(cfg-target-os): see the portal module.
         #[cfg(target_os = "linux")]
         Some("--portal") => {
-            trove_i18n::init();
+            choose_language();
             if let Err(e) = portal::run() {
                 eprintln!("trove: portal: {e}");
                 std::process::exit(1);
@@ -414,7 +420,7 @@ pub fn run() -> nd::Result<()> {
         }
         Some("du") => std::process::exit(du_cli::run(std::env::args_os().skip(2).collect())),
         Some("--usage") => {
-            trove_i18n::init();
+            choose_language();
             trace::init();
             pump::set_live();
             let mut args: Vec<_> = std::env::args_os().skip(2).collect();
@@ -432,7 +438,7 @@ pub fn run() -> nd::Result<()> {
         // nd-allow(cfg-target-os): see the file_manager module.
         #[cfg(target_os = "linux")]
         Some("--file-manager") => {
-            trove_i18n::init();
+            choose_language();
             trace::init();
             pump::set_live();
             return app.run(|cx| {
@@ -453,7 +459,7 @@ pub fn run() -> nd::Result<()> {
         },
         None => {}
     }
-    trove_i18n::init();
+    choose_language();
     trace::init();
     pump::set_live();
     let (start, properties) = start_from(std::env::args_os().skip(1).collect());
@@ -471,7 +477,7 @@ pub fn run() -> nd::Result<()> {
 /// `trove --pick`: the request as JSON on stdin, the outcome as one JSON line on stdout.
 fn run_picker(app: Application) -> nd::Result<()> {
     use std::io::Read;
-    trove_i18n::init();
+    choose_language();
     let mut input = Vec::new();
     let request = std::io::stdin()
         .read_to_end(&mut input)

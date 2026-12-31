@@ -2654,7 +2654,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast"
 version = "0.1.13"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2764,7 +2764,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-linux"
 version = "0.1.13"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2907,7 +2907,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-wgpu"
 version = "0.1.13"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2966,7 +2966,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre"
 version = "0.3.11"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3036,7 +3036,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-apple"
 version = "0.3.11"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "anyhow",
  "async-task",
@@ -3150,7 +3150,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-linux"
 version = "0.3.11"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3353,7 +3353,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-wgpu"
 version = "0.3.11"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3382,7 +3382,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-windows"
 version = "0.3.11"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -4815,7 +4815,7 @@ dependencies = [
 [[package]]
 name = "nd"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "embed-resource",
  "futures-channel",
@@ -4853,7 +4853,7 @@ dependencies = [
 [[package]]
 name = "nd-adwaita"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "nd-gesture",
  "nd-gpui",
@@ -4864,7 +4864,7 @@ dependencies = [
 [[package]]
 name = "nd-automation"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "interprocess",
  "nd-core",
@@ -4876,7 +4876,7 @@ dependencies = [
 [[package]]
 name = "nd-backend-appkit"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -4905,7 +4905,7 @@ dependencies = [
 [[package]]
 name = "nd-backend-gpui"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "emojis",
  "futures",
@@ -4930,7 +4930,7 @@ dependencies = [
 [[package]]
 name = "nd-components"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "base64 0.22.1",
  "emojis",
@@ -4960,7 +4960,7 @@ dependencies = [
 [[package]]
 name = "nd-core"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "serde",
  "web-time",
@@ -4969,7 +4969,7 @@ dependencies = [
 [[package]]
 name = "nd-dbus"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "async-io",
  "futures-channel",
@@ -4982,7 +4982,7 @@ dependencies = [
 [[package]]
 name = "nd-diag"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "chrono",
  "console_error_panic_hook",
@@ -5002,7 +5002,7 @@ dependencies = [
 [[package]]
 name = "nd-gesture"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "nd-core",
 ]
@@ -5010,7 +5010,7 @@ dependencies = [
 [[package]]
 name = "nd-gpui"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "blocking",
  "gpui-fast",
@@ -5025,7 +5025,7 @@ dependencies = [
 [[package]]
 name = "nd-helper"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "landlock",
  "libc",
@@ -5038,7 +5038,7 @@ dependencies = [
 [[package]]
 name = "nd-icons"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "libloading",
  "xdg-mime",
@@ -5047,12 +5047,12 @@ dependencies = [
 [[package]]
 name = "nd-macros"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 
 [[package]]
 name = "nd-media"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "libloading",
  "objc2 0.6.5",
@@ -5063,7 +5063,7 @@ dependencies = [
 [[package]]
 name = "nd-os-linux"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "futures",
  "nd-backend-gpui",
@@ -5081,7 +5081,7 @@ dependencies = [
 [[package]]
 name = "nd-os-web"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "js-sys",
  "nd-backend-gpui",
@@ -5097,7 +5097,7 @@ dependencies = [
 [[package]]
 name = "nd-os-windows"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "nd-backend-gpui",
  "nd-core",
@@ -5111,7 +5111,7 @@ dependencies = [
 [[package]]
 name = "nd-preview"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "csv",
  "flate2",
@@ -5139,7 +5139,7 @@ dependencies = [
 [[package]]
 name = "nd-settings"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "js-sys",
  "nd-settings-derive",
@@ -5156,7 +5156,7 @@ dependencies = [
 [[package]]
 name = "nd-settings-derive"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -5167,7 +5167,7 @@ dependencies = [
 [[package]]
 name = "nd-system"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "arboard",
  "async-io",
@@ -5215,7 +5215,7 @@ dependencies = [
 [[package]]
 name = "nd-terminal"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "dispatch2",
  "futures",
@@ -5242,7 +5242,7 @@ dependencies = [
 [[package]]
 name = "nd-test"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "nd-automation",
  "nd-core",
@@ -5257,7 +5257,7 @@ dependencies = [
 [[package]]
 name = "nd-theme"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "nd-core",
  "nd-gpui",
@@ -5277,7 +5277,7 @@ dependencies = [
 [[package]]
 name = "nd-ui"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "nd-core",
  "nd-gesture",
@@ -5287,7 +5287,7 @@ dependencies = [
 [[package]]
 name = "nd-update"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -5303,7 +5303,7 @@ dependencies = [
 [[package]]
 name = "nd-virtual"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "nd-core",
  "nd-gesture",
@@ -5314,7 +5314,7 @@ dependencies = [
 [[package]]
 name = "nd-webview"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
@@ -5346,7 +5346,7 @@ dependencies = [
 [[package]]
 name = "ndshell"
 version = "0.6.1"
-source = "git+https://github.com/FormalStudio/NativeDesktop?rev=a00426563321393bfb3b94b345bc4ed3b2120525#a00426563321393bfb3b94b345bc4ed3b2120525"
+source = "git+https://github.com/FormalStudio/NativeDesktop?rev=0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf#0f98f7e41a2af5a2b2531b6054eb6326f1ed40cf"
 dependencies = [
  "getrandom 0.3.4",
  "nd-os-windows",

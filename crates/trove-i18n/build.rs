@@ -22,10 +22,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _ => return Err(format!("{code}: {key}: neither text nor plural forms").into()),
             }
         }
+        let framework: toml::Table = std::fs::read_to_string(format!("lang/nd.{code}.toml"))?.parse()?;
+        let mut nd = Vec::new();
+        for (key, value) in &framework {
+            nd.push((key.as_str(), value.as_str().ok_or(format!("nd.{code}: {key}: not a text"))?));
+        }
         single.sort_unstable();
+        nd.sort_unstable();
         plural.sort_unstable();
         let name = code.to_uppercase();
-        writeln!(out, "static {name}: Catalog = Catalog {{ single: &{single:?}, plural: &{plural:?} }};")?;
+        writeln!(out, "static {name}: Catalog = Catalog {{ single: &{single:?}, plural: &{plural:?}, nd: &{nd:?} }};")?;
     }
     std::fs::write(PathBuf::from(std::env::var("OUT_DIR")?).join("catalogs.rs"), out)?;
     Ok(())

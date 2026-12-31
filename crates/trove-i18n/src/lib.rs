@@ -24,6 +24,7 @@ pub enum Lang {
 struct Catalog {
     single: &'static [(&'static str, &'static str)],
     plural: &'static [(&'static str, &'static str, &'static str)],
+    nd: &'static [(&'static str, &'static str)],
 }
 
 include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
@@ -44,6 +45,11 @@ pub fn set(lang: Lang) {
 
 pub fn lang() -> Lang {
     ACTIVE.get().copied().unwrap_or_default()
+}
+
+fn find(texts: &'static [(&'static str, &'static str)], english: &str) -> Option<&'static str> {
+    let found = texts.binary_search_by(|(key, _)| (*key).cmp(english));
+    found.ok().map(|i| texts[i].1)
 }
 
 impl Lang {
@@ -91,9 +97,18 @@ impl Lang {
 
     /// The translation of `english`, or `english` itself: a message built elsewhere passes as it is.
     pub fn text(self, english: &str) -> &str {
-        let Some(catalog) = self.catalog() else { return english };
-        let found = catalog.single.binary_search_by(|(key, _)| (*key).cmp(english));
-        found.map_or(english, |i| catalog.single[i].1)
+        self.catalog().and_then(|c| find(c.single, english)).unwrap_or(english)
+    }
+
+    /// The entries of `lang/nd.<code>.toml`: NativeDesktop's own texts, less those that read the
+    /// same in Trove's catalog.
+    pub fn framework_texts(self) -> &'static [(&'static str, &'static str)] {
+        self.catalog().map_or(&[], |c| c.nd)
+    }
+
+    /// The translation of a text NativeDesktop writes itself.
+    pub fn framework(self, english: &str) -> Option<&'static str> {
+        find(self.framework_texts(), english).or_else(|| find(self.catalog()?.single, english))
     }
 
     fn plural(self, n: u64, one: &'static str, other: &'static str) -> &'static str {
@@ -108,6 +123,11 @@ impl Lang {
 
 pub fn text(english: &str) -> &str {
     lang().text(english)
+}
+
+/// What `nd::texts::translate_with` takes.
+pub fn framework(english: &'static str) -> &'static str {
+    lang().framework(english).unwrap_or(english)
 }
 
 /// A number formatted with a decimal point, rewritten as the language writes it.

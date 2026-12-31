@@ -1,6 +1,7 @@
 [app]
 id = "dev.formalsnake.trove"
 display_name = "Trove"
+languages = ["en", "nl", "es", "de", "fr"]
 
 # Updates: `nd release keygen` prints public_key; the feed is any static host serving the
 # directory `nd release` writes (`nd release serve` for local tests).
