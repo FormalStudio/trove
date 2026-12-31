@@ -34,6 +34,15 @@ pub struct TabState {
     pub sort: SavedSort,
     pub ascending: bool,
     pub folders_first: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<Box<SavedSplit>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedSplit {
+    pub other: TabState,
+    pub second_active: bool,
+    pub ratio: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +79,7 @@ impl TabState {
                 SortKey::Created => SavedSort::Created,
                 _ => SavedSort::Name,
             },
+            split: None,
             ascending: sort.ascending,
             folders_first: sort.folders_first,
         }

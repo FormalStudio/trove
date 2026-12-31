@@ -8,6 +8,9 @@ use trove_fs::{TrashPlace, trash_place};
 
 pub use crate::fileops::Transfer;
 
+pub const COPY_OTHER: &str = "Copy to Other Pane";
+pub const MOVE_OTHER: &str = "Move to Other Pane";
+
 actions!(
     trove,
     [
@@ -23,6 +26,11 @@ actions!(
         ListView,
         GridView,
         TogglePreview,
+        ToggleSplit,
+        SwitchPane,
+        CopyToOtherPane,
+        MoveToOtherPane,
+        ToggleTerminal,
         EditPath,
         CancelPathEdit,
         CompletePath,
@@ -264,6 +272,8 @@ fn menu_texts() -> Vec<KeyBinding> {
         text("secondary-enter", OpenInNewTab),
         text("secondary-u", DiskUsage),
         text("secondary-c", Copy),
+        text("ctrl-alt-c", CopyToOtherPane),
+        text("ctrl-alt-m", MoveToOtherPane),
         text("secondary-x", Cut),
         text("secondary-shift-v", PasteInto),
         text("delete", Trash),
@@ -282,6 +292,7 @@ fn menu_texts() -> Vec<KeyBinding> {
 
 /// The whole window: everything inside the root view.
 pub const WINDOW: &str = "Trove";
+pub const TERMINAL: &str = "TroveTerminal";
 /// The listing's box: its keys match while the list inside it has focus.
 pub const FILES: &str = "Files";
 /// The columns view, around its lists: Left and Right move between columns, where every other
@@ -307,6 +318,12 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("alt-right", Forward, w),
         KeyBinding::new("alt-up", Parent, w),
         KeyBinding::new("alt-down", IntoFolder, w),
+        KeyBinding::new("f3", ToggleSplit, w),
+        KeyBinding::new("f4", ToggleTerminal, w),
+        KeyBinding::new("f4", ToggleTerminal, Some(TERMINAL)),
+        KeyBinding::new("f6", SwitchPane, w),
+        KeyBinding::new("ctrl-alt-c", CopyToOtherPane, f),
+        KeyBinding::new("ctrl-alt-m", MoveToOtherPane, f),
         KeyBinding::new("f5", Reload, w),
         KeyBinding::new("secondary-r", Reload, w),
         KeyBinding::new("secondary-h", ToggleHidden, w),

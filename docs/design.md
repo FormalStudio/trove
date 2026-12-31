@@ -24,6 +24,11 @@ Nothing that can block runs on the main thread: no stat, no readdir, no statvfs,
 decode, no index load. Startup reads only small procfs and config files (`/proc/self/mountinfo`,
 `user-dirs.dirs`, the GTK bookmarks file) and never touches a mount point or a bookmark target.
 
+The terminal needs Zig 0.16 on the build host for libghostty-vt. On Apple silicon, the
+split view and terminal together added 6,634,248 bytes to the macOS test build
+(`cargo test --locked --test app --no-run`, then `strip -S -x`). This build links both
+AppKit and GPUI for the appearance audit. The release budgets above use Linux.
+
 ## Crates
 
 - `crates/trove-fs`: entries, kinds, natural sort, streaming listings, the directory watcher,
@@ -377,6 +382,10 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
 | --- | --- |
 | Enter | open (folders navigate, files open in their default app) |
 | F2 | rename inline (the name without the extension selected) |
+| F3 | split the current tab or keep only its active pane |
+| F4 | open or close the terminal panel |
+| F6 | switch panes in a split tab |
+| Ctrl+Alt+C, Ctrl+Alt+M | copy or move the selection to the other pane |
 | Space | Quick Look |
 | Backspace, Alt+Up | parent folder |
 | Alt+Left, Alt+Right, mouse back/forward | history |
@@ -415,5 +424,6 @@ Settings through `nd-settings` (`~/.config/trove/config.toml`): show hidden, fol
 default view, single-click to open, confirm before trash (off), search exclusions, thumbnails
 on network mounts (off). Session in `$XDG_STATE_HOME/trove/session.json`, written a moment after
 each change on its own thread: the open tabs with their paths, views and sorts, the active tab,
-the window size and whether the preview shows. Restored at launch, when no path is given,
+the window size and whether the preview shows. Split tabs keep both folders, the active side
+and the divider position. The terminal opens only on request. Restored at launch, when no path is given,
 without waiting on any of the paths, with the sidebar and preview widths as last dragged.

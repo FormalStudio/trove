@@ -8553,6 +8553,7 @@ dependencies = [
  "nd-ui",
  "ndshell",
  "notify",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

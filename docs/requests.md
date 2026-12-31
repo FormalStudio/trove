@@ -50,8 +50,8 @@ What has been asked for and whether it shipped. Tick an item when it is on main 
 
 ## D. Panes
 
-- [ ] Split view, with copy and move to the other pane
-- [ ] Terminal panel that follows the folder
+- [x] Split view, with copy and move to the other pane
+- [x] Terminal panel that follows the folder
 
 ## E. After A to D
 

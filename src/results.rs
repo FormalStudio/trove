@@ -625,7 +625,8 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
                         Scope::Folder => 0,
                         Scope::Home => 1,
                     })
-                    .on_change(move |e: &SelectChanged, _, cx| {
+                    .on_change(move |e: &SelectChanged, window, cx| {
+                        Tab::engage(&to, window, cx);
                         let scope = if e.index == 0 { Scope::Folder } else { Scope::Home };
                         let _ = to.update(cx, |t, cx| set_scope(t, scope, cx));
                     }),
@@ -638,7 +639,8 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
         .child(
             icon_button("search-help", Icon::symbolic("dialog-information-symbolic", Icon::Info))
                 .tooltip("Search syntax")
-                .on_click(move |_: &ClickEvent, _, cx| {
+                .on_click(move |_: &ClickEvent, window, cx| {
+                    Tab::engage(&toggle, window, cx);
                     let _ = toggle.update(cx, |t, cx| {
                         t.extras.results.hint = !t.extras.results.hint;
                         cx.notify();
@@ -684,17 +686,20 @@ pub fn render(tab: &mut Tab, width: f32, cx: &mut Context<Tab>) -> AnyElement {
         div().into_any_element()
     };
     let ids = tab.drag_ids(&r.list);
-    let table = table(TABLE, &r.list, columns(width), move |id, col, w, cx| cell((id, col), w, cx)).inset();
+    let table =
+        table(tab.pane_id(TABLE), &r.list, columns(width), move |id, col, w, cx| cell((id, col), w, cx)).inset();
     let table = tab
         .selection_mode(table, &r.list)
         .estimated_row_height(px(tab.row_size().height))
-        .on_selection_change(move |e: &SelectionChanged<EntryId>, _, cx| {
+        .on_selection_change(move |e: &SelectionChanged<EntryId>, window, cx| {
+            Tab::engage(&sel, window, cx);
             let _ = sel.update(cx, |t, cx| {
                 t.extras.results.on_selection_change(e);
                 cx.notify();
             });
         })
         .on_activate(move |e: &ActivateEvent<EntryId>, window, cx| {
+            Tab::engage(&act, window, cx);
             let _ = act.update(cx, |t, cx| t.activate(e.key, window, cx));
         })
         .empty(empty);

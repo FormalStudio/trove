@@ -17,7 +17,13 @@ use crate::tab::Tab;
 pub const NEW_FOLDER: &str = "untitled folder";
 pub const NEW_FILE: &str = "untitled file";
 
-pub fn register(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
+pub fn register(root: Scaffold, cx: &mut Context<Root>, split: bool) -> Scaffold {
+    let root = if split {
+        let root = on_selection::<CopyToOtherPane>(root, cx);
+        on_selection::<MoveToOtherPane>(root, cx)
+    } else {
+        root
+    };
     let root = on_selection::<Open>(root, cx);
     let root = on_selection::<OpenInNewTab>(root, cx);
     let root = on_selection::<OpenTerminal>(root, cx);
@@ -196,6 +202,18 @@ fn run(r: &mut Root, action: &dyn Action, on: &Items, window: &mut Window, cx: &
         {
             tab.update(cx, |t, cx| t.start_rename(item, window, cx));
         }
+    } else if some && !in_trash && (action.is::<CopyToOtherPane>() || action.is::<MoveToOtherPane>()) {
+        let Some(other) = r.other_pane().filter(|_| &tab == r.active_tab()) else { return };
+        let Some(dest) = folder_of(other, cx) else { return };
+        let mode = if action.is::<CopyToOtherPane>() { Transfer::Copy } else { Transfer::Move };
+        if paths.iter().any(|p| dest.starts_with(p))
+            || mode == Transfer::Move && paths.iter().all(|p| p.parent() == Some(&dest))
+        {
+            return;
+        }
+        let origin = Origin { window: r.window_id(), tab: Some(other.downgrade()) };
+        let root = cx.weak_entity();
+        transfer(cx, root, origin, paths, dest, mode, None);
     } else if some {
         run_on_paths(r, action, paths, *in_trash, origin, cx);
     }

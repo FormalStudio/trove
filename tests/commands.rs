@@ -388,3 +388,90 @@ fn batch_rename_previews_flags_conflicts_and_undoes_as_one() {
     h.act(Undo);
     assert_eq!(names(&h), ["chapter1.md", "chapter10.md", "chapter2.md"], "one undo puts every name back");
 }
+
+#[test]
+fn split_view_keeps_both_histories_and_closes_on_the_active_folder() {
+    let mut h = Harness::new();
+    let first = h.tab();
+    let id = h.window.id();
+    let present = |h: &mut Harness, name: &str| nd::test::by_test_id(&mut h.cx, id, name).is_some();
+    assert!(!present(&mut h, "folder-panes"));
+    h.act(FocusFiles);
+    h.key("f3");
+    assert!(present(&mut h, "folder-panes"));
+    let second = h.root_view().read(&h.cx).other_pane().unwrap().clone();
+    assert_eq!(h.tab(), first);
+    assert_eq!(h.root_view().read(&h.cx).tabs().len(), 1);
+    h.go("Documents");
+    h.act(GridView);
+    h.key("f6");
+    assert_eq!(h.tab(), second);
+    assert_eq!(second.read(&h.cx).location(), &trove::Location::Dir(h.root.clone()));
+    assert_eq!(second.read(&h.cx).view(), View::List);
+    h.go("Downloads");
+    h.act(NewTab);
+    assert!(!present(&mut h, "folder-panes"));
+    h.act(PreviousTab);
+    assert_eq!(h.tab(), second);
+    assert!(present(&mut h, "second-files-table"));
+    h.act(TogglePreview);
+    let root = h.root_view();
+    let preview = root.read(&h.cx).preview().clone();
+    assert_eq!(preview.read(&h.cx).title().as_deref(), Some("Downloads"));
+    let tab = first.read(&h.cx);
+    let row = tab.list_state().row_of(&tab.visible()[0]).unwrap();
+    h.emit_in(id, "files-grid", nd::virtual_list::RowsSelected { rows: vec![row], cursor: Some(row) });
+    assert_eq!(h.tab(), first);
+    let selected = h.selected().pop().unwrap();
+    let window = root.read(&h.cx);
+    assert_eq!(window.pathbar().read(&h.cx).segments().last().unwrap().label, "Documents");
+    assert!(window.status().read(&h.cx).summary(&h.cx).0.contains(&selected));
+    assert_eq!(preview.read(&h.cx).title(), Some(selected));
+    h.act(Back);
+    assert_eq!(first.read(&h.cx).location(), &trove::Location::Dir(h.root.clone()));
+    assert_eq!(second.read(&h.cx).location(), &trove::Location::Dir(h.p("Downloads")));
+    h.act(SwitchPane);
+    h.act(ToggleSplit);
+    assert_eq!(h.tab(), second);
+    assert!(present(&mut h, "files-table"));
+    assert!(!present(&mut h, "second-files-table"));
+    assert!(h.root_view().read(&h.cx).other_pane().is_none());
+}
+
+#[test]
+fn tab_into_the_other_pane_makes_its_selection_the_one_commands_act_on() {
+    let mut h = Harness::new();
+    let id = h.window.id();
+    h.act(ToggleSplit);
+    let first = h.tab();
+    let second = h.root_view().read(&h.cx).other_pane().unwrap().clone();
+    h.act(FocusFiles);
+    for (key, want) in [("tab", &second), ("shift-tab", &first)] {
+        for _ in 0..40 {
+            h.key(key);
+            if h.tab() == *want {
+                break;
+            }
+        }
+        assert_eq!(h.tab(), *want, "{key} reaches the other list");
+        let list = want.read(&h.cx).focus_target();
+        let (focused, tree) = (h.cx.focused(id).unwrap(), h.cx.semantic_window(id).unwrap());
+        let node = tree.root.iter().find(|n| n.test_id.as_deref() == Some(list)).unwrap();
+        assert!(node.find(focused).is_some(), "{key} leaves the keys on {list}");
+    }
+}
+
+#[test]
+fn terminal_panel_only_mounts_while_open() {
+    let mut h = Harness::new();
+    let window = h.window.id();
+    let mounted = |h: &mut Harness| nd::test::by_test_id(&mut h.cx, window, "terminal-panel").is_some();
+    assert!(!mounted(&mut h));
+    h.act(FocusFiles);
+    h.key("f4");
+    assert!(mounted(&mut h));
+    h.go("Documents");
+    assert!(mounted(&mut h));
+    h.act(ToggleTerminal);
+    assert!(!mounted(&mut h));
+}

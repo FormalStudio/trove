@@ -26,6 +26,9 @@ print_stdout = "deny"
 lto = "fat"
 codegen-units = 1
 
+[profile.dev.package.libghostty-vt-sys]
+debug = false
+
 [profile.dev.package."*"]
 opt-level = 2
 debug = "line-tables-only"
@@ -48,11 +51,14 @@ serde_json = "1"
 glob = "0.3"
 mime_guess = "2.0.5"
 notify = "8.2"
-nd = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "a00426563321393bfb3b94b345bc4ed3b2120525", features = ["settings-ui", "preview"] }
+tempfile = "3.27.0"
+nd = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "a00426563321393bfb3b94b345bc4ed3b2120525", features = ["settings-ui", "preview", "terminal"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
 
 # FileManager1 and the FileChooser portal backend are D-Bus services.
 [target.'cfg(target_os = "linux")'.dependencies]
-tempfile = "3.27.0"
 zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 async-io = "2.6"
 async-process = "2.5"
@@ -65,7 +71,6 @@ nd-backend-gpui = { git = "https://github.com/FormalStudio/NativeDesktop", rev =
 [dev-dependencies]
 nd = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "a00426563321393bfb3b94b345bc4ed3b2120525", features = ["test", "audit"] }
 nd-test = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "a00426563321393bfb3b94b345bc4ed3b2120525" }
-tempfile = "3.27.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

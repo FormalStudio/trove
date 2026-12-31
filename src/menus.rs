@@ -27,6 +27,7 @@ pub struct Target {
     pub recent: bool,
     /// Search rows have no inline rename editor.
     pub searching: bool,
+    pub split: bool,
 }
 
 impl Target {
@@ -58,6 +59,9 @@ pub fn files(menu: ContextMenu, t: &Target) -> ContextMenu {
             .item_destructive("Delete permanently", DeletePermanently);
     }
     menu = menu.item("Cut", Cut).item("Copy", Copy);
+    if t.split {
+        menu = menu.item(COPY_OTHER, CopyToOtherPane).item(MOVE_OTHER, MoveToOtherPane);
+    }
     if one_folder {
         menu = menu.item("Paste into folder", PasteInto);
     }

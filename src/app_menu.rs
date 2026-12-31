@@ -27,13 +27,27 @@ pub fn bind(cx: &mut App) {
     ]);
 }
 
-/// The menu's items. `can_reopen` is whether a closed tab is waiting to come back.
-pub fn items(menu: ContextMenu, show_hidden: bool, can_reopen: bool) -> ContextMenu {
-    menu.item("New window", NewWindow)
+fn pane_items(split: bool, terminal: bool) -> Vec<MenuItem> {
+    let mut items = vec![MenuItem::action("Split view", ToggleSplit).checked(split)];
+    if split {
+        items.extend([
+            MenuItem::action("Switch pane", SwitchPane),
+            MenuItem::action(COPY_OTHER, CopyToOtherPane),
+            MenuItem::action(MOVE_OTHER, MoveToOtherPane),
+        ]);
+    }
+    items.push(MenuItem::action("Terminal panel", ToggleTerminal).checked(terminal));
+    items
+}
+
+pub fn items(menu: ContextMenu, root: &Root) -> ContextMenu {
+    let mut menu = menu
+        .item("New window", NewWindow)
         .item("New tab", NewTab)
-        .entry(MenuItem::action("Reopen closed tab", ReopenClosedTab).enabled(can_reopen))
-        .separator()
-        .entry(MenuItem::action("Show hidden files", ToggleHidden).checked(show_hidden))
+        .entry(MenuItem::action("Reopen closed tab", ReopenClosedTab).enabled(root.can_reopen()))
+        .separator();
+    menu.items.extend(pane_items(root.other_pane().is_some(), root.terminal_open()));
+    menu.entry(MenuItem::action("Show hidden files", ToggleHidden).checked(root.shows_hidden()))
         .item("Disk usage", DiskUsage)
         .separator()
         .item("Preferences", Preferences)
@@ -49,13 +63,24 @@ pub fn header_button(root: WeakEntity<Root>) -> Option<Button> {
     let button = menu_button("app-menu", Icon::Menu, move |menu, _, cx| {
         let Some(root) = root.upgrade() else { return menu };
         let r = root.read(cx);
-        items(menu, r.shows_hidden(), r.can_reopen())
+        items(menu, r)
     });
     Some(button.tooltip("Main menu"))
 }
 
+#[derive(PartialEq)]
+struct PaneMenu {
+    split: bool,
+    terminal: bool,
+}
+
 /// The macOS menu bar: the same commands under the menus the platform expects them in.
-pub fn set_menu_bar(cx: &mut App) {
+pub fn set_menu_bar(cx: &mut App, split: bool, terminal: bool) {
+    let menu = PaneMenu { split, terminal };
+    if !nd::platform::has(Feature::MenuBar) || cx.try_global::<PaneMenu>() == Some(&menu) {
+        return;
+    }
+    cx.set_global(menu);
     nd::chrome::set_menus(
         cx,
         [
@@ -69,7 +94,7 @@ pub fn set_menu_bar(cx: &mut App) {
                 MenuItem::action("New tab", NewTab),
                 MenuItem::action("Reopen closed tab", ReopenClosedTab),
             ]),
-            Menu::new("View").items([
+            Menu::new("View").items(pane_items(split, terminal)).items([
                 MenuItem::action("Show hidden files", ToggleHidden),
                 MenuItem::action("Disk usage", DiskUsage),
             ]),
@@ -100,8 +125,8 @@ pub fn on_root(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
     .on_action(cx.listener(|_, _: &Preferences, _, cx| {
         open_preferences(cx);
     }))
-    .on_action(cx.listener(|_, _: &KeyboardShortcuts, window, cx| {
-        open_shortcuts(cx, window.id());
+    .on_action(cx.listener(|this, _: &KeyboardShortcuts, window, cx| {
+        open_shortcuts(cx, window.id(), this.other_pane().is_some());
     }))
     .on_action(cx.listener(|_, _: &About, window, cx| {
         let about = nd::chrome::AboutPanel::new()
@@ -135,10 +160,10 @@ impl Render for PreferencesWindow {
 }
 
 /// Opens the keyboard shortcuts as a sheet over `parent`.
-pub fn open_shortcuts(cx: &mut App, parent: nd::core::WindowId) -> WindowHandle<ShortcutsSheet> {
+pub fn open_shortcuts(cx: &mut App, parent: nd::core::WindowId, split: bool) -> WindowHandle<ShortcutsSheet> {
     let options =
         WindowOptions::main("main.shortcuts").kind(WindowKind::Sheet { parent }).size(size(px(520.), px(640.)));
-    cx.open_window(options, |_, cx| cx.new(|cx| ShortcutsSheet::new(cx)))
+    cx.open_window(options, move |_, cx| cx.new(|cx| ShortcutsSheet { groups: shortcuts(cx, split) }))
 }
 
 /// A command the sheet lists: what it says and the action whose keys it shows.
@@ -152,10 +177,6 @@ pub struct ShortcutsSheet {
 }
 
 impl ShortcutsSheet {
-    pub fn new(cx: &App) -> Self {
-        Self { groups: shortcuts(cx) }
-    }
-
     pub fn groups(&self) -> &[Group] {
         &self.groups
     }
@@ -164,7 +185,7 @@ impl ShortcutsSheet {
 /// The commands the sheet lists, as `docs/design.md`'s Keys table orders them. The keys come
 /// from the bindings in force, so the sheet never disagrees with what a key does; a command
 /// with no binding is left out.
-pub fn shortcuts(cx: &App) -> Vec<Group> {
+pub fn shortcuts(cx: &App, split: bool) -> Vec<Group> {
     let rows: [(&'static str, Vec<Command>); 4] = [
         (
             "Navigation",
@@ -191,6 +212,8 @@ pub fn shortcuts(cx: &App) -> Vec<Group> {
                 ("Cut", &Cut),
                 ("Paste", &Paste),
                 ("Paste into folder", &PasteInto),
+                (COPY_OTHER, &CopyToOtherPane),
+                (MOVE_OTHER, &MoveToOtherPane),
                 ("Undo", &Undo),
                 ("Redo", &Redo),
                 ("New folder", &NewFolder),
@@ -210,6 +233,9 @@ pub fn shortcuts(cx: &App) -> Vec<Group> {
                 ("Show hidden files", &ToggleHidden),
                 ("Sidebar", &nd::actions::ToggleSidebar),
                 ("Preview pane", &TogglePreview),
+                ("Split view", &ToggleSplit),
+                ("Switch pane", &SwitchPane),
+                ("Terminal panel", &ToggleTerminal),
                 ("Zoom in", &ZoomIn),
                 ("Zoom out", &ZoomOut),
                 ("Normal size", &ZoomReset),
@@ -236,6 +262,12 @@ pub fn shortcuts(cx: &App) -> Vec<Group> {
             let found = commands
                 .into_iter()
                 .filter_map(|(label, action)| {
+                    let kind = action.as_any();
+                    if !split
+                        && (kind.is::<SwitchPane>() || kind.is::<CopyToOtherPane>() || kind.is::<MoveToOtherPane>())
+                    {
+                        return None;
+                    }
                     let keys = keys_for(cx, action);
                     (!keys.is_empty()).then_some((label, keys))
                 })

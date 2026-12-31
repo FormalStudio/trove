@@ -2,6 +2,9 @@
 //! preview pane. It owns the tabs and routes every command to the active one; each piece that
 //! changes on its own (sidebar, path bar, tab content, status, preview) is its own view.
 
+pub(crate) mod panes;
+mod terminal;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -77,9 +80,7 @@ struct Chrome {
 #[derive(Clone, Debug)]
 struct ClosedTab {
     at: usize,
-    location: Location,
-    view: View,
-    sort: trove_fs::SortOrder,
+    state: crate::session::TabState,
     selection: Vec<PathBuf>,
 }
 
@@ -87,6 +88,8 @@ pub struct Root {
     weak: WeakEntity<Root>,
     window: WindowId,
     tabs: Vec<(u64, Entity<Tab>)>,
+    splits: HashMap<u64, panes::Pair>,
+    terminal: Option<Box<terminal::Panel>>,
     active: usize,
     next_id: u64,
     sidebar: Entity<Sidebar>,
@@ -166,6 +169,8 @@ impl Root {
             weak: cx.weak_entity(),
             window: window.id(),
             tabs: Vec::new(),
+            splits: HashMap::new(),
+            terminal: None,
             active: 0,
             next_id: 0,
             sidebar,
@@ -199,10 +204,8 @@ impl Root {
         match start {
             Start::Restore(session) => {
                 for saved in &session.tabs {
-                    let tab = this.make_tab(saved.location(), saved.view(), cx);
-                    let sort = saved.sort();
-                    tab.update(cx, |t, cx| t.set_sort(sort, cx));
                     let id = this.take_id();
+                    let tab = this.restore_tab(id, saved, cx);
                     this.tabs.push((id, tab));
                 }
                 if session.sidebar_width > 0. {
@@ -235,6 +238,16 @@ impl Root {
             let tab = this.make_tab(home, view, cx);
             let id = this.take_id();
             this.tabs.push((id, tab));
+        }
+        if nd::platform::has(nd::platform::Feature::MenuBar) {
+            let root = this.me();
+            window.on_activate(move |_, cx| {
+                if let Some(root) = root.upgrade() {
+                    let r = root.read(cx);
+                    let (split, terminal) = (r.other_pane().is_some(), r.terminal_open());
+                    crate::app_menu::set_menu_bar(cx, split, terminal);
+                }
+            });
         }
         let preview = this.quicklook.downgrade();
         window.on_should_close(move |_, cx| {
@@ -335,7 +348,7 @@ impl Root {
             let ran = crate::ops::run_deferred(cx) | crate::settings::drain(cx);
             let jobs = crate::ops::jobs(cx);
             let moved = jobs.update(cx, |j, cx| j.drain(timeout, cx));
-            for (_, tab) in &self.tabs {
+            for tab in self.all_panes() {
                 tab.update(cx, |t, cx| t.drain(timeout, cx));
             }
             if !ran && !moved && !crate::ops::run_deferred(cx) {
@@ -373,7 +386,7 @@ impl Root {
         self.quicklook.update(cx, |q, cx| q.close(cx));
         self.active = index.min(self.tabs.len() - 1);
         let tab = self.active_tab().clone();
-        for (_, t) in &self.tabs {
+        for t in self.all_panes() {
             t.update(cx, |t, cx| t.set_front(cx.entity_id() == tab.entity_id(), cx));
         }
         self.status.update(cx, |s, cx| s.set_tab(&tab, cx));
@@ -382,6 +395,7 @@ impl Root {
             this.sync_chrome(cx);
             this.sync_pick_name(cx);
         }));
+        self.sync_pane_menu(cx);
         self.chrome = None;
         self.sync_chrome(cx);
         self.save_session(cx);
@@ -404,7 +418,7 @@ impl Root {
 
     fn pause_own_previews(&self, cx: &mut Context<Self>) {
         self.preview.update(cx, |p, cx| p.pause(cx));
-        for (_, tab) in &self.tabs {
+        for tab in self.all_panes() {
             tab.update(cx, |t, cx| t.pause_preview(cx));
         }
     }
@@ -435,11 +449,13 @@ impl Root {
         cx.set_window_title(self.window, title);
         self.sidebar.update(cx, |s, cx| s.set_current(&location, cx));
         self.pathbar.update(cx, |p, cx| p.set_location(&location, cx));
+        self.follow_terminal(&location, cx);
         self.chrome = Some(chrome);
         cx.notify();
     }
 
     fn refresh_titles(&mut self, cx: &mut Context<Self>) {
+        self.refresh_other_folder(cx);
         let titles: Vec<String> = self.tabs.iter().map(|(_, t)| t.read(cx).title()).collect();
         if titles != self.titles {
             self.titles = titles;
@@ -469,7 +485,8 @@ impl Root {
             return;
         }
         self.remember_closed(index, cx);
-        self.tabs.remove(index);
+        let (id, _) = self.tabs.remove(index);
+        self.splits.remove(&id);
         let next = if index < self.active || self.active >= self.tabs.len() {
             self.active.saturating_sub(1)
         } else {
@@ -481,12 +498,12 @@ impl Root {
 
     /// Keeps the tab at `index` for Reopen closed tab.
     fn remember_closed(&mut self, index: usize, cx: &App) {
-        let Some((_, tab)) = self.tabs.get(index) else { return };
+        let Some((id, tab)) = self.tabs.get(index) else { return };
         let t = tab.read(cx);
         let dir = t.location().dir().map(Path::to_path_buf);
         let selection =
             t.selected_paths().into_iter().filter(|p| dir.as_deref().is_some_and(|d| p.parent() == Some(d))).collect();
-        let closed = ClosedTab { at: index, location: t.location().clone(), view: t.view(), sort: t.sort(), selection };
+        let closed = ClosedTab { at: index, state: self.saved_tab(*id, tab, cx), selection };
         if self.closed.len() == CLOSED_MAX {
             self.closed.remove(0);
         }
@@ -496,14 +513,10 @@ impl Root {
     /// Brings back the last closed tab where it stood, with its view, sort and selection.
     pub(crate) fn reopen_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(closed) = self.closed.pop() else { return };
-        let tab = self.make_tab(closed.location, closed.view, cx);
-        let (sort, selection) = (closed.sort, closed.selection);
-        tab.update(cx, |t, cx| {
-            t.set_sort(sort, cx);
-            t.select_created(selection, false, cx);
-        });
-        let at = closed.at.min(self.tabs.len());
         let id = self.take_id();
+        let tab = self.restore_tab(id, &closed.state, cx);
+        tab.update(cx, |t, cx| t.select_created(closed.selection, false, cx));
+        let at = closed.at.min(self.tabs.len());
         self.tabs.insert(at, (id, tab));
         self.refresh_titles(cx);
         self.activate(at, window, cx);
@@ -552,7 +565,7 @@ impl Root {
         let prefs = crate::settings::get(cx);
         let zoom = crate::zoom::Zoom::of(&prefs);
         self.show_hidden = prefs.show_hidden;
-        for (_, tab) in &self.tabs {
+        for tab in self.all_panes() {
             tab.update(cx, |t, cx| {
                 t.set_show_hidden(prefs.show_hidden, cx);
                 t.set_folders_first(prefs.folders_first, cx);
@@ -565,7 +578,7 @@ impl Root {
     fn toggle_hidden(&mut self, _: &ToggleHidden, _: &mut Window, cx: &mut Context<Self>) {
         self.show_hidden = !self.show_hidden;
         let show = self.show_hidden;
-        for (_, tab) in &self.tabs {
+        for tab in self.all_panes() {
             tab.update(cx, |t, cx| t.set_show_hidden(show, cx));
         }
         crate::settings::set(cx, "show_hidden", &show);
@@ -574,14 +587,10 @@ impl Root {
     /// A copy of the tab with id `of`, right after it and selected.
     fn duplicate_tab(&mut self, of: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(from) = self.position(of) else { return };
-        let (location, view, sort) = {
-            let tab = self.tabs[from].1.read(cx);
-            (tab.location().clone(), tab.view(), tab.sort())
-        };
-        let tab = self.make_tab(location, view, cx);
-        tab.update(cx, |t, cx| t.set_sort(sort, cx));
+        let state = self.saved_tab(of, &self.tabs[from].1, cx);
         let at = from + 1;
         let id = self.take_id();
+        let tab = self.restore_tab(id, &state, cx);
         self.tabs.insert(at, (id, tab));
         self.refresh_titles(cx);
         self.activate(at, window, cx);
@@ -592,6 +601,7 @@ impl Root {
         for i in (0..self.tabs.len()).rev().filter(|i| *i != at) {
             self.remember_closed(i, cx);
         }
+        self.splits.retain(|id, _| *id == keep);
         let keep = self.tabs.remove(at);
         self.tabs = vec![keep];
         self.refresh_titles(cx);
@@ -600,7 +610,7 @@ impl Root {
 
     /// The open tab `id` names.
     pub(crate) fn tab_of(&self, id: EntityId) -> Option<Entity<Tab>> {
-        self.tabs.iter().map(|(_, t)| t).find(|t| t.entity_id() == id).cloned()
+        self.all_panes().find(|t| t.entity_id() == id).cloned()
     }
 
     fn position(&self, id: u64) -> Option<usize> {
@@ -613,14 +623,7 @@ impl Root {
         if crate::env::get().demo || self.picker.is_some() {
             return;
         }
-        let tabs = self
-            .tabs
-            .iter()
-            .map(|(_, t)| {
-                let t = t.read(cx);
-                crate::session::TabState::new(t.location(), t.view(), t.sort())
-            })
-            .collect();
+        let tabs = self.tabs.iter().map(|(id, t)| self.saved_tab(*id, t, cx)).collect();
         let session = crate::session::Session {
             tabs,
             active: self.active,
@@ -837,7 +840,7 @@ impl Root {
     fn preview_fits(&self, room: f32, cx: &App) -> bool {
         if self.in_columns(cx) {
             let results = self.active_tab().read(cx).showing_results();
-            return crate::columns::preview_fits(room, results);
+            return crate::columns::preview_fits(self.pane_width(room), results);
         }
         !crate::theme::adwaita() || room >= crate::preview::PANE_MIN + ADWAITA_CONTENT_MIN
     }
@@ -865,9 +868,9 @@ impl Root {
     }
 
     fn actions(&self, root: Scaffold, cx: &mut Context<Self>) -> Scaffold {
-        let root = crate::fileops::register(root, cx);
+        let root = crate::fileops::register(root, cx, self.other_pane().is_some());
         let root = crate::keys::on_root(root, cx);
-        let root = if self.picker.is_some() { root } else { crate::app_menu::on_root(root, cx) };
+        let root = if self.picker.is_some() { root } else { self.pane_actions(crate::app_menu::on_root(root, cx), cx) };
         root.on_action(
             cx.listener(|this, DuplicateTab(id): &DuplicateTab, window, cx| this.duplicate_tab(*id, window, cx)),
         )
@@ -975,7 +978,7 @@ impl Root {
         }
         self.pick_filter = Some(at);
         let shown = Rc::new(picker.read(cx).shown());
-        for (_, tab) in &self.tabs {
+        for tab in self.all_panes() {
             tab.update(cx, |t, cx| t.set_pick(shown.clone(), cx));
         }
     }
@@ -1085,7 +1088,16 @@ impl Render for Root {
         if self.preview.read(cx).width() != preview_w {
             self.preview.update(cx, |p, cx| p.set_width(preview_w, cx));
         }
-        let (on, room) = (self.shows_preview(cx), self.beside_sidebar_w());
+        let (on, room) = (self.shows_preview(cx), self.pane_width(self.beside_sidebar_w()));
+        if let Some(other) = self.other_pane() {
+            let width = self.files_w(cx);
+            let other_room = if self.pane_width(width) == width { width } else { width - self.pane_width(width) };
+            other.update(cx, |t, cx| {
+                if t.extras.columns.set_show_preview(false, other_room) {
+                    cx.notify();
+                }
+            });
+        }
         self.active_tab().clone().update(cx, |t, cx| {
             if t.extras.columns.set_show_preview(on, room) {
                 cx.notify();
@@ -1104,15 +1116,16 @@ impl Render for Root {
                     .child(self.pathbar.clone()),
             )
         });
+        let files = self.files(cx);
         let content = history_pane(v_flex().size_full())
             .children(crate::presses::watch())
             .children(tabs)
-            .child(div().flex_1().min_h_0().child(self.active_tab().clone()))
+            .child(div().flex_1().min_h_0().child(self.with_terminal(files, cx)))
             .children(path_row)
             .child(self.status.clone())
             .children(self.picker.clone());
         let root = scaffold()
-            .key_context(WINDOW)
+            .key_context(if self.terminal_focused() { TERMINAL } else { WINDOW })
             .content_min_width(if crate::theme::adwaita() { ADWAITA_CONTENT_MIN } else { 0. })
             .toolbar(self.toolbar(cx))
             .sidebar(

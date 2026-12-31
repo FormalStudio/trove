@@ -82,7 +82,7 @@ pub fn init(cx: &mut App) {
         actions::bind(cx);
         keys::bind(cx);
         app_menu::bind(cx);
-        app_menu::set_menu_bar(cx);
+        app_menu::set_menu_bar(cx, false, false);
         presses::init();
         cx.set_global(Bound);
     }
@@ -168,6 +168,23 @@ pub fn open_demo(cx: &mut App) -> WindowHandle<Root> {
     window
 }
 
+pub fn open_panes_demo(cx: &mut App) -> nd::core::WindowId {
+    let home = demo_root();
+    init(cx);
+    let options = WindowOptions::main("main.panes").size(size(px(1100.), px(750.)));
+    let window = cx.open_window(options, move |window, cx| {
+        cx.new(|cx| {
+            let mut r = Root::new(Start::Path(home.clone()), window, cx);
+            r.toggle_split(window, cx);
+            r.active_tab().update(cx, |t, cx| t.navigate(Location::Dir(home.join("Documents")), window, cx));
+            r.toggle_terminal(window, cx);
+            r
+        })
+    });
+    window.root().update(cx, |r, cx| r.drain(Duration::from_secs(5), cx));
+    window.id()
+}
+
 /// The conflict sheet over a demo window, for the appearance audit: a download meeting a
 /// file of the same kind in Documents.
 pub fn open_conflict_demo(cx: &mut App) -> nd::core::WindowId {
@@ -207,7 +224,7 @@ pub fn open_preferences_demo(cx: &mut App) -> nd::core::WindowId {
 /// The keyboard shortcuts sheet over a demo window, for the appearance audit.
 pub fn open_shortcuts_demo(cx: &mut App) -> nd::core::WindowId {
     let parent = open_demo(cx);
-    app_menu::open_shortcuts(cx, parent.id()).id()
+    app_menu::open_shortcuts(cx, parent.id(), false).id()
 }
 
 /// A save picker over the demo fixture, for the appearance audit: the name field, the filter

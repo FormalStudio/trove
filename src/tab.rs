@@ -1143,6 +1143,7 @@ impl Tab {
         let d = d
             .update_scope(|s| s.context_menu = true)
             .on(move |e: &ContextMenuRequested, window, cx| {
+                Tab::engage(&me, window, cx);
                 let turn = crate::presses::take_turn(cx);
                 let Some((target, items)) = me.update(cx, |t, cx| (t.menu_target(id, cx), t.items(cx))) else {
                     return;
@@ -1177,6 +1178,7 @@ impl Tab {
                 });
             })
             .on_tap(move |e: &TapEvent, window, cx| {
+                Tab::engage(&tap, window, cx);
                 let _ = tap.update(cx, |t, cx| t.tapped(id, e, window, cx));
             });
         if !self.is_folder(&id) {
@@ -1212,7 +1214,7 @@ impl Tab {
         let theme = &crate::theme::on_view(cx);
         let (change, end, cancel) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let folder = self.listed_folder(&r.id);
-        let field = text_field(RENAME_FIELD)
+        let field = text_field(self.pane_id(RENAME_FIELD))
             .text(r.text.clone())
             .label("Name")
             .disabled(r.job.is_some())
@@ -1507,12 +1509,12 @@ impl Render for Tab {
         }
         let target = self.focus_target();
         let (was, listed) = std::mem::replace(&mut self.focus_shown, (target, self.generation));
+        let results = self.pane_id(crate::results::TABLE);
         if let Some(id) = self.focus_next.take() {
-            window.focus(id);
-        } else if (was, listed) != (target, self.generation)
-            && was != crate::results::TABLE
-            && target != crate::results::TABLE
-        {
+            if self.front {
+                window.focus(id);
+            }
+        } else if (was, listed) != (target, self.generation) && self.front && was != results && target != results {
             // Another view, another folder (the columns mount its list in another column), or
             // one that failed, emptied or answered, put another list in place of the one with
             // the keys; a field holding them (the picker's name) keeps them. The results come and go as the search field is typed in, which keeps them;
@@ -1549,19 +1551,21 @@ impl Render for Tab {
                 View::List => {
                     let sort = me.clone();
                     let cell = cx.processor(Self::table_cell);
-                    let list =
-                        table(TABLE_ID, &self.table, self.columns(), move |id, col, w, cx| cell((id, col), w, cx))
-                            .inset()
-                            .estimated_row_height(px(self.row_size().height))
-                            .on_sort(move |e: &SortChanged, _, cx| {
-                                let _ = sort.update(cx, |t, cx| t.on_sort(e, cx));
-                            })
-                            .empty(self.empty_state());
+                    let list = table(self.pane_id(TABLE_ID), &self.table, self.columns(), move |id, col, w, cx| {
+                        cell((id, col), w, cx)
+                    })
+                    .inset()
+                    .estimated_row_height(px(self.row_size().height))
+                    .on_sort(move |e: &SortChanged, window, cx| {
+                        Tab::engage(&sort, window, cx);
+                        let _ = sort.update(cx, |t, cx| t.on_sort(e, cx));
+                    })
+                    .empty(self.empty_state());
                     self.file_list(list, &self.table, cx).into_any_element()
                 }
                 View::Grid => {
                     let (w, h) = self.tile_size().tile;
-                    let list = grid(GRID_ID, &self.grid, (px(w), px(h)), cx.processor(Self::tile))
+                    let list = grid(self.pane_id(GRID_ID), &self.grid, (px(w), px(h)), cx.processor(Self::tile))
                         .gap(theme.spacing.xs)
                         .empty(self.empty_state());
                     self.file_list(list, &self.grid, cx).into_any_element()
@@ -1577,7 +1581,7 @@ impl Render for Tab {
                 },
             )
         });
-        let body = div().id("files-body").flex_1().min_h_0().child(body);
+        let body = div().id(self.pane_id("files-body")).flex_1().min_h_0().child(body);
         // The columns take drops each for its own folder. A folder a drag just opened has no list
         // to drop on until it is read.
         let whole = (self.view != View::Columns).then(|| self.drop_dest(None)).flatten();
@@ -1586,11 +1590,11 @@ impl Render for Tab {
             None => body,
         };
         div()
-            .id(VIEW_ID)
+            .id(self.pane_id(VIEW_ID))
             .key_context(if self.renaming.is_some() { RENAMING } else { FILES })
             // The keys wait here only while no list shows: once one does, dropping them lets
             // `focus_if_lost` hand them on to it.
-            .when(target == VIEW_ID, |d| d.focusable())
+            .when(target == self.pane_id(VIEW_ID), |d| d.focusable())
             .size_full()
             .flex()
             .flex_col()
@@ -1623,9 +1627,12 @@ pub(crate) fn folder_menu(
     tab: WeakEntity<Tab>,
     column: Option<std::sync::Arc<Path>>,
 ) -> impl Fn(ContextMenu, &mut Window, &mut App) -> ContextMenu {
-    move |menu, _, cx| match tab.update(cx, |t, cx| t.here(column.as_deref(), cx)) {
-        Some(Some(here)) => menus::folder(menu, &here, crate::templates::cached().as_deref().map(Vec::as_slice)),
-        _ => menu,
+    move |menu, window, cx| {
+        Tab::engage(&tab, window, cx);
+        match tab.update(cx, |t, cx| t.here(column.as_deref(), cx)) {
+            Some(Some(here)) => menus::folder(menu, &here, crate::templates::cached().as_deref().map(Vec::as_slice)),
+            _ => menu,
+        }
     }
 }
 
@@ -1650,10 +1657,12 @@ impl Tab {
         let (sel, act, spring) = (me.clone(), me.clone(), me);
         let list = self
             .selection_mode(list, state)
-            .on_selection_change(move |e: &SelectionChanged<EntryId>, _, cx| {
+            .on_selection_change(move |e: &SelectionChanged<EntryId>, window, cx| {
+                Tab::engage(&sel, window, cx);
                 let _ = sel.update(cx, |t, cx| t.on_selection_change(e, cx));
             })
             .on_activate(move |e: &ActivateEvent<EntryId>, window, cx| {
+                Tab::engage(&act, window, cx);
                 let _ = act.update(cx, |t, cx| t.activate(e.key, window, cx));
             });
         drags_files(list, self.drag_ids(state), self.drop_dests(state), move |id, window, cx| {
@@ -1794,6 +1803,7 @@ impl Tab {
             archive,
             in_trash,
             searching: self.extras.results.shown(),
+            split: self.extras.pane.is_some(),
             recent: self.location == Location::Recent,
         }
     }
@@ -1865,7 +1875,7 @@ impl Tab {
     pub(crate) fn enter_column(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if self.view == View::Columns && self.extras.columns.has(dir) {
             self.retarget(Location::Dir(dir.to_path_buf()), None, cx);
-            window.focus(crate::columns::CURRENT);
+            window.focus(self.pane_id(crate::columns::CURRENT));
         }
     }
 
@@ -1905,7 +1915,7 @@ impl Tab {
             return;
         }
         self.begin_rename(item.id, cx);
-        window.focus(RENAME_FIELD);
+        window.focus(self.pane_id(RENAME_FIELD));
     }
 
     fn begin_rename(&mut self, id: EntryId, cx: &mut Context<Self>) {
@@ -1989,7 +1999,7 @@ impl Tab {
         let id = r.id;
         self.bump(id);
         self.sync_view(cx);
-        self.focus_next = Some(RENAME_FIELD);
+        self.focus_next = Some(self.pane_id(RENAME_FIELD));
         cx.notify();
     }
 
@@ -2054,7 +2064,7 @@ impl Tab {
         }
         if rename {
             self.begin_rename(first, cx);
-            self.focus_next = Some(RENAME_FIELD);
+            self.focus_next = Some(self.pane_id(RENAME_FIELD));
         }
         cx.notify();
     }
@@ -2172,14 +2182,14 @@ impl Tab {
     /// its own place, so a focus left on it would go with it.
     pub fn focus_target(&self) -> &'static str {
         if self.extras.results.shown() {
-            return crate::results::TABLE;
+            return self.pane_id(crate::results::TABLE);
         }
         match (&self.load, self.view) {
-            (Load::Slow | Load::Failed(_), _) => VIEW_ID,
-            (_, View::List | View::Grid) if self.list_state().is_empty() => VIEW_ID,
-            (_, View::List) => TABLE_ID,
-            (_, View::Grid) => GRID_ID,
-            (_, View::Columns) => crate::columns::CURRENT,
+            (Load::Slow | Load::Failed(_), _) => self.pane_id(VIEW_ID),
+            (_, View::List | View::Grid) if self.list_state().is_empty() => self.pane_id(VIEW_ID),
+            (_, View::List) => self.pane_id(TABLE_ID),
+            (_, View::Grid) => self.pane_id(GRID_ID),
+            (_, View::Columns) => self.pane_id(crate::columns::CURRENT),
         }
     }
 

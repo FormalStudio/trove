@@ -841,3 +841,52 @@ fn the_extract_submenu_uses_its_archive_and_the_folder_that_was_picked() {
     h.act(Undo);
     assert_eq!(h.on_disk(), ["note 2.txt", "note.txt", "note.txt.zip", "out"]);
 }
+
+#[test]
+fn split_commands_copy_move_and_undo_through_the_job_queue() {
+    let mut h = Harness::new(&["copy.txt", "move.txt", "target/"]);
+    let dest = h.work().join("target");
+    let source = h.tab();
+    h.act(ToggleSplit);
+    h.act(SwitchPane);
+    h.go(&dest);
+    h.act(SwitchPane);
+    h.select(&["copy.txt"]);
+    h.act(CopyToOtherPane);
+    assert_eq!(fs::read(dest.join("copy.txt")).unwrap(), b"copy.txt");
+    assert!(h.work().join("copy.txt").exists());
+    assert_eq!(h.tab(), source);
+    h.select(&["move.txt"]);
+    h.act(MoveToOtherPane);
+    assert!(dest.join("move.txt").exists());
+    assert!(!h.work().join("move.txt").exists());
+    h.act(Undo);
+    assert!(!dest.join("move.txt").exists());
+    assert!(h.work().join("move.txt").exists());
+    h.act(ToggleSplit);
+    assert!(!h.cx.dispatch_action(h.window.id(), &MoveToOtherPane));
+}
+
+#[test]
+fn a_drop_in_the_other_pane_uses_that_folder_and_the_held_modifier() {
+    let mut h = Harness::new(&["a.txt", "dest/"]);
+    h.act(ToggleSplit);
+    h.act(SwitchPane);
+    h.go(&h.work().join("dest"));
+    h.act(SwitchPane);
+    let target = h.node("second-files-body");
+    let drop = Dropped {
+        item: DragItem::new(DRAG_FILES, h.work().join("a.txt").display().to_string()),
+        position: Point::default(),
+        local: Point::default(),
+        source_window: h.window.id(),
+        slot: None,
+        destination: None,
+        action: None,
+        modifiers: KeyModifiers { control: true, ..KeyModifiers::default() },
+    };
+    h.cx.emit(target, drop);
+    h.settle();
+    assert!(h.work().join("a.txt").exists());
+    assert!(h.work().join("dest/a.txt").exists());
+}

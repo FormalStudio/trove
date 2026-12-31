@@ -10,6 +10,7 @@ use crate::results::{Results, Scope};
 use crate::tab::Tab;
 
 pub struct TabExtras {
+    pub(crate) pane: Option<Box<crate::root::panes::Pane>>,
     pub appearance: crate::sysicons::Appearance,
     pub results: Results,
     pub columns: Columns,
@@ -26,6 +27,7 @@ impl TabExtras {
         let icons =
             crate::sysicons::get(cx).map(|icons| cx.observe(&icons, |tab: &mut Tab, _, cx| tab.redraw_rows(cx)));
         Self {
+            pane: None,
             appearance: Default::default(),
             results: Results::new(cx),
             columns: Columns::new(cx),

@@ -228,6 +228,8 @@ fn hidden_files_toggle() {
     h.act(ToggleHidden);
     let names = h.names();
     assert!(names.contains(&".config".to_owned()) && names.contains(&".bashrc".to_owned()));
+    let rows = menu_rows(trove::app_menu::items(ContextMenu::default(), h.root().read(&h.cx)));
+    assert!(rows.contains(&("Show hidden files".to_owned(), true, true)), "{rows:?}");
     h.act(ToggleHidden);
     assert_eq!(h.names(), ROOT_NAMES);
 }
@@ -870,7 +872,7 @@ fn the_app_menu_holds_the_window_commands() {
     // Show hidden files is a setting other tests flip, so its tick is read off the window.
     let rows = |h: &Harness| {
         let r = h.root().read(&h.cx);
-        menu_rows(trove::app_menu::items(ContextMenu::default(), r.shows_hidden(), r.can_reopen()))
+        menu_rows(trove::app_menu::items(ContextMenu::default(), r))
     };
     let hidden = h.root().read(&h.cx).shows_hidden();
     let row = |label: &str| (label.to_owned(), true, false);
@@ -880,6 +882,8 @@ fn the_app_menu_holds_the_window_commands() {
             row("New window"),
             row("New tab"),
             ("Reopen closed tab".to_owned(), false, false),
+            row("Split view"),
+            row("Terminal panel"),
             ("Show hidden files".to_owned(), true, hidden),
             row("Disk usage"),
             row("Preferences"),
@@ -890,8 +894,12 @@ fn the_app_menu_holds_the_window_commands() {
     h.act(NewTab);
     h.act(CloseTab);
     assert!(rows(&h).contains(&row("Reopen closed tab")), "a closed tab can come back");
-    let ticked = menu_rows(trove::app_menu::items(ContextMenu::default(), true, false));
-    assert!(ticked.contains(&("Show hidden files".to_owned(), true, true)), "{ticked:?}");
+    h.act(ToggleSplit);
+    let split = rows(&h);
+    assert!(split.contains(&("Split view".to_owned(), true, true)));
+    assert!(split.contains(&row(COPY_OTHER)) && split.contains(&row(MOVE_OTHER)));
+    h.act(ToggleSplit);
+    assert!(!rows(&h).contains(&row(COPY_OTHER)));
 
     let windows = h.cx.window_ids().count();
     h.act(trove::app_menu::NewWindow);
@@ -939,7 +947,7 @@ fn preferences_reach_the_open_tabs_of_every_window() {
 #[test]
 fn the_shortcuts_sheet_reads_the_bindings() {
     let mut h = Harness::new();
-    let groups = trove::app_menu::shortcuts(&h.cx);
+    let groups = trove::app_menu::shortcuts(&h.cx, false);
     let keys = |label: &str| {
         groups.iter().flat_map(|(_, rows)| rows).find(|(l, _)| *l == label).map(|(_, k)| k.clone()).unwrap_or_default()
     };
@@ -949,6 +957,14 @@ fn the_shortcuts_sheet_reads_the_bindings() {
     assert_eq!(keys("Reload"), format!("F5, {secondary}+R"));
     assert_eq!(keys("Parent folder"), "Alt+Up, Backspace");
     assert_eq!(keys("Quick Look"), "Space");
+    assert_eq!(keys("Split view"), "F3");
+    assert_eq!(keys("Terminal panel"), "F4");
+    assert_eq!(keys(COPY_OTHER), "");
+    assert_eq!(keys(MOVE_OTHER), "");
+    let split = trove::app_menu::shortcuts(&h.cx, true);
+    for name in [COPY_OTHER, MOVE_OTHER, "Switch pane"] {
+        assert!(split.iter().flat_map(|(_, rows)| rows).any(|(label, _)| *label == name));
+    }
     let titles: Vec<&str> = groups.iter().map(|(t, _)| *t).collect();
     assert_eq!(titles, ["Navigation", "Files", "View", "Windows and tabs"]);
     assert_eq!(keys("Preferences"), format!("{secondary}+,"));

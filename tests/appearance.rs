@@ -5,6 +5,7 @@
 fn main() {
     nd::audit::Audit::new("trove", trove::app)
         .window("main", |cx| trove::open_demo(cx).id())
+        .window("panes", trove::open_panes_demo)
         .window("quicklook", trove::open_quicklook_demo)
         .window("conflict", trove::open_conflict_demo)
         .window("picker", trove::open_picker_demo)

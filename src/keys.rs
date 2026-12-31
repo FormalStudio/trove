@@ -82,7 +82,7 @@ fn zoom(root: &mut Root, to: impl Fn(Zoom, View) -> Zoom, cx: &mut Context<Root>
     if next == now {
         return;
     }
-    for tab in root.tabs() {
+    for tab in root.all_panes() {
         tab.update(cx, |t, cx| t.set_zoom(next, cx));
     }
     if next.list != now.list {

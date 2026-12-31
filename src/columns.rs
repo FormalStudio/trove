@@ -558,13 +558,16 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     let was = tab.extras.columns.shown.replace(shown.clone());
     let preview_left = shown.2.is_none() && was.as_ref().is_some_and(|w| (&w.0, &w.1) == (&shown.0, &shown.1));
     let depth = tab.extras.columns.levels.len();
+    let row_id = tab.pane_id("columns");
+    let prefix = tab.pane_id("column-box");
+    let current_id = tab.pane_id(CURRENT);
     let end = if preview.is_some() {
         PREVIEW_ID.to_owned()
     } else {
-        format!("column-box-{}", depth + usize::from(tab.extras.columns.child.is_some()))
+        format!("{prefix}-{}", depth + usize::from(tab.extras.columns.child.is_some()))
     };
     let narrow = tab.extras.columns.child.is_some() && tab.extras.columns.room < 2. * COLUMN_W;
-    let active = format!("column-box-{depth}");
+    let active = format!("{prefix}-{depth}");
     // A row too narrow for the active column and the one after it goes back to the start of the
     // active one.
     let ends: Vec<String> = [end.clone()].into_iter().chain(narrow.then_some(active)).collect();
@@ -575,7 +578,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
     let separator = crate::theme::on_view(cx).separator;
     let column = |index: usize, dir: Option<&Path>, content: AnyElement| {
         let column = div()
-            .id(format!("column-box-{index}"))
+            .id(format!("{prefix}-{index}"))
             .flex_shrink_0()
             .w(px(COLUMN_W))
             .h_full()
@@ -608,12 +611,14 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
             .estimated_row_height(px(tab.row_size().height))
             .selected_opt(level.on_path)
             .on_select(move |e: &SelectEvent<EntryId>, window, cx| {
+                Tab::engage(&sel, window, cx);
                 let to = at.to_path_buf();
                 let key = e.key;
                 let _ = sel.update(cx, |t, cx| t.retarget(Location::Dir(to), Some(key), cx));
-                window.focus(CURRENT);
+                window.focus(current_id);
             })
             .on_activate(move |e: &ActivateEvent<EntryId>, window, cx| {
+                Tab::engage(&act, window, cx);
                 let key = e.key;
                 let _ = act.update(cx, |t, cx| {
                     if t.second_press(window) {
@@ -638,7 +643,7 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         let id = format!("column-{i}");
         row_items.push(beside(i, level, level_list(level, &id, me.clone(), cx)));
     }
-    let current = list(CURRENT, &tab.extras.columns.current, cx.processor(Tab::current_row))
+    let current = list(current_id, &tab.extras.columns.current, cx.processor(Tab::current_row))
         .inset()
         .estimated_row_height(px(tab.row_size().height));
     let current = tab.file_list(current, &tab.extras.columns.current, cx).into_any_element();
@@ -656,11 +661,11 @@ pub fn render(tab: &mut Tab, cx: &mut Context<Tab>) -> AnyElement {
         row_items.push(preview_column(&preview).flex_1().min_w(px(least)).into_any_element());
     }
     h_flex()
-        .id("columns")
+        .id(row_id)
         .on_resize(move |r, window, cx| {
             let node = |id: &str| cx.node_with_id(window.id(), id).map(|(node, _)| node);
             let bounds = |node: Option<NodeId>| cx.backend().probe(node?).bounds;
-            let row = node("columns");
+            let row = node(row_id);
             let end =
                 bounds(node(&end)).zip(bounds(row)).map(|(end, row)| end.origin.x + end.size.width - row.origin.x);
             if resized_row.update(cx, |t, _| t.extras.columns.resized(row, r.width, end)) == Some(true) {
