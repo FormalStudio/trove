@@ -14,7 +14,7 @@ use crate::archive::find_in_path;
 use crate::fsops::rename_noreplace;
 use crate::job::{At, Ctx, R, Stop, fail, io_message, name_of};
 use crate::names::{exists, free_name, keep_both, split_ext};
-use crate::sys::ModeExt;
+use crate::sys::{self, ModeExt};
 
 const JPEG_QUALITY: u8 = 90;
 const IMAGES: [&str; 8] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"];
@@ -101,6 +101,9 @@ pub(crate) fn convert(ctx: &mut Ctx, paths: &[PathBuf], to: Format) -> R<()> {
             still(source, &tmp, to)?;
         }
         ctx.check_cancel()?;
+        // Who can open the original can open the copy. The staging folder is private until here.
+        let mode = sys::mode(&fs::metadata(source).at(source)?) & 0o666;
+        sys::set_mode(&tmp, mode).at(&tmp)?;
         let name = format!("{}.{}", split_ext(&name, false).0, to.ext());
         let made = place(&tmp, dir, &name, free_name(dir, &name, false))?;
         ctx.made(made);
@@ -281,6 +284,32 @@ mod tests {
         assert_eq!(fs::read_to_string(&made).unwrap(), "converted");
     }
 
+    fn run(source: &Path, to: Format) -> Vec<PathBuf> {
+        let (events, _rx) = flume::unbounded();
+        let mut ctx = Ctx::new(
+            crate::JobId(1),
+            events,
+            flume::unbounded().1,
+            std::sync::Arc::default(),
+            std::sync::Arc::new(crate::TrashConfig::from_env()),
+        );
+        convert(&mut ctx, &[source.to_owned()], to).unwrap();
+        ctx.created
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_picture_stays_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a.png");
+        DynamicImage::new_rgb8(4, 4).save(&source).unwrap();
+        for mode in [0o600, 0o640] {
+            sys::set_mode(&source, mode).unwrap();
+            let made = run(&source, Format::Jpeg);
+            assert_eq!(sys::mode(&fs::metadata(&made[0]).unwrap()) & 0o777, mode);
+        }
+    }
+
     #[test]
     fn a_video_converts_where_ffmpeg_is_installed() {
         let Some(ffmpeg) = find_in_path("ffmpeg") else {
@@ -294,17 +323,9 @@ mod tests {
             .status()
             .unwrap();
         assert!(made.success());
-        let (events, _rx) = flume::unbounded();
-        let mut ctx = Ctx::new(
-            crate::JobId(1),
-            events,
-            flume::unbounded().1,
-            std::sync::Arc::default(),
-            std::sync::Arc::new(crate::TrashConfig::from_env()),
-        );
-        convert(&mut ctx, std::slice::from_ref(&source), Format::Mp4).unwrap();
-        assert_eq!(ctx.created, [dir.path().join("clip.mp4")]);
-        assert!(fs::metadata(&ctx.created[0]).unwrap().len() > 0);
+        let created = run(&source, Format::Mp4);
+        assert_eq!(created, [dir.path().join("clip.mp4")]);
+        assert!(fs::metadata(&created[0]).unwrap().len() > 0);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2, "no temporary file is left");
     }
 }
