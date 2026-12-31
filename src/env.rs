@@ -69,6 +69,8 @@ pub fn use_demo(root: &Path) -> bool {
         demo: true,
     };
     DEMO.set(Some(Box::leak(Box::new(env))));
+    // Tests copy and paste on this thread, several at once; a running app does it on a worker.
+    trove_ops::clipboard::use_backend(Box::new(trove_ops::clipboard::Unshared));
     true
 }
 

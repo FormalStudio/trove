@@ -2,6 +2,7 @@
 //! `x-special/gnome-copied-files`: on Linux through `wl-copy` (see `wayland.rs`), on macOS and
 //! Windows by backends that turn that payload into the system's own file list and back.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -19,6 +20,21 @@ pub trait Backend: Send + Sync {
     /// The types on offer; `None` when the system clipboard cannot be read at all.
     fn types(&self) -> Option<Vec<String>>;
     fn read(&self, mime: &str) -> Option<Vec<u8>>;
+}
+
+/// No system clipboard: what is copied stays in process.
+pub struct Unshared;
+
+impl Backend for Unshared {
+    fn offer(&self, _: &str, _: &[u8]) -> bool {
+        false
+    }
+    fn types(&self) -> Option<Vec<String>> {
+        None
+    }
+    fn read(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 pub struct Clipboard {
@@ -143,7 +159,19 @@ fn parse_uri_list(text: &str) -> Vec<PathBuf> {
     text.lines().filter(|l| !l.starts_with('#')).filter_map(file_uri_path).collect()
 }
 
+thread_local! {
+    static OWN: Cell<Option<&'static Clipboard>> = const { Cell::new(None) };
+}
+
+/// Gives the calling thread a clipboard of its own over `backend`, for tests.
+pub fn use_backend(backend: Box<dyn Backend>) {
+    OWN.set(Some(Box::leak(Box::new(Clipboard::new(backend)))));
+}
+
 fn global() -> &'static Clipboard {
+    if let Some(own) = OWN.get() {
+        return own;
+    }
     static GLOBAL: OnceLock<Clipboard> = OnceLock::new();
     GLOBAL.get_or_init(|| Clipboard::new(Box::new(system::System)))
 }
