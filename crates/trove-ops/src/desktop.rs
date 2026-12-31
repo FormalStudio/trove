@@ -2,12 +2,12 @@
 //! Association and Menu specifications.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
 
 const PATH_SET: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'_').remove(b'.').remove(b'~');
 
@@ -116,12 +116,12 @@ impl Env {
 }
 
 #[derive(Debug)]
-struct Entry {
-    info: AppInfo,
-    mime_types: Vec<String>,
-    no_display: bool,
-    hidden: bool,
-    try_exec: Option<String>,
+pub(crate) struct Entry {
+    pub(crate) info: AppInfo,
+    pub(crate) mime_types: Vec<String>,
+    pub(crate) no_display: bool,
+    pub(crate) hidden: bool,
+    pub(crate) try_exec: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -163,7 +163,7 @@ impl Registry {
                     continue;
                 }
                 let Some(text) = read_text(&path) else { continue };
-                if let Some(entry) = parse_desktop(&id, &path, &text) {
+                if let Some(entry) = parse_desktop(&id, &path, &text, "Application") {
                     by_id.insert(id, entries.len());
                     entries.push(entry);
                 }
@@ -270,6 +270,21 @@ impl Registry {
     }
 }
 
+impl Registry {
+    /// Every app a launcher would show, by name.
+    pub fn all_apps(&self) -> Vec<AppInfo> {
+        let mut all: Vec<AppInfo> = self
+            .by_id
+            .values()
+            .map(|&i| &self.entries[i])
+            .filter(|e| !e.no_display && !e.hidden && e.try_exec.as_deref().is_none_or(|t| self.env.has_tool(t)))
+            .map(|e| e.info.clone())
+            .collect();
+        all.sort_by_cached_key(|a| (a.name.to_lowercase(), a.id.clone()));
+        all
+    }
+}
+
 fn push_unique(v: &mut Vec<String>, id: &str) {
     if !v.iter().any(|x| x == id) {
         v.push(id.to_owned());
@@ -277,7 +292,7 @@ fn push_unique(v: &mut Vec<String>, id: &str) {
 }
 
 /// A regular file's text. Opening a FIFO waits for a writer that never comes.
-fn read_text(path: &Path) -> Option<String> {
+pub(crate) fn read_text(path: &Path) -> Option<String> {
     fs::metadata(path).ok()?.is_file().then(|| fs::read_to_string(path).ok())?
 }
 
@@ -354,7 +369,7 @@ fn unescape_value(v: &str) -> String {
     out
 }
 
-fn parse_desktop(id: &str, path: &Path, text: &str) -> Option<Entry> {
+pub(crate) fn parse_desktop(id: &str, path: &Path, text: &str, kind: &str) -> Option<Entry> {
     let mut inside = false;
     let (mut name, mut exec, mut icon, mut mime, mut try_exec) = (None, None, None, String::new(), None);
     let (mut no_display, mut hidden, mut terminal, mut kind_ok) = (false, false, false, true);
@@ -373,7 +388,7 @@ fn parse_desktop(id: &str, path: &Path, text: &str) -> Option<Entry> {
         let Some((k, v)) = line.split_once('=') else { continue };
         let v = v.trim();
         match k.trim() {
-            "Type" => kind_ok = v == "Application",
+            "Type" => kind_ok = v == kind,
             "Name" => name = Some(unescape_value(v)),
             "Exec" => exec = Some(unescape_value(v)),
             "Icon" => icon = Some(v.to_owned()).filter(|i| !i.is_empty()),
@@ -450,15 +465,15 @@ pub(crate) fn tokenize_exec(exec: &str) -> Result<Vec<String>, String> {
 }
 
 fn file_uri(p: &Path) -> String {
-    format!("file://{}", utf8_percent_encode(&String::from_utf8_lossy(p.as_os_str().as_encoded_bytes()), PATH_SET))
+    format!("file://{}", percent_encode(p.as_os_str().as_encoded_bytes(), PATH_SET))
 }
 
 /// A command to spawn. `env` carries the file-derived values that the Exec line's shell script
 /// reads through `$TROVE_ARG_n` references.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Launch {
-    pub argv: Vec<String>,
-    pub env: Vec<(String, String)>,
+    pub argv: Vec<OsString>,
+    pub env: Vec<(String, OsString)>,
     pub cwd: Option<PathBuf>,
 }
 
@@ -478,7 +493,7 @@ fn is_env_assignment(t: &str) -> bool {
 
 /// The script argument of `[env [-flags] [NAME=value]...] <shell> [-flags] -c <script>`: its index
 /// and whether the shell is fish.
-fn script_arg(tokens: &[String]) -> Option<(usize, bool)> {
+pub(crate) fn script_arg(tokens: &[String]) -> Option<(usize, bool)> {
     let mut i = 0;
     if tokens.first().map(|t| basename(t)) == Some("env") {
         i = 1;
@@ -528,20 +543,21 @@ enum Quoting {
 // and how, and fish, nested double quotes and `$(...)` have each lost that bet. The child's
 // environment carries the value, and the script only ever holds a reference to it.
 struct Script<'a> {
-    env: &'a mut Vec<(String, String)>,
+    text: String,
+    env: &'a mut Vec<(String, OsString)>,
     state: Quoting,
     escaped: bool,
     fish: bool,
 }
 
 impl<'a> Script<'a> {
-    fn new(env: &'a mut Vec<(String, String)>, fish: bool) -> Self {
-        Self { env, state: Quoting::Bare, escaped: false, fish }
+    fn new(env: &'a mut Vec<(String, OsString)>, fish: bool) -> Self {
+        Self { text: String::new(), env, state: Quoting::Bare, escaped: false, fish }
     }
 
     /// Tracks the quote the script text so far is in, so a reference can close and reopen it.
-    fn literal(&mut self, out: &mut String, c: char) {
-        out.push(c);
+    fn literal(&mut self, c: char) {
+        self.text.push(c);
         if self.escaped {
             self.escaped = false;
             return;
@@ -556,14 +572,14 @@ impl<'a> Script<'a> {
         }
     }
 
-    fn reference(&mut self, out: &mut String, value: String) {
+    fn reference(&mut self, value: OsString) {
         // A backslash right before the code would escape the reference's own first quote. Read it
         // as the shell would have read it before a file name: dropped when bare, literal in quotes.
         if std::mem::take(&mut self.escaped) {
             if self.state == Quoting::Bare {
-                out.pop();
+                self.text.pop();
             } else {
-                out.push('\\');
+                self.text.push('\\');
             }
         }
         let name = format!("TROVE_ARG_{}", self.env.len() + 1);
@@ -572,59 +588,60 @@ impl<'a> Script<'a> {
             Quoting::Single => "'",
             Quoting::Double => "\"",
         };
-        out.push_str(&format!("{quote}\"${name}\"{quote}"));
+        self.text.push_str(&format!("{quote}\"${name}\"{quote}"));
         self.env.push((name, value));
     }
 
-    fn values(&mut self, out: &mut String, values: Vec<String>) {
+    fn values(&mut self, values: Vec<OsString>) {
         for (n, v) in values.into_iter().filter(|v| !v.is_empty()).enumerate() {
             if n > 0 {
-                self.literal(out, ' ');
+                self.literal(' ');
             }
-            self.reference(out, v);
+            self.reference(v);
         }
     }
 }
 
-fn expand_inline(arg: &str, app: &AppInfo, batch: &[PathBuf], mut script: Option<Script<'_>>) -> String {
-    let mut out = String::with_capacity(arg.len());
+fn expand_inline(arg: &str, app: &AppInfo, batch: &[PathBuf], mut script: Option<Script<'_>>) -> OsString {
+    let mut out = OsString::with_capacity(arg.len());
     let mut chars = arg.chars();
     // In a script %F and %U take every file; elsewhere an inline code takes the first.
     let files = |all: bool| if all { batch } else { &batch[..batch.len().min(1)] };
     while let Some(c) = chars.next() {
-        if c != '%' {
-            match &mut script {
-                Some(s) => s.literal(&mut out, c),
-                None => out.push(c),
-            }
-            continue;
-        }
-        let values: Vec<String> = match chars.next() {
-            Some(k @ ('f' | 'F')) => {
-                files(k == 'F' && script.is_some()).iter().map(|f| f.to_string_lossy().into_owned()).collect()
-            }
-            Some(k @ ('u' | 'U')) => files(k == 'U' && script.is_some()).iter().map(|f| file_uri(f)).collect(),
-            Some('i') => vec![app.icon.clone().unwrap_or_default()],
-            Some('c') => vec![app.name.clone()],
-            Some('k') => {
-                vec![app.desktop_file.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()]
-            }
-            Some('%') => {
+        let code = if c == '%' { chars.next() } else { None };
+        let values: Vec<OsString> = match code {
+            _ if c != '%' || code == Some('%') => {
                 match &mut script {
-                    Some(s) => s.literal(&mut out, '%'),
-                    None => out.push('%'),
+                    Some(s) => s.literal(c),
+                    None => out.push(c.encode_utf8(&mut [0; 4])),
                 }
                 continue;
             }
+            Some(k @ ('f' | 'F')) => files(k == 'F' && script.is_some()).iter().map(|f| f.into()).collect(),
+            Some(k @ ('u' | 'U')) => files(k == 'U' && script.is_some()).iter().map(|f| file_uri(f).into()).collect(),
+            Some('i') => vec![app.icon.clone().unwrap_or_default().into()],
+            Some('c') => vec![app.name.clone().into()],
+            Some('k') => vec![app.desktop_file.clone().unwrap_or_default().into()],
             // %d %D %n %N %v %m are deprecated and expand to nothing.
             Some(_) | None => continue,
         };
         match &mut script {
-            Some(s) => s.values(&mut out, values),
+            Some(s) => s.values(values),
             None => out.extend(values),
         }
     }
-    out
+    script.map_or(out, |s| s.text.into())
+}
+
+/// Whether `token` holds one of the field codes in `codes`, past any `%%`.
+fn has_code(token: &str, codes: &str) -> bool {
+    let mut chars = token.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' && chars.next().is_some_and(|k| codes.contains(k)) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Expands field codes into the commands to run: `%F`/`%U` take every file in one command,
@@ -634,9 +651,10 @@ pub(crate) fn expand_exec(app: &AppInfo, files: &[PathBuf]) -> Result<Vec<Launch
     if tokens.is_empty() {
         return Err(format!("{} has an empty Exec line", app.name));
     }
-    let multi = tokens.iter().any(|t| t == "%F" || t == "%U");
-    let single = tokens.iter().any(|t| t.contains("%f") || t.contains("%u"));
     let script = script_arg(&tokens);
+    let multi =
+        tokens.iter().any(|t| t == "%F" || t == "%U") || script.is_some_and(|(at, _)| has_code(&tokens[at], "FU"));
+    let single = tokens.iter().any(|t| has_code(t, "fu"));
     let build = |batch: &[PathBuf]| -> Launch {
         let mut launch = Launch::default();
         for (at, t) in tokens.iter().enumerate() {
@@ -646,12 +664,12 @@ pub(crate) fn expand_exec(app: &AppInfo, files: &[PathBuf]) -> Result<Vec<Launch
                 continue;
             }
             match t.as_str() {
-                "%F" => launch.argv.extend(batch.iter().map(|f| f.to_string_lossy().into_owned())),
-                "%U" => launch.argv.extend(batch.iter().map(|f| file_uri(f))),
+                "%F" => launch.argv.extend(batch.iter().map(|f| f.into())),
+                "%U" => launch.argv.extend(batch.iter().map(|f| file_uri(f).into())),
                 "%i" => {
                     if let Some(icon) = &app.icon {
                         launch.argv.push("--icon".into());
-                        launch.argv.push(icon.clone());
+                        launch.argv.push(icon.into());
                     }
                 }
                 _ => {
@@ -695,7 +713,7 @@ fn base_name(program: &str) -> String {
 }
 
 /// Wraps `argv` so it runs inside a terminal emulator.
-pub(crate) fn in_terminal(env: &Env, argv: Vec<String>) -> Result<Vec<String>, String> {
+pub(crate) fn in_terminal(env: &Env, argv: Vec<OsString>) -> Result<Vec<OsString>, String> {
     let (term, mut lead) = terminal(env).map_err(|_| "No terminal emulator found to run this app in".to_owned())?;
     if lead.is_empty() {
         lead = match base_name(&term).as_str() {
@@ -705,8 +723,8 @@ pub(crate) fn in_terminal(env: &Env, argv: Vec<String>) -> Result<Vec<String>, S
             _ => vec!["-e".into()],
         };
     }
-    let mut out = vec![term];
-    out.extend(lead);
+    let mut out = vec![OsString::from(term)];
+    out.extend(lead.into_iter().map(OsString::from));
     out.extend(argv);
     Ok(out)
 }
@@ -715,17 +733,21 @@ pub(crate) fn in_terminal(env: &Env, argv: Vec<String>) -> Result<Vec<String>, S
 /// go to the home folder when started from a desktop app rather than a shell.
 pub(crate) fn terminal_in(env: &Env, dir: &Path) -> Result<Launch, String> {
     let (term, lead) = terminal(env)?;
-    let d = dir.to_string_lossy().into_owned();
-    let flag: Vec<String> = match base_name(&term).as_str() {
-        "foot" | "ghostty" | "gnome-terminal" => vec![format!("--working-directory={d}")],
+    let d = dir.as_os_str().to_owned();
+    let flag: Vec<OsString> = match base_name(&term).as_str() {
+        "foot" | "ghostty" | "gnome-terminal" => {
+            let mut flag = OsString::from("--working-directory=");
+            flag.push(d);
+            vec![flag]
+        }
         "alacritty" => vec!["--working-directory".into(), d],
         "kitty" => vec!["--directory".into(), d],
         "wezterm" => vec!["start".into(), "--cwd".into(), d],
         "konsole" => vec!["--workdir".into(), d],
         _ => Vec::new(),
     };
-    let mut argv = vec![term];
-    argv.extend(lead);
+    let mut argv = vec![OsString::from(term)];
+    argv.extend(lead.into_iter().map(OsString::from));
     argv.extend(flag);
     Ok(Launch { argv, cwd: Some(dir.to_path_buf()), ..Launch::default() })
 }
@@ -791,10 +813,10 @@ mod shell_tests {
             for name in NAMES {
                 let launches = expand_exec(&app(exec), &[PathBuf::from(name)]).unwrap();
                 let l = &launches[0];
-                let at = l.argv.iter().position(|a| a.starts_with("cat ")).unwrap();
+                let at = l.argv.iter().position(|a| a.to_string_lossy().starts_with("cat ")).unwrap();
                 assert_eq!(l.argv[at], r#"cat "$TROVE_ARG_1""#, "{exec}");
-                assert_eq!(l.env, [("TROVE_ARG_1".to_owned(), name.to_owned())], "{exec}");
-                assert_eq!(l.argv.last().unwrap(), &format!("--name={name}"), "plain args stay raw");
+                assert_eq!(l.env, [("TROVE_ARG_1".to_owned(), name.into())], "{exec}");
+                assert_eq!(l.argv.last().unwrap(), OsStr::new(&format!("--name={name}")), "plain args stay raw");
             }
         }
     }
@@ -823,7 +845,7 @@ mod shell_tests {
         for exec in ["sh script.sh %f", "env FOO=%f cat", "sh -- -c %f", "bash -o pipefail %f", "python3 -c %f"] {
             let l = expand_exec(&app(exec), &[PathBuf::from("/tmp/a'b")]).unwrap().remove(0);
             assert!(l.env.is_empty(), "{exec}");
-            assert!(l.argv.iter().any(|a| a.contains("a'b")), "{exec}");
+            assert!(l.argv.iter().any(|a| a.to_string_lossy().contains("a'b")), "{exec}");
         }
         let l = expand_exec(&app(r#"bash -o pipefail -c "cat %f""#), &[PathBuf::from("/x")]).unwrap().remove(0);
         assert_eq!(l.argv.last().unwrap(), r#"cat "$TROVE_ARG_1""#);
@@ -834,6 +856,35 @@ mod shell_tests {
         let l = expand_exec(&app("sh -c %F"), &[PathBuf::from("/a b"), PathBuf::from("/c")]).unwrap().remove(0);
         assert_eq!(l.argv, ["sh", "-c", r#""$TROVE_ARG_1" "$TROVE_ARG_2""#]);
         assert_eq!(l.env.len(), 2);
+    }
+
+    #[test]
+    fn a_script_takes_every_file_of_a_plural_code_inside_it() {
+        let files = [PathBuf::from("/a b"), PathBuf::from("/c")];
+        for (code, first) in [("%F", "/a b"), ("%U", "file:///a%20b")] {
+            let launches = expand_exec(&app(&format!(r#"sh -c "cat {code}""#)), &files).unwrap();
+            assert_eq!(launches.len(), 1, "{code}");
+            assert_eq!(launches[0].argv, ["sh", "-c", r#"cat "$TROVE_ARG_1" "$TROVE_ARG_2""#], "{code}");
+            assert_eq!(launches[0].env[0].1, first);
+            assert_eq!(launches[0].env.len(), 2, "{code}");
+        }
+        let l = expand_exec(&app(r#"sh -c "date +%%F""#), &files).unwrap().remove(0);
+        assert_eq!(l.argv, ["sh", "-c", "date +%F"]);
+        assert!(l.env.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_text_reaches_the_command_byte_for_byte() {
+        use std::os::unix::ffi::OsStrExt;
+        let name = OsStr::from_bytes(b"/tmp/a\xff");
+        let launch = |exec: &str| expand_exec(&app(exec), &[PathBuf::from(name)]).unwrap().remove(0);
+        for exec in ["cat %f", "cat %F"] {
+            assert_eq!(launch(exec).argv, [OsStr::new("cat"), name], "{exec}");
+        }
+        assert_eq!(launch("cat --in=%f").argv[1], OsStr::from_bytes(b"--in=/tmp/a\xff"));
+        assert_eq!(launch("cat %u").argv, ["cat", "file:///tmp/a%FF"]);
+        assert_eq!(launch(r#"sh -c "cat %f""#).env[0].1, name);
     }
 
     #[test]

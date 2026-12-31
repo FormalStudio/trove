@@ -23,6 +23,10 @@ pub(crate) fn identity(m: &Metadata, _: &Path) -> Option<(u64, u64)> {
     Some((m.dev(), m.ino()))
 }
 
+pub(crate) fn file_identity(f: &File) -> Option<(u64, u64)> {
+    f.metadata().ok().map(|m| (m.dev(), m.ino()))
+}
+
 pub(crate) fn same_file(a: &Metadata, _: &Path, b: &Metadata, _: &Path) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
 }

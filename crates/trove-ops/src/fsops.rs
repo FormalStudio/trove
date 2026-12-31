@@ -5,7 +5,9 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 use crate::Resolution;
-use crate::job::{At, Ctx, R, Stop, TrashInfoFile, fail, name_of};
+use crate::archive::{item_version, metadata_version};
+use crate::job::{At, Copied, Ctx, R, Stop, TrashInfoFile, fail, name_of};
+use crate::marks;
 use crate::names::{copy_name, exists, free_name, keep_both, link_name};
 use crate::sys::{self, ModeExt};
 use crate::trash;
@@ -96,7 +98,8 @@ pub(crate) fn transfer(ctx: &mut Ctx, mode: Mode, items: &[(PathBuf, PathBuf)]) 
         ctx.set_current(src);
         let name = name_of(src);
         let src_is_dir = is_real_dir(&meta(src)?);
-        let mut dest = dest_dir.join(&name);
+        // The raw name: two that are not UTF-8 can read the same once made into text.
+        let mut dest = dest_dir.join(src.file_name().unwrap_or(src.as_os_str()));
         let mut replace = false;
         if exists(&dest) {
             if same_file(src, &dest) {
@@ -123,25 +126,30 @@ pub(crate) fn transfer(ctx: &mut Ctx, mode: Mode, items: &[(PathBuf, PathBuf)]) 
             }
         }
         match mode {
-            Mode::Copy => copy_entry(ctx, src, &dest, replace)?,
+            Mode::Copy => {
+                copy_entry(ctx, src, &dest, replace)?;
+                ctx.made(dest);
+            }
             Mode::Move => {
-                let skipped = ctx.skipped;
+                let left = ctx.skipped + ctx.kept;
                 move_entry(ctx, src, &dest, replace)?;
                 trash::forget(ctx, src);
-                if ctx.skipped == skipped {
+                if ctx.skipped + ctx.kept == left {
                     ctx.pairs.push((src.clone(), dest.clone()));
                 }
+                ctx.created.push(dest);
             }
         }
-        ctx.created.push(dest);
     }
     ctx.progress(true);
     if mode == Mode::Move { left_in_place(ctx) } else { Ok(()) }
 }
 
-/// Fails a move that kept sources back because a copy across file systems skipped special files.
-fn left_in_place(ctx: &Ctx) -> R<()> {
+/// Fails a move across file systems that kept sources back: the copy skipped special files, or
+/// they or their copies changed after it.
+pub(crate) fn left_in_place(ctx: &Ctx) -> R<()> {
     match ctx.skipped {
+        0 if ctx.kept > 0 => Err(Stop::Changed("Copied, but kept the originals of what changed meanwhile".into())),
         0 => Ok(()),
         1 => fail("Copied, but kept the originals: they hold a pipe, socket or device that cannot be moved"),
         n => fail(format!(
@@ -164,7 +172,7 @@ pub(crate) fn move_exact(ctx: &mut Ctx, pairs: &[(PathBuf, PathBuf)], infos: &[T
         if let Some(parent) = to.parent() {
             ensure_dir(parent).at(parent)?;
         }
-        let skipped = ctx.skipped;
+        let left = ctx.skipped + ctx.kept;
         let info = trash::record(ctx, to, infos)?;
         if let Err(e) = move_entry(ctx, from, to, false) {
             if let Some(info) = info {
@@ -173,7 +181,7 @@ pub(crate) fn move_exact(ctx: &mut Ctx, pairs: &[(PathBuf, PathBuf)], infos: &[T
             return Err(e);
         }
         trash::forget(ctx, from);
-        if ctx.skipped == skipped {
+        if ctx.skipped + ctx.kept == left {
             ctx.pairs.push((from.clone(), to.clone()));
         }
         ctx.created.push(to.clone());
@@ -183,9 +191,9 @@ pub(crate) fn move_exact(ctx: &mut Ctx, pairs: &[(PathBuf, PathBuf)], infos: &[T
 }
 
 /// `rename(2)` when it works; across file systems a full copy, then the source goes only once
-/// every byte landed (and stays when the copy skipped a special file). With `replace`, an
-/// existing folder is merged into, and an existing file overwritten; without it an existing
-/// `dest` fails the move.
+/// every byte landed (and stays when the copy skipped a special file, or where it or its copy
+/// changed since). With `replace`, an existing folder is merged into, and an existing file
+/// overwritten; without it an existing `dest` fails the move.
 pub(crate) fn move_entry(ctx: &mut Ctx, src: &Path, dest: &Path, replace: bool) -> R<()> {
     ctx.check_cancel()?;
     let sm = meta(src)?;
@@ -193,9 +201,8 @@ pub(crate) fn move_entry(ctx: &mut Ctx, src: &Path, dest: &Path, replace: bool) 
         match (is_real_dir(&sm), is_real_dir(&dm)) {
             (true, true) => {
                 for entry in fs::read_dir(src).at(src)? {
-                    let child = entry.at(src)?.path();
-                    let child_dest = dest.join(name_of(&child));
-                    move_entry(ctx, &child, &child_dest, true)?;
+                    let entry = entry.at(src)?;
+                    move_entry(ctx, &entry.path(), &dest.join(entry.file_name()), true)?;
                 }
                 let _ = fs::remove_dir(src);
                 ctx.finish_item();
@@ -226,8 +233,11 @@ pub(crate) fn move_entry(ctx: &mut Ctx, src: &Path, dest: &Path, replace: bool) 
         }
         Err(e) if e.raw_os_error() == Some(sys::CROSS_DEVICE) => {
             let skipped = ctx.skipped;
-            copy_entry(ctx, src, dest, replace)?;
-            if ctx.skipped == skipped { remove_all(src).at(src) } else { Ok(()) }
+            ctx.copied = Some(Vec::new());
+            let done = copy_entry(ctx, src, dest, replace);
+            let copied = ctx.copied.take().unwrap_or_default();
+            done?;
+            if ctx.skipped == skipped { remove_copied(ctx, &copied) } else { Ok(()) }
         }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => fail(format!("\"{}\" already exists", name_of(dest))),
         Err(e) => Err(e).at(src),
@@ -235,7 +245,7 @@ pub(crate) fn move_entry(ctx: &mut Ctx, src: &Path, dest: &Path, replace: bool) 
 }
 
 /// `rename(2)` that fails with `AlreadyExists` rather than replace `to`. A file system without
-/// `RENAME_NOREPLACE` gets a check, then a plain rename.
+/// `RENAME_NOREPLACE` (`RENAME_EXCL` on macOS) gets a check, then a plain rename.
 pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
@@ -253,14 +263,57 @@ pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
             return Err(e);
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let a = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+        let b = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+        // SAFETY: both paths are NUL-terminated and live across the call.
+        if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) } == 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() != Some(libc::ENOTSUP) {
+            return Err(e);
+        }
+    }
     if exists(to) {
         return Err(io::Error::from(io::ErrorKind::AlreadyExists));
     }
     fs::rename(from, to)
 }
 
-pub(crate) fn remove_all(path: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(path)?.file_type().is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) }
+/// Removes the sources of a finished copy, leaving what was added or changed since it was read
+/// and what has lost its copy.
+fn remove_copied(ctx: &mut Ctx, copied: &[Copied]) -> R<()> {
+    for Copied { src: path, dest, src_version, dest_version } in copied {
+        let m = match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            m => m.at(path)?,
+        };
+        let landed = dest_version.as_ref().is_some_and(|v| {
+            item_version(dest)
+                .is_ok_and(|now| v.holds(&now) && (v.still(&now) || m.is_dir() || same_contents(path, dest)))
+        });
+        if !landed {
+            ctx.kept += 1;
+            continue;
+        }
+        let removed = match src_version {
+            Some(version) if metadata_version(path, &m)? != *version => {
+                ctx.kept += 1;
+                continue;
+            }
+            // On Windows a link to a folder goes the way a folder does.
+            Some(_) => fs::remove_file(path).or_else(|e| if m.is_symlink() { fs::remove_dir(path) } else { Err(e) }),
+            None => fs::remove_dir(path),
+        };
+        match removed {
+            Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => ctx.kept += 1,
+            r => r.at(path)?,
+        }
+    }
+    Ok(())
 }
 
 /// Copies one entry, recursing into folders. With `replace`, an existing folder is merged into
@@ -279,16 +332,18 @@ pub(crate) fn copy_entry(ctx: &mut Ctx, src: &Path, dest: &Path, replace: bool) 
             _ => {}
         }
     }
+    let mut written = None;
     if ft.is_dir() {
         let existing = replace && fs::symlink_metadata(dest).is_ok_and(|d| is_real_dir(&d));
         if !existing {
             fs::DirBuilder::new().unix_mode((sys::mode(&m) & 0o7777) | 0o700).create(dest).at(dest)?;
         }
         for entry in fs::read_dir(src).at(src)? {
-            let child = entry.at(src)?.path();
-            copy_entry(ctx, &child, &dest.join(name_of(&child)), replace)?;
+            let entry = entry.at(src)?;
+            copy_entry(ctx, &entry.path(), &dest.join(entry.file_name()), replace)?;
         }
         if !existing {
+            marks::keep(src, dest);
             sys::set_mode(dest, sys::mode(&m) & 0o7777).at(dest)?;
             apply_times(dest, &m);
         }
@@ -301,11 +356,19 @@ pub(crate) fn copy_entry(ctx: &mut Ctx, src: &Path, dest: &Path, replace: bool) 
         sys::copy_symlink(&ft, &target, dest).at(dest)?;
         ctx.finish_item();
     } else if ft.is_file() {
-        copy_file(ctx, src, dest, replace, &m)?;
+        written = copy_file(ctx, src, dest, replace, &m)?;
         ctx.finish_item();
     } else {
         ctx.skipped += 1;
         ctx.finish_item();
+        return Ok(());
+    }
+    if let Some(copied) = &mut ctx.copied {
+        let src_version = if ft.is_dir() { None } else { Some(metadata_version(src, &m)?) };
+        let dest_version = item_version(dest).ok().filter(|now| {
+            !ft.is_file() || written.is_some_and(|(id, size)| now.is_file(id, size)) || same_contents(src, dest)
+        });
+        copied.push(Copied { src: src.to_path_buf(), dest: dest.to_path_buf(), src_version, dest_version });
     }
     Ok(())
 }
@@ -342,7 +405,30 @@ fn part_path(dest: &Path) -> PathBuf {
     dest.with_file_name(format!(".{name}.trove-part"))
 }
 
-fn copy_file(ctx: &mut Ctx, src: &Path, dest: &Path, replace: bool, m: &Metadata) -> R<()> {
+/// Whether two files hold the same bytes: asked where the copy no longer has the id it was
+/// written under, as another file took its place or its drive gave it a new one.
+fn same_contents(a: &Path, b: &Path) -> bool {
+    let read = |f: &mut File, buf: &mut Vec<u8>| {
+        buf.clear();
+        f.take(CHUNK as u64).read_to_end(buf)
+    };
+    // A link to `a` reads the same and holds nothing of its own.
+    if !fs::symlink_metadata(b).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let (Ok(mut a), Ok(mut b)) = (File::open(a), File::open(b)) else { return false };
+    let (mut x, mut y) = (Vec::new(), Vec::new());
+    loop {
+        match (read(&mut a, &mut x), read(&mut b, &mut y)) {
+            (Ok(0), Ok(0)) => return true,
+            (Ok(_), Ok(_)) if x == y => {}
+            _ => return false,
+        }
+    }
+}
+
+/// Copies a file and returns the id and size of what was written, read from its open handle.
+fn copy_file(ctx: &mut Ctx, src: &Path, dest: &Path, replace: bool, m: &Metadata) -> R<Option<((u64, u64), u64)>> {
     let tmp = (replace && exists(dest)).then(|| part_path(dest));
     let target = tmp.as_deref().unwrap_or(dest);
     let mut input = File::open(src).at(src)?;
@@ -352,6 +438,8 @@ fn copy_file(ctx: &mut Ctx, src: &Path, dest: &Path, replace: bool, m: &Metadata
         Stop::Failed(msg) => Stop::Failed(format!("{}: {msg}", name_of(src))),
         other => other,
     })?;
+    // Before the mode: a read-only file takes no attributes.
+    marks::keep(src, target);
     sys::set_file_mode(&output, sys::mode(m) & 0o7777).at(target)?;
     let mut times = FileTimes::new();
     if let Ok(t) = m.accessed() {
@@ -361,12 +449,13 @@ fn copy_file(ctx: &mut Ctx, src: &Path, dest: &Path, replace: bool, m: &Metadata
         times = times.set_modified(t);
     }
     let _ = output.set_times(times);
+    let written = sys::file_identity(&output).zip(output.metadata().ok().map(|m| m.len()));
     drop(output);
     if let Some(tmp) = &tmp {
         fs::rename(tmp, dest).at(dest)?;
     }
     guard.armed = false;
-    Ok(())
+    Ok(written)
 }
 
 fn copy_data(ctx: &mut Ctx, input: &mut File, output: &mut File, len: u64) -> R<()> {
@@ -553,7 +642,24 @@ pub(crate) fn set_modes(ctx: &mut Ctx, modes: &[(PathBuf, u32)]) -> R<()> {
     Ok(())
 }
 
-pub(crate) fn create(ctx: &mut Ctx, parent: &Path, name: &str, folder: bool) -> R<()> {
+pub(crate) fn set_marks(ctx: &mut Ctx, edits: &[(PathBuf, marks::Edit)]) -> R<()> {
+    ctx.total_files = edits.len() as u64;
+    for (path, edit) in edits {
+        ctx.check_cancel()?;
+        ctx.set_current(path);
+        let before = marks::read(path);
+        let mut after = before.clone();
+        edit.apply(&mut after);
+        if before != after {
+            marks::write(path, edit).at(path)?;
+            ctx.marks.push((path.clone(), edit.inverse(before)));
+        }
+        ctx.finish_item();
+    }
+    Ok(())
+}
+
+pub(crate) fn create(ctx: &mut Ctx, parent: &Path, name: &str, folder: bool, data: &[u8]) -> R<()> {
     if name.is_empty() || name.contains(sys::bad_name_char) || name == "." || name == ".." {
         return fail(format!("\"{name}\" is not a valid name"));
     }
@@ -566,11 +672,15 @@ pub(crate) fn create(ctx: &mut Ctx, parent: &Path, name: &str, folder: bool) -> 
         let made = if folder {
             fs::DirBuilder::new().unix_mode(0o777).create(&path)
         } else {
-            OpenOptions::new().write(true).create_new(true).unix_mode(0o666).open(&path).map(drop)
+            OpenOptions::new().write(true).create_new(true).unix_mode(0o666).open(&path).and_then(|mut file| {
+                file.write_all(data).inspect_err(|_| {
+                    let _ = fs::remove_file(&path);
+                })
+            })
         };
         match made {
             Ok(()) => {
-                ctx.created.push(path);
+                ctx.made(path);
                 return Ok(());
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => candidate = keep_both(parent, &candidate, folder),
@@ -588,7 +698,7 @@ pub(crate) fn make_links(ctx: &mut Ctx, paths: &[PathBuf]) -> R<()> {
         let is_dir = is_real_dir(&meta(path)?);
         let link = dir.join(link_name(dir, &name.to_string_lossy(), is_dir));
         sys::symlink(path, &link).at(&link)?;
-        ctx.created.push(link);
+        ctx.made(link);
     }
     Ok(())
 }
@@ -602,7 +712,7 @@ pub(crate) fn from_template(ctx: &mut Ctx, template: &Path, parent: &Path) -> R<
     count(ctx, &[template.to_path_buf()])?;
     let dest = parent.join(free_name(parent, &name_of(template), is_dir));
     copy_entry(ctx, template, &dest, false)?;
-    ctx.created.push(dest);
+    ctx.made(dest);
     ctx.progress(true);
     Ok(())
 }
@@ -658,7 +768,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn copy_then_delete_is_the_cross_device_move() {
+    fn a_cross_device_move_copies_everything_then_deletes() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
         let d = tempfile::tempdir().unwrap();
         let src = d.path().join("tree");
@@ -674,8 +784,8 @@ mod tests {
 
         let dest = d.path().join("copy");
         let (mut c, _rx) = ctx();
-        copy_entry(&mut c, &src, &dest, false).unwrap();
-        remove_all(&src).unwrap();
+        c.force_exdev = true;
+        move_entry(&mut c, &src, &dest, false).unwrap();
 
         assert!(!src.exists());
         assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), "alpha");
@@ -685,6 +795,126 @@ mod tests {
         assert_eq!(fs::read_link(dest.join("link")).unwrap(), PathBuf::from("a.txt"));
         assert_eq!(fs::read_link(dest.join("dangling")).unwrap(), PathBuf::from("missing"));
         fs::set_permissions(dest.join("sub/deep"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn a_cross_device_move_leaves_what_changed_after_the_copy() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dest) = (d.path().join("src"), d.path().join("dest"));
+        fs::create_dir_all(src.join("sub")).unwrap();
+        for name in ["same.txt", "edited.txt", "sub/b.txt"] {
+            fs::write(src.join(name), "old").unwrap();
+        }
+        let (mut c, _rx) = ctx();
+        c.copied = Some(Vec::new());
+        copy_entry(&mut c, &src, &dest, false).unwrap();
+        fs::write(src.join("edited.txt"), "edited since").unwrap();
+        fs::write(src.join("added.txt"), "added since").unwrap();
+        let copied = c.copied.take().unwrap();
+        remove_copied(&mut c, &copied).unwrap();
+        let mut left: Vec<_> = fs::read_dir(&src).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["added.txt", "edited.txt"]);
+        assert_eq!(fs::read_to_string(src.join("added.txt")).unwrap(), "added since");
+        assert!(matches!(left_in_place(&c), Err(Stop::Changed(m)) if m.contains("changed")));
+    }
+
+    #[test]
+    fn a_file_put_in_place_of_the_copy_is_not_what_was_written() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dest) = (d.path().join("a.txt"), d.path().join("b.txt"));
+        fs::write(&src, "mine").unwrap();
+        let (mut c, _rx) = ctx();
+        let m = fs::metadata(&src).unwrap();
+        let (id, size) = copy_file(&mut c, &src, &dest, false, &m).unwrap().unwrap();
+        assert!(item_version(&dest).unwrap().is_file(id, size));
+        assert!(same_contents(&src, &dest));
+        // The same size and time as the copy, and other bytes.
+        let other = d.path().join("other");
+        fs::write(&other, "else").unwrap();
+        File::options().write(true).open(&other).unwrap().set_modified(m.modified().unwrap()).unwrap();
+        fs::rename(&other, &dest).unwrap();
+        assert!(!item_version(&dest).unwrap().is_file(id, size));
+        assert!(!same_contents(&src, &dest));
+        #[cfg(unix)]
+        {
+            fs::remove_file(&dest).unwrap();
+            std::os::unix::fs::symlink(&src, &dest).unwrap();
+            assert!(!same_contents(&src, &dest));
+        }
+    }
+
+    #[test]
+    fn a_cross_device_move_keeps_the_sources_whose_copies_are_gone() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dest) = (d.path().join("src"), d.path().join("dest"));
+        fs::create_dir(&src).unwrap();
+        for name in ["same.txt", "vanished.txt", "replaced.txt", "twin.txt"] {
+            fs::write(src.join(name), "old").unwrap();
+        }
+        let (mut c, _rx) = ctx();
+        c.copied = Some(Vec::new());
+        copy_entry(&mut c, &src, &dest, false).unwrap();
+        fs::remove_file(dest.join("vanished.txt")).unwrap();
+        fs::remove_file(dest.join("replaced.txt")).unwrap();
+        fs::write(dest.join("replaced.txt"), "someone else's").unwrap();
+        // The size and time of the copy, and other bytes.
+        let other = d.path().join("other");
+        fs::write(&other, "new").unwrap();
+        let time = fs::metadata(dest.join("twin.txt")).unwrap().modified().unwrap();
+        File::options().write(true).open(&other).unwrap().set_modified(time).unwrap();
+        fs::rename(&other, dest.join("twin.txt")).unwrap();
+        let copied = c.copied.take().unwrap();
+        remove_copied(&mut c, &copied).unwrap();
+        let mut left: Vec<_> = fs::read_dir(&src).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["replaced.txt", "twin.txt", "vanished.txt"]);
+        assert!(matches!(left_in_place(&c), Err(Stop::Changed(m)) if m.contains("changed")));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn names_that_are_not_text_stay_apart_in_a_transfer() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let names = [OsStr::from_bytes(b"a\xff"), OsStr::from_bytes(b"a\xfe")];
+        for (mode, merged) in [(Mode::Copy, false), (Mode::Copy, true), (Mode::Move, true)] {
+            let d = tempfile::tempdir().unwrap();
+            let (src, out) = (d.path().join("src"), d.path().join("out"));
+            fs::create_dir(&src).unwrap();
+            fs::create_dir_all(out.join("src")).unwrap();
+            for name in names {
+                fs::write(src.join(name), name.as_bytes()).unwrap();
+            }
+            let (mut c, _rx) = ctx();
+            c.sticky = Some(Resolution::Replace);
+            let items: Vec<_> = if merged {
+                vec![(src.clone(), out.clone())]
+            } else {
+                names.iter().map(|n| (src.join(n), out.join("src"))).collect()
+            };
+            transfer(&mut c, mode, &items).unwrap();
+            for name in names {
+                assert_eq!(fs::read(out.join("src").join(name)).unwrap(), name.as_bytes());
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_read_only_copy_keeps_its_tags() {
+        let d = tempfile::tempdir().unwrap();
+        let (src, dest) = (d.path().join("a.txt"), d.path().join("b.txt"));
+        fs::write(&src, "a").unwrap();
+        let tags = marks::Edit { tags: Some(vec!["work".into()]), rating: Some(6) };
+        if marks::write(&src, &tags).is_err() {
+            return eprintln!("no extended attributes in the temporary folder, so tags went untested");
+        }
+        sys::set_mode(&src, 0o444).unwrap();
+        let (mut c, _rx) = ctx();
+        copy_entry(&mut c, &src, &dest, false).unwrap();
+        assert_eq!(marks::read(&dest), marks::Marks { tags: vec!["work".into()], rating: 6 });
+        assert_eq!(sys::mode(&fs::metadata(&dest).unwrap()) & 0o777, 0o444);
     }
 
     #[test]

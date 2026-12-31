@@ -10,6 +10,7 @@ use std::time::SystemTime;
 
 use nd::prelude::*;
 use trove_fs::FileKind;
+use trove_ops::marks::{self, Edit, Marks};
 use trove_ops::props::Usage;
 use trove_ops::{JobId, Op, OpEvent};
 
@@ -40,6 +41,8 @@ pub struct Facts {
     pub modes: Vec<(PathBuf, u32)>,
     /// This process may change every item's permissions.
     pub editable: bool,
+    /// Each item's tags and rating, where the system keeps them.
+    pub marks: Vec<(PathBuf, Marks)>,
 }
 
 /// One value when every item gives the same, else `None`.
@@ -74,6 +77,7 @@ fn read_facts(paths: &[PathBuf]) -> Facts {
         group: shared(infos.iter().map(|i| i.group.clone())),
         modes,
         editable,
+        marks: if marks::TAGS { paths.iter().map(|p| (p.clone(), marks::read(p))).collect() } else { Vec::new() },
     }
 }
 
@@ -100,7 +104,9 @@ pub struct PropertiesSheet {
     facts: Option<Facts>,
     usage: Option<Usage>,
     stop: Arc<AtomicBool>,
-    /// A permission change on its way: the facts are read again once it ends.
+    /// The tags field as typed.
+    tags: String,
+    /// A permission or tag change on its way: the facts are read again once it ends.
     pending: Option<JobId>,
     _jobs: Subscription,
 }
@@ -114,7 +120,7 @@ pub fn open(cx: &mut App, parent: nd::core::WindowId, paths: Vec<PathBuf>) -> Wi
     let options = WindowOptions::main("main.properties")
         .title(title)
         .kind(WindowKind::Sheet { parent })
-        .size(size(px(480.), px(500.)));
+        .size(size(px(480.), px(580.)));
     let origin = Origin { window: parent, tab: None };
     cx.open_window(options, move |_, cx| cx.new(|cx| PropertiesSheet::new(paths, origin, cx)))
 }
@@ -154,7 +160,8 @@ impl PropertiesSheet {
                 cx.notify();
             },
         );
-        let mut sheet = Self { paths, origin, facts: None, usage: None, stop, pending: None, _jobs: watch };
+        let tags = String::new();
+        let mut sheet = Self { paths, origin, facts: None, usage: None, stop, tags, pending: None, _jobs: watch };
         sheet.read(cx);
         sheet
     }
@@ -165,6 +172,7 @@ impl PropertiesSheet {
             cx.weak_entity(),
             move || read_facts(&paths),
             |this: &mut Self, facts, cx| {
+                this.tags = shared(facts.marks.iter().map(|(_, m)| m.tags.join(", "))).unwrap_or_default();
                 this.facts = Some(facts);
                 cx.notify();
             },
@@ -189,6 +197,52 @@ impl PropertiesSheet {
         }
         facts.modes = modes.clone();
         self.pending = Some(ops::submit(cx, self.origin.clone(), Op::SetPermissions { modes }));
+        cx.notify();
+    }
+
+    /// The tags field's text, and whether the items carry different ones.
+    pub fn tags(&self) -> (&str, bool) {
+        let mixed = self.facts.as_ref().is_some_and(|f| shared(f.marks.iter().map(|(_, m)| m.tags.clone())).is_none());
+        (&self.tags, mixed)
+    }
+
+    /// The rating every item shares, 0 to 10.
+    pub fn rating(&self) -> u8 {
+        self.facts.as_ref().and_then(|f| shared(f.marks.iter().map(|(_, m)| m.rating))).unwrap_or(0)
+    }
+
+    pub fn type_tags(&mut self, text: String, cx: &mut Context<Self>) {
+        self.tags = text;
+        cx.notify();
+    }
+
+    /// Replaces every item's tags with the field's. An empty field over mixed tags was never
+    /// typed in, so it changes nothing.
+    pub fn apply_tags(&mut self, cx: &mut Context<Self>) {
+        let (text, mixed) = self.tags();
+        if mixed && text.is_empty() {
+            return;
+        }
+        let tags = marks::parse_tags(text);
+        self.mark(Edit { tags: Some(tags), rating: None }, cx);
+    }
+
+    /// Gives every item `stars` of five, or takes the rating away when they all have it.
+    pub fn rate(&mut self, stars: u8, cx: &mut Context<Self>) {
+        let rating = if self.rating() == stars * 2 { 0 } else { stars * 2 };
+        self.mark(Edit { tags: None, rating: Some(rating) }, cx);
+    }
+
+    fn mark(&mut self, edit: Edit, cx: &mut Context<Self>) {
+        let Some(facts) = self.facts.as_mut() else { return };
+        let mut marks = facts.marks.clone();
+        marks.iter_mut().for_each(|(_, m)| edit.apply(m));
+        if marks == facts.marks {
+            return;
+        }
+        facts.marks = marks;
+        let marks = self.paths.iter().map(|p| (p.clone(), edit.clone())).collect();
+        self.pending = Some(ops::submit(cx, self.origin.clone(), Op::SetMarks { marks }));
         cx.notify();
     }
 
@@ -285,7 +339,39 @@ impl Render for PropertiesSheet {
                         }),
                 );
             }
-            perms = perms.child(row(who, boxes));
+            perms = perms.child(row(who, boxes).items_center());
+        }
+        let mut marking = v_flex().id("properties-marks").gap(theme.spacing.sm);
+        if marks::TAGS && self.facts.is_some() {
+            let (tags, mixed) = self.tags();
+            let (typed, ended) = (cx.weak_entity(), cx.weak_entity());
+            let field = text_field("properties-tags")
+                .label("Tags")
+                .placeholder(if mixed { "Mixed" } else { "Separated by commas" })
+                .text(tags.to_owned())
+                .w_full()
+                .on_change(move |e: &TextChanged, _, cx| {
+                    let _ = typed.update(cx, |this, cx| this.type_tags(e.text.to_string(), cx));
+                })
+                .on_end_editing(move |_: &TextEditingEnded, _, cx| {
+                    let _ = ended.update(cx, |this, cx| this.apply_tags(cx));
+                });
+            marking = marking.child(row("Tags", div().child(field)).items_center());
+        }
+        if marks::RATINGS && self.facts.is_some() {
+            let rating = self.rating();
+            let stars = h_flex().gap(theme.spacing.xs).children((1..=5u8).map(|n| {
+                let me = cx.weak_entity();
+                let on = rating.div_ceil(2) >= n;
+                let star = if on { "starred-symbolic" } else { "non-starred-symbolic" };
+                icon_button(format!("properties-star-{n}"), Icon::symbolic(star, Icon::Star))
+                    .text_color(if on { theme.accent } else { theme.text.secondary })
+                    .tooltip(format!("{n} of 5 stars"))
+                    .on_click(move |_: &ClickEvent, _, cx| {
+                        let _ = me.update(cx, |this, cx| this.rate(n, cx));
+                    })
+            }));
+            marking = marking.child(row("Rating", div().child(stars)).items_center());
         }
         let note = (self.facts.is_some() && !editable).then(|| {
             text("Only the owner can change permissions.")
@@ -298,16 +384,19 @@ impl Render for PropertiesSheet {
                 v_flex()
                     .gap(theme.spacing.md)
                     .child(facts)
+                    .child(marking)
                     .child(separator())
                     .child(text("Permissions").font_weight(FontWeight::SEMIBOLD))
                     .child(perms)
                     .children(note),
             )
-            .footer(
-                button("properties-done", "Done")
-                    .primary()
-                    .on_click(|_: &ClickEvent, window, cx| cx.close_window(window.id())),
-            );
+            .footer(button("properties-done", "Done").primary().on_click({
+                let me = cx.weak_entity();
+                move |_: &ClickEvent, window, cx| {
+                    let _ = me.update(cx, |this, cx| this.apply_tags(cx));
+                    cx.close_window(window.id());
+                }
+            }));
         div()
             .id("properties-sheet")
             .size_full()

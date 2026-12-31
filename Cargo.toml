@@ -77,7 +77,7 @@ nd-backend-gpui = { git = "https://github.com/FormalStudio/NativeDesktop", rev =
 [dev-dependencies]
 nd = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "a00426563321393bfb3b94b345bc4ed3b2120525", features = ["test", "audit"] }
 nd-test = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "a00426563321393bfb3b94b345bc4ed3b2120525" }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 ndshell = { git = "https://github.com/FormalStudio/NativeDesktop", rev = "a00426563321393bfb3b94b345bc4ed3b2120525" }

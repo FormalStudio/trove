@@ -1,5 +1,6 @@
 #[cfg(not(any(target_os = "macos", windows)))]
 use std::cell::RefCell;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -129,7 +130,7 @@ fn exec_value_escapes_are_undone_before_quoting() {
 fn terminal_apps_are_wrapped() {
     let f = Fixture::new();
     let mut env = f.env();
-    let cmd = || vec!["htop".to_owned()];
+    let cmd = || vec![OsString::from("htop")];
     assert!(in_terminal(&env, cmd()).is_err());
     f.tool("xterm");
     assert_eq!(in_terminal(&env, cmd()).unwrap(), ["xterm", "-e", "htop"]);
@@ -314,12 +315,12 @@ fn set_default_writes_the_user_file_and_wins() {
     assert_eq!(Registry::load(env).default_app("text/plain").unwrap().id, "b.desktop");
 }
 
-fn expand_exec(app: &AppInfo, files: &[PathBuf]) -> Result<Vec<Vec<String>>, String> {
+fn expand_exec(app: &AppInfo, files: &[PathBuf]) -> Result<Vec<Vec<OsString>>, String> {
     Ok(expand_launches(app, files)?.into_iter().map(|l| l.argv).collect())
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn record(log: &RefCell<Vec<Vec<String>>>) -> impl Fn(&Launch) -> Result<(), String> + '_ {
+fn record(log: &RefCell<Vec<Vec<OsString>>>) -> impl Fn(&Launch) -> Result<(), String> + '_ {
     move |launch| {
         log.borrow_mut().push(launch.argv.clone());
         Ok(())
@@ -342,23 +343,20 @@ fn open_groups_files_by_app_and_falls_back_to_xdg_open() {
     let log = RefCell::new(Vec::new());
     let err = open_in(&reg, &[a.clone(), p.clone(), b.clone(), q.clone(), odd.clone()], &record(&log)).unwrap_err();
     assert!(err.contains("neither xdg-open nor gio"), "{err}");
-    let s = |p: &Path| p.to_string_lossy().into_owned();
-    assert_eq!(
-        *log.borrow(),
-        [vec!["ed".to_owned(), s(&a), s(&b)], vec!["img".to_owned(), s(&p)], vec!["img".to_owned(), s(&q)]]
-    );
+    let s = |p: &Path| p.as_os_str().to_owned();
+    assert_eq!(*log.borrow(), [vec!["ed".into(), s(&a), s(&b)], vec!["img".into(), s(&p)], vec!["img".into(), s(&q)]]);
 
     f.tool("gio");
     log.borrow_mut().clear();
     let reg = Registry::load(f.env());
     open_in(&reg, std::slice::from_ref(&odd), &record(&log)).unwrap();
-    assert_eq!(*log.borrow(), [vec!["gio".to_owned(), "open".to_owned(), s(&odd)]]);
+    assert_eq!(*log.borrow(), [vec!["gio".into(), "open".into(), s(&odd)]]);
 
     f.tool("xdg-open");
     log.borrow_mut().clear();
     let reg = Registry::load(f.env());
     open_in(&reg, std::slice::from_ref(&odd), &record(&log)).unwrap();
-    assert_eq!(*log.borrow(), [vec!["xdg-open".to_owned(), s(&odd)]]);
+    assert_eq!(*log.borrow(), [vec!["xdg-open".into(), s(&odd)]]);
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]

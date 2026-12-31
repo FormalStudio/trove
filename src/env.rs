@@ -17,6 +17,8 @@ pub struct Env {
     pub bookmarks: Vec<Place>,
     /// The templates folder; `None` when the user turned it off.
     pub templates: Option<PathBuf>,
+    /// Where custom menu actions are declared.
+    pub actions: Vec<PathBuf>,
     /// Recent's paths, fixed for the demo; `None` reads the system's list when asked.
     pub recent: Option<Vec<PathBuf>>,
     /// The demo's mounts and what each has free, inside the fixture; `None` reads the system's.
@@ -64,6 +66,7 @@ pub fn use_demo(root: &Path) -> bool {
             Place { label: "Holiday".into(), path: at("Pictures/Holiday"), icon: PlaceIcon::Folder },
         ],
         templates: Some(at("Templates")),
+        actions: vec![at(".local/share/trove/actions")],
         recent: Some(crate::demo::RECENT.iter().map(|p| at(p)).collect()),
         volumes: Some(crate::demo::volumes(root)),
         demo: true,
@@ -81,6 +84,7 @@ fn system() -> Env {
         places: trove_fs::user_dirs(),
         bookmarks: trove_fs::bookmarks(),
         templates: trove_fs::templates_dir(),
+        actions: trove_ops::custom::dirs(),
         recent: None,
         volumes: None,
         demo: false,

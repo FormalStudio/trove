@@ -890,3 +890,177 @@ fn a_drop_in_the_other_pane_uses_that_folder_and_the_held_modifier() {
     assert!(h.work().join("a.txt").exists());
     assert!(h.work().join("dest/a.txt").exists());
 }
+
+#[test]
+fn copy_to_and_move_to_go_to_the_folder_that_was_picked() {
+    let mut h = Harness::new(&["note.txt", "out/"]);
+    let out = h.work().join("out");
+    h.select(&["note.txt"]);
+    h.act(CopyTo);
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 0, "a cancelled picker does nothing");
+    *h.platform.destination.borrow_mut() = Some(out.clone());
+    h.act(CopyTo);
+    assert_eq!(fs::read_to_string(out.join("note.txt")).unwrap(), "note.txt");
+    assert_eq!(h.on_disk(), ["note.txt", "out"]);
+    fs::remove_file(out.join("note.txt")).unwrap();
+    *h.platform.destination.borrow_mut() = Some(out.clone());
+    h.menu_on(&trove::row_id("note.txt"));
+    let action = h.menu_action("Move to\u{2026}");
+    h.cx.dispatch_action(h.window.id(), &*action);
+    h.settle();
+    assert_eq!(h.on_disk(), ["out"]);
+    assert!(out.join("note.txt").exists());
+    let asked: Vec<_> = h.platform.pickers.borrow().iter().map(|p| p.title.clone().unwrap().to_string()).collect();
+    assert_eq!(asked, ["Copy to", "Copy to", "Move to"]);
+}
+
+struct Pasteboard(&'static str, &'static [u8]);
+
+impl trove_ops::clipboard::Backend for Pasteboard {
+    fn offer(&self, _: &str, _: &[u8]) -> bool {
+        false
+    }
+    fn types(&self) -> Option<Vec<String>> {
+        Some(vec![self.0.to_owned()])
+    }
+    fn read(&self, _: &str) -> Option<Vec<u8>> {
+        Some(self.1.to_vec())
+    }
+}
+
+#[test]
+fn pasting_text_or_an_image_makes_a_file_and_undo_removes_it() {
+    let mut h = Harness::new(&["a.txt"]);
+    trove_ops::clipboard::use_backend(Box::new(Pasteboard("text/plain", b"hello")));
+    h.act(Paste);
+    assert_eq!(fs::read(h.work().join("Pasted text.txt")).unwrap(), b"hello");
+    assert_eq!(h.selected(), ["Pasted text.txt"]);
+    assert!(h.renaming().is_some(), "a pasted file is named like a new one");
+    h.cancel_rename();
+    h.act(Paste);
+    assert_eq!(h.on_disk(), ["Pasted text 2.txt", "Pasted text.txt", "a.txt"]);
+    h.cancel_rename();
+    h.act(Undo);
+    assert_eq!(h.on_disk(), ["Pasted text.txt", "a.txt"]);
+    trove_ops::clipboard::use_backend(Box::new(Pasteboard("image/png", b"png")));
+    h.act(Paste);
+    assert_eq!(fs::read(h.work().join("Pasted image.png")).unwrap(), b"png");
+}
+
+#[test]
+fn a_job_behind_another_waits_in_the_status_bar_and_can_be_removed() {
+    let mut h = Harness::new(&["a.txt", "b.txt", "into/"]);
+    let into = h.work().join("into");
+    fs::write(into.join("a.txt"), "taken").unwrap();
+    let origin = trove::ops::Origin { window: h.window.id(), tab: None };
+    let jobs = h.root().update(&mut h.cx, |_, cx| trove::ops::jobs(cx));
+    let copy = |h: &mut Harness, name: &str| {
+        let op = trove_ops::Op::Copy { sources: vec![h.work().join(name)], dest_dir: into.clone() };
+        let job = h.root().update(&mut h.cx, |_, cx| trove::ops::submit(cx, origin.clone(), op));
+        h.settle();
+        job
+    };
+    copy(&mut h, "a.txt");
+    let ask = jobs.read(&h.cx).asking().cloned().expect("the first copy waits for an answer");
+    let second = copy(&mut h, "b.txt");
+    let row = jobs.read(&h.cx).rows().iter().find(|r| r.id == second).cloned().expect("a row for the waiting copy");
+    assert!(row.waiting);
+    let remove = h.node(&format!("job-cancel-{}", second.0));
+    h.cx.emit(remove, ClickEvent);
+    assert!(jobs.read(&h.cx).rows().iter().all(|r| r.id != second));
+    h.root().update(&mut h.cx, |_, cx| trove::ops::cancel(cx, ask.job));
+    h.settle();
+    assert!(!into.join("b.txt").exists(), "the removed copy never ran");
+    assert!(jobs.read(&h.cx).rows().is_empty() && jobs.read(&h.cx).is_idle());
+}
+
+#[test]
+fn a_job_that_started_unannounced_keeps_its_row_when_it_is_cancelled() {
+    let mut h = Harness::new(&["a.txt", "b.txt", "c.txt", "into/"]);
+    let into = h.work().join("into");
+    for taken in ["a.txt", "c.txt"] {
+        fs::write(into.join(taken), "taken").unwrap();
+    }
+    let origin = trove::ops::Origin { window: h.window.id(), tab: None };
+    let jobs = h.root().update(&mut h.cx, |_, cx| trove::ops::jobs(cx));
+    let copy = |h: &mut Harness, names: &[&str]| {
+        let sources = names.iter().map(|n| h.work().join(n)).collect();
+        let op = trove_ops::Op::Copy { sources, dest_dir: into.clone() };
+        h.root().update(&mut h.cx, |_, cx| trove::ops::submit(cx, origin.clone(), op))
+    };
+    let first = copy(&mut h, &["a.txt"]);
+    h.settle();
+    let second = copy(&mut h, &["b.txt", "c.txt"]);
+    h.settle();
+    h.root().update(&mut h.cx, |_, cx| trove::ops::cancel(cx, first));
+    // The second one now runs, and nothing has applied its events yet.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !into.join("b.txt").exists() {
+        assert!(std::time::Instant::now() < deadline, "the second copy never started");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    h.root().update(&mut h.cx, |_, cx| trove::ops::cancel(cx, second));
+    assert!(jobs.read(&h.cx).rows().iter().any(|r| r.id == second), "it is running, so it shows");
+    h.settle();
+    assert!(jobs.read(&h.cx).rows().is_empty() && jobs.read(&h.cx).is_idle());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_custom_action_shows_on_the_files_it_covers_and_runs_on_them() {
+    let mut h = Harness::new(&["notes.txt", "photo.png"]);
+    let actions = h.home.join(".local/share/trove/actions");
+    fs::create_dir_all(&actions).unwrap();
+    let entry = "[Desktop Entry]\nType=Action\nName=Keep a copy\nExec=cp %f %f.kept\nMimeType=text/plain;\n";
+    fs::write(actions.join("keep.desktop"), entry).unwrap();
+    let menu_on = |h: &mut Harness, file: &str| {
+        let node = h.node(&trove::row_id(file));
+        h.cx.emit(node, ContextMenuRequested { node, x: 4., y: 4. });
+        h.settle();
+        h.platform.menus.borrow_mut().pop().expect("a file menu")
+    };
+    assert!(menu_on(&mut h, "notes.txt").iter().any(|l| l == "Keep a copy"));
+    let (_, _, menu) = h.platform.last.borrow_mut().take().unwrap();
+    let action = menu.items.iter().find_map(|item| match item {
+        MenuItem::Action { label, action, .. } if label.as_ref() == "Keep a copy" => Some(action.boxed_clone()),
+        _ => None,
+    });
+    assert!(!menu_on(&mut h, "photo.png").iter().any(|l| l == "Keep a copy"));
+    let id = h.window.id();
+    h.cx.dispatch_action(id, &*action.unwrap());
+    h.settle();
+    let kept = h.work().join("notes.txt.kept");
+    h.eventually("the action ran", |_| kept.exists());
+}
+
+#[test]
+fn images_convert_beside_themselves_and_undo_takes_the_copies_away() {
+    let mut h = Harness::new(&["notes.txt"]);
+    let png = h.work().join("photo.png");
+    image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 20, 30, 0])).save(&png).unwrap();
+    h.eventually("the new file is listed", |h| h.names().iter().any(|n| n == "photo.png"));
+    h.select(&["photo.png"]);
+    let node = h.node(&trove::row_id("photo.png"));
+    h.cx.emit(node, ContextMenuRequested { node, x: 4., y: 4. });
+    h.settle();
+    let menu = h.platform.menus.borrow_mut().pop().expect("a file menu");
+    assert!(menu.iter().any(|l| l == "Convert to >"), "{menu:?}");
+    let (_, _, menu) = h.platform.last.borrow_mut().take().unwrap();
+    let jpeg = menu.items.iter().find_map(|item| match item {
+        MenuItem::Submenu(sub) => sub.items.iter().find_map(|item| match item {
+            MenuItem::Action { label, action, .. } if label.as_ref() == "JPEG" => Some(action.boxed_clone()),
+            _ => None,
+        }),
+        _ => None,
+    });
+    let id = h.window.id();
+    h.cx.dispatch_action(id, &*jpeg.expect("a JPEG item under Convert to"));
+    h.settle();
+    let jpg = h.work().join("photo.jpg");
+    h.eventually("the copy is written", |_| jpg.exists());
+    let pixel = image::open(&jpg).unwrap().to_rgb8().get_pixel(0, 0).0;
+    assert!(pixel.iter().all(|&c| c > 250), "a see-through pixel turns white, not {pixel:?}");
+    assert!(png.exists());
+    h.act(Undo);
+    h.eventually("undo trashes the copy", |_| !jpg.exists());
+}

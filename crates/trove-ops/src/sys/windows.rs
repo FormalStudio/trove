@@ -25,6 +25,10 @@ pub(crate) fn bad_name_char(c: char) -> bool {
 fn info(m: &Metadata, path: &Path) -> Option<BY_HANDLE_FILE_INFORMATION> {
     let link = if m.file_type().is_symlink() { FILE_FLAG_OPEN_REPARSE_POINT } else { 0 };
     let f = OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | link).open(path).ok()?;
+    file_info(&f)
+}
+
+fn file_info(f: &File) -> Option<BY_HANDLE_FILE_INFORMATION> {
     // SAFETY: info is plain data and the handle is open for the call.
     unsafe {
         let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
@@ -37,8 +41,15 @@ pub(crate) fn dev(m: &Metadata, path: &Path) -> Option<u64> {
 }
 
 pub(crate) fn identity(m: &Metadata, path: &Path) -> Option<(u64, u64)> {
-    let i = info(m, path)?;
-    Some((u64::from(i.dwVolumeSerialNumber), (u64::from(i.nFileIndexHigh) << 32) | u64::from(i.nFileIndexLow)))
+    info(m, path).map(|i| id_of(&i))
+}
+
+pub(crate) fn file_identity(f: &File) -> Option<(u64, u64)> {
+    file_info(f).map(|i| id_of(&i))
+}
+
+fn id_of(i: &BY_HANDLE_FILE_INFORMATION) -> (u64, u64) {
+    (u64::from(i.dwVolumeSerialNumber), (u64::from(i.nFileIndexHigh) << 32) | u64::from(i.nFileIndexLow))
 }
 
 pub(crate) fn same_file(a: &Metadata, a_path: &Path, b: &Metadata, b_path: &Path) -> bool {

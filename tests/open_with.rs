@@ -101,9 +101,10 @@ fn the_first_menu_on_a_file_lists_its_apps() {
     settle(&mut cx);
 
     let write = "Write [org.example.Write]";
-    let apps = vec!["# Default app", write, "# Recommended apps", "Edit []"];
-    let no_default = vec!["# Recommended apps", "Edit []", write];
-    let none = vec!["(No apps for this type)"];
+    let other = "Other Application\u{2026}";
+    let apps = vec!["# Default app", write, "# Recommended apps", "Edit []", other];
+    let no_default = vec!["# Recommended apps", "Edit []", write, other];
+    let none = vec!["(No apps for this type)", other];
     for (file, want) in [("notes.txt", apps), ("page.html", no_default), ("thing.zzz", none)] {
         let node = by_test_id(&mut cx, window.id(), &trove::row_id(file)).expect(file).id;
         cx.emit(node, ContextMenuRequested { node, x: 4., y: 4. });

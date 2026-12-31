@@ -52,7 +52,7 @@ pub(crate) fn compress(ctx: &mut Ctx, paths: &[PathBuf], dest: &Path) -> R<()> {
     zip.finish().map_err(zip_err)?.flush().at(&tmp)?;
     fs::rename(&tmp, &final_path).at(&final_path)?;
     guard.1 = false;
-    ctx.created.push(final_path);
+    ctx.made(final_path);
     ctx.progress(true);
     Ok(())
 }
@@ -133,12 +133,34 @@ pub(crate) fn find_in_path(tool: &str) -> Option<PathBuf> {
     std::env::split_paths(&path).map(|d| d.join(&*file)).find(|p| p.is_file())
 }
 
-/// File identity and version before and after the (possibly long) extraction.
+/// What was at a path: which item, and how its contents stood.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Version {
     id: (u64, u64),
+    /// Tells a new file from the deleted one whose id it got.
+    born: Option<std::time::SystemTime>,
+    folder: bool,
     size: u64,
     modified: std::time::SystemTime,
+}
+
+impl Version {
+    /// Whether `now` is still this item. A folder's own times change with every entry added or
+    /// taken out, so for one only the identity counts.
+    pub fn still(&self, now: &Self) -> bool {
+        self == now || (self.folder && now.folder && self.id == now.id && self.born == now.born)
+    }
+
+    /// Whether `now` can still be what a copy left here. Another id does not rule it out: FAT and
+    /// exFAT drives give a file a new one once it falls out of the cache.
+    pub fn holds(&self, now: &Self) -> bool {
+        self.folder == now.folder && (self.folder || (self.size == now.size && self.modified == now.modified))
+    }
+
+    /// Whether this is a file of `size` bytes with that id.
+    pub fn is_file(&self, id: (u64, u64), size: u64) -> bool {
+        !self.folder && self.id == id && self.size == size
+    }
 }
 
 fn version(path: &Path) -> R<Version> {
@@ -153,9 +175,11 @@ pub(crate) fn item_version(path: &Path) -> R<Version> {
     metadata_version(path, &fs::symlink_metadata(path).at(path)?)
 }
 
-fn metadata_version(path: &Path, m: &fs::Metadata) -> R<Version> {
-    let Some(id) = sys::identity(m, path) else { return fail("Cannot identify the archive") };
-    Ok(Version { id, size: m.len(), modified: m.modified().at(path)? })
+pub(crate) fn metadata_version(path: &Path, m: &fs::Metadata) -> R<Version> {
+    let Some(id) = sys::identity(m, path) else {
+        return fail(format!("Cannot identify \"{}\"", name_of(path)));
+    };
+    Ok(Version { id, born: m.created().ok(), folder: m.is_dir(), size: m.len(), modified: m.modified().at(path)? })
 }
 
 pub(crate) fn extract_and_trash(ctx: &mut Ctx, archive: &Path) -> R<()> {
@@ -354,7 +378,7 @@ fn place_extracted(ctx: &mut Ctx, staging: &Path, dest_dir: &Path, stem: &str) -
     let dest = dest_dir.join(free_name(dest_dir, &name, is_dir));
     ctx.check_cancel()?;
     fs::rename(&from, &dest).at(&dest)?;
-    ctx.created.push(dest);
+    ctx.made(dest);
     Ok(())
 }
 

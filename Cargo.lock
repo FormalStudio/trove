@@ -8699,6 +8699,7 @@ name = "trove-ops"
 version = "0.1.0"
 dependencies = [
  "flume 0.11.1",
+ "image",
  "infer",
  "jiff",
  "libc",

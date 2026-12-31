@@ -3,11 +3,14 @@
 mod archive;
 pub mod batch;
 pub mod clipboard;
+pub mod convert;
+pub mod custom;
 // The registry loads everywhere; Exec expansion and terminals serve only the Linux launcher.
 #[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
 mod desktop;
 mod fsops;
 mod job;
+pub mod marks;
 mod names;
 pub mod open_with;
 pub mod props;
@@ -18,8 +21,10 @@ pub mod trash;
 use std::path::PathBuf;
 
 pub use clipboard::{copy_files, paste_files};
-pub use open_with::{AppInfo, Apps, apps_for, mime_of, open, open_terminal, open_with, set_default};
-pub use queue::{Config, Ops};
+pub use open_with::{
+    AppInfo, Apps, all_apps, apps_for, mime_of, open, open_terminal, open_with, run_action, set_default,
+};
+pub use queue::{Config, Ops, op_title};
 pub use trash::TrashConfig;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -54,6 +59,12 @@ pub enum Op {
     NewFile {
         parent: PathBuf,
         name: String,
+    },
+    /// A new file holding `data`, under `name` or the first free " 2", " 3", ... of it.
+    NewFileWith {
+        parent: PathBuf,
+        name: String,
+        data: std::sync::Arc<[u8]>,
     },
     /// Copies `template` into `parent` under its own name, or the first free " 2", " 3", ... of it.
     NewFromTemplate {
@@ -91,6 +102,15 @@ pub enum Op {
     /// A link is followed, as chmod(1) does.
     SetPermissions {
         modes: Vec<(PathBuf, u32)>,
+    },
+    /// Each path not of the format yet, converted to it beside itself.
+    Convert {
+        paths: Vec<PathBuf>,
+        to: convert::Format,
+    },
+    /// Each path's tags or rating changed by the edit beside it.
+    SetMarks {
+        marks: Vec<(PathBuf, marks::Edit)>,
     },
     /// Renames in one job, undone together. A name that is taken fails the job where it is.
     RenameMany {

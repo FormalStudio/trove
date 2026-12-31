@@ -36,13 +36,13 @@ What has been asked for and whether it shipped. Tick an item when it is on main 
 
 ## C. Commands on files
 
-- [ ] Copy To and Move To
-- [ ] Paste clipboard text or an image as a new file
-- [ ] Tags and ratings
-- [ ] Other Application in Open With
-- [ ] A job queue that shows waiting jobs and removes them
-- [ ] Custom menu actions
-- [ ] Convert images and video
+- [x] Copy To and Move To
+- [x] Paste clipboard text or an image as a new file
+- [x] Tags and ratings
+- [x] Other Application in Open With
+- [x] A job queue that shows waiting jobs and removes them
+- [x] Custom menu actions
+- [x] Convert images and video
 - [x] Send with LocalSend and Taildrop
 - [x] Send with AirDrop and Quick Share, through PolyDrop's D-Bus service. The sheet and its rules are in
   Dwerg's `docs/design/nearby-sharing.md`. LocalSend and Taildrop go in the same sheet

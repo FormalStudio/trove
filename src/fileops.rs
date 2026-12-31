@@ -46,6 +46,9 @@ pub fn register(root: Scaffold, cx: &mut Context<Root>, split: bool) -> Scaffold
     let root = on_selection::<CopyPath>(root, cx);
     let root = on_selection::<CopyDropboxLink>(root, cx);
     let root = on_selection::<SendNearby>(root, cx);
+    let root = on_selection::<CopyTo>(root, cx);
+    let root = on_selection::<OtherApp>(root, cx);
+    let root = on_selection::<MoveTo>(root, cx);
     let root = on_selection::<AddBookmark>(root, cx);
     let root = on_selection::<DiskUsage>(root, cx);
     let root = on_selection::<Properties>(root, cx);
@@ -251,6 +254,13 @@ fn run_on_paths(
         if !in_trash && let [archive] = paths.as_slice() {
             extract(action, archive, origin, cx);
         }
+    } else if action.is::<OtherApp>() {
+        r.pause_previews(cx);
+        crate::app_chooser::open(cx, r.window_id(), paths);
+    } else if let Some(RunAction(custom)) = action.downcast_ref() {
+        if !in_trash {
+            run_custom(cx, r.window_id(), custom.clone(), paths);
+        }
     } else if let Some(OpenWith(id)) = action.downcast_ref() {
         open_with(r, id, paths, cx);
     } else if let Some(SetDefaultApp(id)) = action.downcast_ref() {
@@ -263,6 +273,10 @@ fn run_on_paths(
         ops::copy_to_clipboard(cx, paths, true);
     } else if action.is::<Trash>() {
         trash(paths, origin, cx);
+    } else if let Some(&ConvertTo(to)) = action.downcast_ref() {
+        ops::submit(cx, origin, Op::Convert { paths, to });
+    } else if action.is::<CopyTo>() || action.is::<MoveTo>() {
+        send_to(paths, action.is::<MoveTo>(), origin, cx);
     } else if action.is::<Duplicate>() {
         ops::submit(cx, origin, Op::Duplicate { paths });
     } else if action.is::<MakeLink>() {
@@ -275,6 +289,18 @@ fn run_on_paths(
             ops::submit(cx, origin, Op::Compress { paths, dest });
         }
     }
+}
+
+/// Asks for a folder, then copies or moves there.
+fn send_to(paths: Vec<PathBuf>, cut: bool, origin: Origin, cx: &mut App) {
+    let Some(parent) = paths[0].parent() else { return };
+    let (title, prompt) = if cut { ("Move to", "Move") } else { ("Copy to", "Copy") };
+    let dialog = OpenDialog::directory().title(title).prompt(prompt).starting_in(parent);
+    nd::chrome::open_dialog(cx, origin.window, dialog, move |chosen, cx| {
+        if let Some([dest]) = chosen.as_deref() {
+            put(paths, cut, dest.clone(), origin, cx);
+        }
+    });
 }
 
 /// A picker may remain open while the selection changes. Keep the menu's archive.
@@ -325,17 +351,31 @@ fn folder_of(tab: &Entity<Tab>, cx: &App) -> Option<PathBuf> {
 /// cut pasted where it already is changes nothing); a copy pasted beside its original makes
 /// "name copy".
 fn paste(dest: PathBuf, origin: Origin, cx: &mut Context<Root>) {
-    ops::read_clipboard(cx, move |found, cx| {
-        let Some((paths, cut)) = found else { return };
-        if cut {
-            let sources: Vec<PathBuf> = paths.into_iter().filter(|p| p.parent() != Some(dest.as_path())).collect();
-            if !sources.is_empty() {
-                ops::submit(cx, origin, Op::Move { sources, dest_dir: dest });
-            }
-        } else {
-            ops::submit(cx, origin, Op::Copy { sources: paths, dest_dir: dest });
-        }
+    ops::read_clipboard(cx, move |found, cx| match found {
+        Some((paths, cut)) => put(paths, cut, dest, origin, cx),
+        None => paste_content(dest, origin, cx),
     });
+}
+
+/// With no files on the clipboard, its text or image becomes a new file.
+fn paste_content(dest: PathBuf, origin: Origin, cx: &mut App) {
+    ops::read_content(cx, move |found, cx| {
+        let Some(content) = found else { return };
+        let op = Op::NewFileWith { parent: dest, name: content.name.into(), data: content.data.into() };
+        ops::submit(cx, origin, op);
+    });
+}
+
+/// A move of something already in `dest` does nothing.
+fn put(paths: Vec<PathBuf>, cut: bool, dest: PathBuf, origin: Origin, cx: &mut App) {
+    if cut {
+        let sources: Vec<PathBuf> = paths.into_iter().filter(|p| p.parent() != Some(dest.as_path())).collect();
+        if !sources.is_empty() {
+            ops::submit(cx, origin, Op::Move { sources, dest_dir: dest });
+        }
+    } else {
+        ops::submit(cx, origin, Op::Copy { sources: paths, dest_dir: dest });
+    }
 }
 
 /// Delete: to the Trash. Inside a trash it is [`delete`].
@@ -369,18 +409,35 @@ fn empty_trash(r: &mut Root, cx: &mut Context<Root>) {
 fn open_with(r: &mut Root, id: &str, paths: Vec<PathBuf>, cx: &mut Context<Root>) {
     let Some(app) = paths.first().and_then(|p| ops::app_by_id(p, id)) else { return };
     r.pause_previews(cx);
-    let window = r.window_id();
+    launch(cx, r.window_id(), app, paths);
+}
+
+/// Opens `paths` with `app`, saying over `window` when it would not start.
+pub(crate) fn launch(cx: &mut App, window: nd::core::WindowId, app: trove_ops::AppInfo, paths: Vec<PathBuf>) {
+    // The work belongs to no view: the window asking may close before it ends.
+    let host = ops::clip(cx);
     ops::background(
-        cx.weak_entity(),
+        host.downgrade(),
         move || trove_ops::open_with(&app, &paths).err().map(|e| (app.name.clone(), e)),
-        move |_: &mut Root, failed, cx| {
+        move |_: &mut ops::Clip, failed, cx| {
             if let Some((name, why)) = failed {
-                nd::chrome::alert(
-                    cx,
-                    window,
-                    Alert::new(format!("Could not open with {name}")).message(why),
-                    |_, _| {},
-                );
+                let alert = Alert::new(format!("Could not open with {name}")).message(why);
+                nd::chrome::alert(cx, window, alert, |_, _| {});
+            }
+        },
+    );
+}
+
+/// Starts a custom action off the main thread, saying over `window` when it would not start.
+fn run_custom(cx: &mut App, window: nd::core::WindowId, action: trove_ops::AppInfo, paths: Vec<PathBuf>) {
+    let host = ops::clip(cx);
+    ops::background(
+        host.downgrade(),
+        move || trove_ops::run_action(&action, &paths).err().map(|e| (action.name.clone(), e)),
+        move |_: &mut ops::Clip, failed, cx| {
+            if let Some((name, why)) = failed {
+                let alert = Alert::new(format!("Could not run {name}")).message(why);
+                nd::chrome::alert(cx, window, alert, |_, _| {});
             }
         },
     );

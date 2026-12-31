@@ -14,6 +14,7 @@ pub struct TabExtras {
     pub appearance: crate::sysicons::Appearance,
     pub results: Results,
     pub columns: Columns,
+    pub marks: crate::marks::Shown,
     /// The last thumbnail arrival this tab bumped its tiles for.
     pub thumbs_seen: u64,
     /// The same for Dropbox states.
@@ -36,6 +37,7 @@ impl TabExtras {
             appearance: Default::default(),
             results: Results::new(cx),
             columns: Columns::new(cx),
+            marks: Default::default(),
             thumbs_seen: 0,
             dropbox_seen: 0,
             _dropbox: states,

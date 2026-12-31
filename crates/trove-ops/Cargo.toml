@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 flume.workspace = true
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 trove-fs.workspace = true
 zip = { version = "9.2.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 mime_guess = "2.0.5"
@@ -22,6 +23,7 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
     "std",
     "NSArray",
+    "NSData",
     "NSDictionary",
     "FoundationErrors",
     "NSEnumerator",

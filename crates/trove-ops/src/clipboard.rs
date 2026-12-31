@@ -11,6 +11,16 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_perc
 const GNOME: &str = "x-special/gnome-copied-files";
 const URI_LIST: &str = "text/uri-list";
 const KDE_CUT: &str = "x-kde-cut-selection";
+/// The image types a paste writes to a file, with the name it gets, the preferred first.
+const IMAGES: &[(&str, &str)] = &[
+    ("image/png", "Pasted image.png"),
+    ("image/jpeg", "Pasted image.jpg"),
+    ("image/webp", "Pasted image.webp"),
+    ("image/gif", "Pasted image.gif"),
+    ("image/svg+xml", "Pasted image.svg"),
+    ("image/tiff", "Pasted image.tiff"),
+    ("image/bmp", "Pasted image.bmp"),
+];
 const PATH_SET: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'_').remove(b'.').remove(b'~');
 
 /// The system clipboard. Faked in tests.
@@ -40,6 +50,12 @@ impl Backend for Unshared {
 pub struct Clipboard {
     backend: Box<dyn Backend>,
     local: Mutex<Option<Local>>,
+}
+
+/// Clipboard text or an image, as the file a paste makes of it.
+pub struct Content {
+    pub name: &'static str,
+    pub data: Vec<u8>,
 }
 
 struct Local {
@@ -73,6 +89,20 @@ impl Clipboard {
             return None;
         }
         Some((local.paths.clone(), local.cut))
+    }
+
+    /// Text before an image: an office app offers a picture of the text it copied.
+    pub fn paste_content(&self) -> Option<Content> {
+        let types = self.backend.types()?;
+        let text = types
+            .iter()
+            .find(|t| *t == "text/plain;charset=utf-8")
+            .or_else(|| types.iter().find(|t| t.starts_with("text/plain")))
+            .map(|t| (t.as_str(), "Pasted text.txt"));
+        let image = IMAGES.iter().copied().find(|(mime, _)| types.iter().any(|t| t == mime));
+        let (mime, name) = text.or(image)?;
+        let data = self.backend.read(mime).filter(|d| !d.is_empty())?;
+        Some(Content { name, data })
     }
 
     pub fn clear(&self) {
@@ -184,6 +214,10 @@ pub fn paste_files() -> Option<(Vec<PathBuf>, bool)> {
     global().paste_files()
 }
 
+pub fn paste_content() -> Option<Content> {
+    global().paste_content()
+}
+
 /// Forget the in-process copy, e.g. after a cut was pasted.
 pub fn clear() {
     global().clear();
@@ -216,6 +250,18 @@ mod tests {
         fn read(&self, mime: &str) -> Option<Vec<u8>> {
             self.store.lock().unwrap().get(mime).cloned()
         }
+    }
+
+    #[test]
+    fn content_is_text_before_an_image() {
+        let (cb, fake) = pair(false);
+        assert!(cb.paste_content().is_none());
+        fake.store.lock().unwrap().insert("image/png".to_owned(), b"png".to_vec());
+        let image = cb.paste_content().unwrap();
+        assert_eq!((image.name, image.data.as_slice()), ("Pasted image.png", b"png".as_slice()));
+        fake.store.lock().unwrap().insert("text/plain".to_owned(), b"words".to_vec());
+        let text = cb.paste_content().unwrap();
+        assert_eq!((text.name, text.data.as_slice()), ("Pasted text.txt", b"words".as_slice()));
     }
 
     fn pair(offline: bool) -> (Clipboard, std::sync::Arc<Fake>) {

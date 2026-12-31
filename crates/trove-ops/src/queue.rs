@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::fsops::{self, Mode};
 use crate::job::{Ctx, Job, R, Stop, name_of};
 use crate::trash::{self, TrashConfig};
-use crate::{JobId, Op, OpEvent, Resolution, ResolutionChoice, archive};
+use crate::{JobId, Op, OpEvent, Resolution, ResolutionChoice, archive, convert};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -40,13 +40,20 @@ struct Queued {
     id: JobId,
     job: Option<Job>,
     origin: Origin,
+}
+
+/// A job that has not ended. Whether it started is settled under the map's lock, so removing a
+/// waiting job and starting it never both happen.
+#[derive(Default)]
+struct Pending {
     cancel: Arc<AtomicBool>,
+    started: bool,
 }
 
 struct Shared {
     next_id: AtomicU64,
     journal: Mutex<Journal>,
-    cancels: Mutex<HashMap<JobId, Arc<AtomicBool>>>,
+    pending: Mutex<HashMap<JobId, Pending>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -72,7 +79,7 @@ impl Ops {
         let shared = Arc::new(Shared {
             next_id: AtomicU64::new(1),
             journal: Mutex::new(Journal::default()),
-            cancels: Mutex::new(HashMap::new()),
+            pending: Mutex::new(HashMap::new()),
         });
         let worker =
             Worker { shared: Arc::clone(&shared), events: ev_tx, resolutions: res_rx, trash: Arc::new(config.trash) };
@@ -87,17 +94,19 @@ impl Ops {
 
     fn enqueue(&self, job: Option<Job>, origin: Origin) -> JobId {
         let id = JobId(self.shared.next_id.fetch_add(1, Ordering::Relaxed));
-        let cancel = Arc::new(AtomicBool::new(false));
-        lock(&self.shared.cancels).insert(id, Arc::clone(&cancel));
-        let _ = self.jobs.send(Queued { id, job, origin, cancel });
+        lock(&self.shared.pending).insert(id, Pending::default());
+        let _ = self.jobs.send(Queued { id, job, origin });
         id
     }
 
-    pub fn cancel(&self, job: JobId) {
-        if let Some(flag) = lock(&self.shared.cancels).get(&job) {
-            flag.store(true, Ordering::Relaxed);
-        }
+    /// Whether `job` was still waiting, and so never starts. A running one stops where it can.
+    pub fn cancel(&self, job: JobId) -> bool {
+        let waiting = lock(&self.shared.pending).get(&job).is_some_and(|p| {
+            p.cancel.store(true, Ordering::Relaxed);
+            !p.started
+        });
         let _ = self.resolutions.send((job, ResolutionChoice::once(Resolution::Cancel)));
+        waiting
     }
 
     /// Answers an `OpEvent::Conflict`.
@@ -141,8 +150,25 @@ impl Worker {
         }
     }
 
+    /// Marks a waiting job as started, unless it was cancelled first.
+    fn claim(&self, id: JobId) -> Option<Arc<AtomicBool>> {
+        let mut pending = lock(&self.shared.pending);
+        let job = pending.get_mut(&id).filter(|p| !p.cancel.load(Ordering::Relaxed))?;
+        job.started = true;
+        Some(Arc::clone(&job.cancel))
+    }
+
     fn run_one(&self, q: Queued) {
-        let Queued { id, job, origin, cancel } = q;
+        let Queued { id, job, origin } = q;
+        let Some(cancel) = self.claim(id) else {
+            if origin == Origin::Fresh {
+                let mut journal = lock(&self.shared.journal);
+                journal.in_flight = journal.in_flight.saturating_sub(1);
+            }
+            lock(&self.shared.pending).remove(&id);
+            let _ = self.events.send(OpEvent::Cancelled { job: id });
+            return;
+        };
         let job = match origin {
             Origin::Fresh => job,
             Origin::Undo => lock(&self.shared.journal).undo.pop(),
@@ -180,21 +206,24 @@ impl Worker {
                     };
                     match (inverse, &job) {
                         (Some(inv), _) => other.push(inv),
-                        // Nothing happened (it failed first or was cancelled): keep the entry.
-                        (None, Some(j)) if result.is_err() => this.push(j.clone()),
+                        // Nothing happened (it failed first or was cancelled): keep the entry,
+                        // unless its files changed. It would only block the ones below it.
+                        (None, Some(j)) if matches!(result, Err(Stop::Failed(_) | Stop::Cancelled)) => {
+                            this.push(j.clone());
+                        }
                         _ => {}
                     }
                 }
             }
         }
-        lock(&self.shared.cancels).remove(&id);
+        lock(&self.shared.pending).remove(&id);
         match result {
             Ok(()) => {
                 let created = std::mem::take(&mut ctx.created);
                 ctx.emit(OpEvent::Finished { job: id, created });
             }
             Err(Stop::Cancelled) => ctx.emit(OpEvent::Cancelled { job: id }),
-            Err(Stop::Failed(error)) => ctx.emit(OpEvent::Failed { job: id, error }),
+            Err(Stop::Failed(error) | Stop::Changed(error)) => ctx.emit(OpEvent::Failed { job: id, error }),
         }
     }
 }
@@ -215,37 +244,51 @@ fn title_of(job: &Job, origin: Origin) -> String {
     };
     let body = match job {
         Job::Exchange { restore, .. } => format!("Restoring {}", name_of(restore)),
+        Job::Remove { items } => {
+            let one = items.first().map(|(p, _)| name_of(p)).unwrap_or_default();
+            format!("Moving {} to Trash", count_label(items.len(), &one))
+        }
         Job::Pairs { pairs: p, .. } => {
             format!("Moving {}", count_label(p.len(), &p.first().map(|(f, _)| name_of(f)).unwrap_or_default()))
         }
-        Job::Op(op) => match op {
-            Op::Copy { sources, .. } => format!("Copying {}", count_label(sources.len(), &first_name(sources))),
-            Op::Move { sources, .. } => format!("Moving {}", count_label(sources.len(), &first_name(sources))),
-            Op::Trash { paths } => format!("Moving {} to Trash", count_label(paths.len(), &first_name(paths))),
-            Op::Delete { paths } => format!("Deleting {}", count_label(paths.len(), &first_name(paths))),
-            Op::Rename { path, .. } => format!("Renaming \"{}\"", name_of(path)),
-            Op::NewFolder { name, .. } => format!("Creating folder \"{name}\""),
-            Op::NewFile { name, .. } => format!("Creating \"{name}\""),
-            Op::NewFromTemplate { template, .. } => format!("Creating \"{}\"", name_of(template)),
-            Op::Restore { trashed } => format!("Restoring {}", count_label(trashed.len(), &first_name(trashed))),
-            Op::EmptyTrash => "Emptying Trash".into(),
-            Op::Duplicate { paths } => format!("Duplicating {}", count_label(paths.len(), &first_name(paths))),
-            Op::MakeLink { paths } => format!("Linking {}", count_label(paths.len(), &first_name(paths))),
-            Op::Compress { paths, .. } => format!("Compressing {}", count_label(paths.len(), &first_name(paths))),
-            Op::Extract { archive, .. } | Op::ExtractAndTrash { archive } => {
-                format!("Extracting \"{}\"", name_of(archive))
-            }
-            Op::SetPermissions { modes } => {
-                let paths: Vec<PathBuf> = modes.iter().map(|(p, _)| p.clone()).collect();
-                format!("Changing permissions of {}", count_label(paths.len(), &first_name(&paths)))
-            }
-            Op::RenameMany { renames } => {
-                let paths: Vec<PathBuf> = renames.iter().map(|(p, _)| p.clone()).collect();
-                format!("Renaming {}", count_label(paths.len(), &first_name(&paths)))
-            }
-        },
+        Job::Op(op) => op_title(op),
     };
     format!("{prefix}{body}")
+}
+
+/// What a job for `op` is called while it waits and runs.
+pub fn op_title(op: &Op) -> String {
+    match op {
+        Op::Copy { sources, .. } => format!("Copying {}", count_label(sources.len(), &first_name(sources))),
+        Op::Move { sources, .. } => format!("Moving {}", count_label(sources.len(), &first_name(sources))),
+        Op::Trash { paths } => format!("Moving {} to Trash", count_label(paths.len(), &first_name(paths))),
+        Op::Delete { paths } => format!("Deleting {}", count_label(paths.len(), &first_name(paths))),
+        Op::Rename { path, .. } => format!("Renaming \"{}\"", name_of(path)),
+        Op::NewFolder { name, .. } => format!("Creating folder \"{name}\""),
+        Op::NewFile { name, .. } | Op::NewFileWith { name, .. } => format!("Creating \"{name}\""),
+        Op::NewFromTemplate { template, .. } => format!("Creating \"{}\"", name_of(template)),
+        Op::Restore { trashed } => format!("Restoring {}", count_label(trashed.len(), &first_name(trashed))),
+        Op::EmptyTrash => "Emptying Trash".into(),
+        Op::Duplicate { paths } => format!("Duplicating {}", count_label(paths.len(), &first_name(paths))),
+        Op::MakeLink { paths } => format!("Linking {}", count_label(paths.len(), &first_name(paths))),
+        Op::Compress { paths, .. } => format!("Compressing {}", count_label(paths.len(), &first_name(paths))),
+        Op::Extract { archive, .. } | Op::ExtractAndTrash { archive } => {
+            format!("Extracting \"{}\"", name_of(archive))
+        }
+        Op::SetPermissions { modes } => {
+            let paths: Vec<PathBuf> = modes.iter().map(|(p, _)| p.clone()).collect();
+            format!("Changing permissions of {}", count_label(paths.len(), &first_name(&paths)))
+        }
+        Op::Convert { paths, .. } => format!("Converting {}", count_label(paths.len(), &first_name(paths))),
+        Op::SetMarks { marks } => {
+            let paths: Vec<PathBuf> = marks.iter().map(|(p, _)| p.clone()).collect();
+            format!("Tagging {}", count_label(paths.len(), &first_name(&paths)))
+        }
+        Op::RenameMany { renames } => {
+            let paths: Vec<PathBuf> = renames.iter().map(|(p, _)| p.clone()).collect();
+            format!("Renaming {}", count_label(paths.len(), &first_name(&paths)))
+        }
+    }
 }
 
 fn execute(ctx: &mut Ctx, job: &Job) -> R<()> {
@@ -254,10 +297,18 @@ fn execute(ctx: &mut Ctx, job: &Job) -> R<()> {
     };
     match job {
         Job::Pairs { pairs, infos } => fsops::move_exact(ctx, pairs, infos),
+        Job::Remove { items } => {
+            ctx.expected = items.iter().cloned().collect();
+            let paths: Vec<PathBuf> = items.iter().map(|(p, _)| p.clone()).collect();
+            for path in &paths {
+                ctx.check_expected(path)?;
+            }
+            trash::trash_paths(ctx, &paths)
+        }
         Job::Exchange { restore, trash, expected } => {
             let check = || {
                 if archive::item_version(trash)? != *expected {
-                    return Err(Stop::Failed(format!("{} changed and was left in place", name_of(trash))));
+                    return Err(Stop::Changed(format!("{} changed and was left in place", name_of(trash))));
                 }
                 Ok(())
             };
@@ -280,8 +331,9 @@ fn execute(ctx: &mut Ctx, job: &Job) -> R<()> {
             Op::Trash { paths } => trash::trash_paths(ctx, paths),
             Op::Delete { paths } => fsops::delete_paths(ctx, paths),
             Op::Rename { path, new_name } => fsops::rename(ctx, path, new_name),
-            Op::NewFolder { parent, name } => fsops::create(ctx, parent, name, true),
-            Op::NewFile { parent, name } => fsops::create(ctx, parent, name, false),
+            Op::NewFolder { parent, name } => fsops::create(ctx, parent, name, true, &[]),
+            Op::NewFile { parent, name } => fsops::create(ctx, parent, name, false, &[]),
+            Op::NewFileWith { parent, name, data } => fsops::create(ctx, parent, name, false, data),
             Op::NewFromTemplate { template, parent } => fsops::from_template(ctx, template, parent),
             Op::Restore { trashed } => trash::restore_paths(ctx, trashed),
             Op::EmptyTrash => trash::empty_trash(ctx),
@@ -289,6 +341,8 @@ fn execute(ctx: &mut Ctx, job: &Job) -> R<()> {
             Op::Extract { archive, dest_dir } => archive::extract(ctx, archive, dest_dir),
             Op::ExtractAndTrash { archive } => archive::extract_and_trash(ctx, archive),
             Op::SetPermissions { modes } => fsops::set_modes(ctx, modes),
+            Op::SetMarks { marks } => fsops::set_marks(ctx, marks),
+            Op::Convert { paths, to } => convert::convert(ctx, paths, *to),
             Op::RenameMany { renames } => fsops::rename_many(ctx, renames),
         },
     }
@@ -306,31 +360,36 @@ fn inverse_of(job: &Job, ctx: &Ctx) -> Option<Job> {
             infos: ctx.infos.clone(),
         })
     };
-    let trash_of = |paths: &[PathBuf]| (!paths.is_empty()).then(|| Job::Op(Op::Trash { paths: paths.to_vec() }));
+    let restore = || {
+        let trashed: Vec<PathBuf> = ctx.trashed.iter().rev().map(|(_, t)| t.clone()).collect();
+        (!trashed.is_empty()).then_some(Job::Op(Op::Restore { trashed }))
+    };
     match job {
         Job::Pairs { .. } => reverse(&ctx.pairs),
         Job::Exchange { .. } => exchange(ctx),
+        Job::Remove { .. } => restore(),
         Job::Op(op) => match op {
             Op::Move { .. } | Op::Rename { .. } | Op::RenameMany { .. } => reverse(&ctx.pairs),
             Op::ExtractAndTrash { .. } => exchange(ctx),
             Op::SetPermissions { .. } => (!ctx.modes.is_empty())
                 .then(|| Job::Op(Op::SetPermissions { modes: ctx.modes.iter().rev().cloned().collect() })),
+            Op::SetMarks { .. } => (!ctx.marks.is_empty())
+                .then(|| Job::Op(Op::SetMarks { marks: ctx.marks.iter().rev().cloned().collect() })),
             Op::Copy { .. }
             | Op::Duplicate { .. }
             | Op::MakeLink { .. }
             | Op::NewFolder { .. }
             | Op::NewFile { .. }
+            | Op::NewFileWith { .. }
             | Op::NewFromTemplate { .. }
             | Op::Compress { .. }
-            | Op::Extract { .. } => trash_of(&ctx.created),
-            Op::Trash { .. } => {
-                let trashed: Vec<PathBuf> = ctx.trashed.iter().rev().map(|(_, t)| t.clone()).collect();
-                (!trashed.is_empty()).then_some(Job::Op(Op::Restore { trashed }))
+            | Op::Convert { .. }
+            | Op::Extract { .. }
+            | Op::Restore { .. } => {
+                let items: Vec<_> = ctx.made.iter().rev().cloned().collect();
+                (!items.is_empty()).then_some(Job::Remove { items })
             }
-            Op::Restore { .. } => {
-                let restored: Vec<PathBuf> = ctx.restored.iter().rev().map(|(_, r)| r.clone()).collect();
-                trash_of(&restored)
-            }
+            Op::Trash { .. } => restore(),
             Op::Delete { .. } | Op::EmptyTrash => None,
         },
     }
@@ -340,8 +399,7 @@ fn inverse_of(job: &Job, ctx: &Ctx) -> Option<Job> {
 // removes the remaining copy unless it can first restore its counterpart.
 fn exchange(ctx: &Ctx) -> Option<Job> {
     let (_, restore) = ctx.trashed.first()?;
-    let trash = ctx.created.first()?.clone();
-    let expected = archive::item_version(&trash).ok()?;
+    let (trash, expected) = ctx.made.first()?.clone();
     Some(Job::Exchange { restore: restore.clone(), trash, expected })
 }
 
@@ -361,7 +419,35 @@ mod tests {
         );
         let out = dir.path().join("notes");
         std::fs::create_dir(&out).unwrap();
-        ctx.created.push(out);
+        ctx.made(out);
         assert!(exchange(&ctx).is_none());
+    }
+
+    #[test]
+    fn an_item_replaced_while_the_ones_before_it_are_trashed_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let config =
+            TrashConfig { data_home: dir.path().join("share"), uid: 0, mounts: Some(Vec::new()), native: false };
+        // An event waits for its reader, so the job stops after the first item until `rx` is read.
+        let (tx, rx) = flume::bounded(0);
+        let mut ctx = Ctx::new(JobId(1), tx, flume::unbounded().1, Arc::new(AtomicBool::new(false)), Arc::new(config));
+        let (a, b) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+        for path in [&a, &b] {
+            std::fs::write(path, "made").unwrap();
+        }
+        let items = [&a, &b].map(|p| (p.clone(), archive::item_version(p).unwrap())).to_vec();
+        let job = std::thread::spawn(move || {
+            let result = execute(&mut ctx, &Job::Remove { items });
+            (result, ctx.trashed.len())
+        });
+        while a.exists() && !job.is_finished() {
+            std::thread::yield_now();
+        }
+        std::fs::write(&b, "someone else's").unwrap();
+        while rx.recv().is_ok() {}
+        let (result, trashed) = job.join().unwrap();
+        assert!(matches!(result, Err(Stop::Changed(m)) if m.contains("b.txt changed")));
+        assert_eq!(trashed, 1);
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "someone else's");
     }
 }

@@ -13,6 +13,29 @@ pub fn apps_for(_mime: &str) -> Apps {
     Apps::default()
 }
 
+/// The app bundles in the usual folders, by name.
+pub fn all_apps() -> Vec<AppInfo> {
+    let mut dirs = vec![
+        PathBuf::from("/Applications"),
+        PathBuf::from("/System/Applications"),
+        PathBuf::from("/System/Applications/Utilities"),
+    ];
+    dirs.extend(std::env::home_dir().map(|h| h.join("Applications")));
+    let mut all: Vec<AppInfo> = dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flat_map(|entries| entries.flatten().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "app"))
+        .filter_map(|path| {
+            let name = path.file_stem()?.to_string_lossy().into_owned();
+            let id = path.to_string_lossy().into_owned();
+            Some(AppInfo { id, name, icon: None, exec: String::new(), terminal: false, desktop_file: Some(path) })
+        })
+        .collect();
+    all.sort_by_cached_key(|a| a.name.to_lowercase());
+    all
+}
+
 /// Opens each file with its default app.
 pub fn open(paths: &[PathBuf]) -> Result<(), String> {
     if paths.is_empty() {

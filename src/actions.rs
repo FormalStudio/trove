@@ -46,6 +46,9 @@ actions!(
         FocusFiles,
         Copy,
         Cut,
+        CopyTo,
+        OtherApp,
+        MoveTo,
         Paste,
         PasteInto,
         Undo,
@@ -125,6 +128,16 @@ impl PartialEq for OnItems {
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = trove, no_json)]
 pub struct OpenWith(pub String);
+
+/// The context menu's "Convert to": the selected images or videos in this format.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = trove, no_json)]
+pub struct ConvertTo(pub trove_ops::convert::Format);
+
+/// A custom action of the context menu, declared in a file.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = trove, no_json)]
+pub struct RunAction(pub trove_ops::AppInfo);
 
 /// "New from template": copies this file from the templates folder into the folder shown.
 #[derive(Clone, PartialEq, Debug, Action)]

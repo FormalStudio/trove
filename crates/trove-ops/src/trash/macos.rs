@@ -81,6 +81,7 @@ pub(super) fn trash_paths(ctx: &mut Ctx, paths: &[PathBuf]) -> R<()> {
     for path in paths {
         ctx.check_cancel()?;
         ctx.set_current(path);
+        ctx.check_expected(path)?;
         let trashed = trash_one(path)?;
         ctx.trashed.push((path.clone(), trashed));
         ctx.finish_item();
@@ -123,13 +124,17 @@ pub(super) fn restore_paths(ctx: &mut Ctx, trashed: &[PathBuf]) -> R<()> {
     for item in trashed {
         ctx.check_cancel()?;
         ctx.set_current(item);
+        let left = ctx.skipped + ctx.kept;
         let dest = restore_one(ctx, item)?;
-        ctx.restored.push((item.clone(), dest.clone()));
-        ctx.created.push(dest);
+        if ctx.skipped + ctx.kept == left {
+            ctx.made(dest);
+        } else {
+            ctx.created.push(dest);
+        }
         ctx.finish_item();
     }
     ctx.progress(true);
-    Ok(())
+    crate::fsops::left_in_place(ctx)
 }
 
 fn restore_one(ctx: &mut Ctx, item: &Path) -> R<PathBuf> {
@@ -144,8 +149,11 @@ fn restore_one(ctx: &mut Ctx, item: &Path) -> R<PathBuf> {
     fs::create_dir_all(dir).at(dir)?;
     let is_dir = fs::symlink_metadata(item).at(item)?.file_type().is_dir();
     let dest = dir.join(free_name(dir, &name_of(&original), is_dir));
+    let left = ctx.skipped + ctx.kept;
     crate::fsops::move_entry(ctx, item, &dest, false)?;
-    remove_origin(&dest);
+    if ctx.skipped + ctx.kept == left {
+        remove_origin(&dest);
+    }
     Ok(dest)
 }
 

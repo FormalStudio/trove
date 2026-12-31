@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use nd::core::WindowId;
 use nd::prelude::*;
+use trove_ops::convert::Format;
 use trove_ops::{Config, JobId, Op, OpEvent, Ops, ResolutionChoice, TrashConfig};
 
 use crate::pump::{live, pump};
@@ -73,7 +74,10 @@ pub struct Origin {
 pub fn submit(cx: &mut App, origin: Origin, op: Op) -> JobId {
     let ops = hub(cx).ops.clone();
     let job = ops.submit(op.clone());
-    hub(cx).jobs.clone().update(cx, |j, _| j.track(job, origin, Some(op)));
+    hub(cx).jobs.clone().update(cx, |j, cx| {
+        j.track(job, origin, Some(op));
+        cx.notify();
+    });
     job
 }
 
@@ -117,18 +121,30 @@ pub fn notify_left_out(cx: &mut App, window: WindowId, count: usize) {
 
 pub fn undo(cx: &mut App, origin: Origin) -> Option<JobId> {
     let job = hub(cx).ops.clone().undo()?;
-    hub(cx).jobs.clone().update(cx, |j, _| j.track(job, origin, None));
+    hub(cx).jobs.clone().update(cx, |j, cx| {
+        j.track(job, origin, None);
+        cx.notify();
+    });
     Some(job)
 }
 
 pub fn redo(cx: &mut App, origin: Origin) -> Option<JobId> {
     let job = hub(cx).ops.clone().redo()?;
-    hub(cx).jobs.clone().update(cx, |j, _| j.track(job, origin, None));
+    hub(cx).jobs.clone().update(cx, |j, cx| {
+        j.track(job, origin, None);
+        cx.notify();
+    });
     Some(job)
 }
 
-pub fn cancel(cx: &App, job: JobId) {
-    hub(cx).ops.cancel(job);
+/// Cancels a running job, or removes a waiting one from the queue.
+pub fn cancel(cx: &mut App, job: JobId) {
+    if hub(cx).ops.cancel(job) {
+        hub(cx).jobs.clone().update(cx, |j, cx| {
+            j.rows.retain(|r| r.id != job);
+            cx.notify();
+        });
+    }
 }
 
 pub fn resolve(cx: &App, job: JobId, choice: ResolutionChoice) {
@@ -145,6 +161,14 @@ pub struct JobRow {
     pub done_files: u64,
     pub total_files: u64,
     pub finished: bool,
+    /// Behind another job, not started yet.
+    pub waiting: bool,
+}
+
+impl JobRow {
+    fn new(id: JobId, title: String, waiting: bool) -> Self {
+        Self { id, title, done_bytes: 0, total_bytes: 0, done_files: 0, total_files: 0, finished: false, waiting }
+    }
 }
 
 /// A conflict waiting for the user.
@@ -230,6 +254,13 @@ impl Jobs {
     }
 
     fn track(&mut self, job: JobId, origin: Origin, op: Option<Op>) {
+        if !self.open.is_empty() {
+            let title = match &op {
+                Some(op) => trove_ops::op_title(op),
+                None => "Undo or redo".to_owned(),
+            };
+            self.rows.push(JobRow::new(job, title, true));
+        }
         self.open.insert(job);
         self.tracked.insert(job, Tracked { origin, op, answer: None });
     }
@@ -274,16 +305,11 @@ impl Jobs {
             self.seen.push(event.clone());
             match event {
                 OpEvent::Started { job, title } => {
-                    if self.shows(job) {
-                        self.rows.push(JobRow {
-                            id: job,
-                            title,
-                            done_bytes: 0,
-                            total_bytes: 0,
-                            done_files: 0,
-                            total_files: 0,
-                            finished: false,
-                        });
+                    let at = self.rows.iter().position(|r| r.id == job);
+                    match at {
+                        _ if !self.shows(job) => self.rows.retain(|r| r.id != job),
+                        Some(at) => self.rows[at] = JobRow::new(job, title, false),
+                        None => self.rows.push(JobRow::new(job, title, false)),
                     }
                 }
                 OpEvent::Progress { job, done_bytes, total_bytes, done_files, total_files, .. } => {
@@ -300,6 +326,12 @@ impl Jobs {
                 }
                 OpEvent::Finished { job, created } => {
                     self.end(job, cx);
+                    // An undo or redo has no op here and may have put tags back.
+                    if matches!(self.tracked.get(&job).map(|t| &t.op), Some(Some(Op::SetMarks { .. }) | None)) {
+                        for tab in &self.tabs {
+                            let _ = tab.update(cx, |t, cx| t.reread_marks(cx));
+                        }
+                    }
                     if let Some(row) = self.rows.iter_mut().find(|r| r.id == job) {
                         row.finished = true;
                         row.done_files = row.total_files;
@@ -353,8 +385,10 @@ impl Jobs {
                 Op::Rename { .. }
                     | Op::RenameMany { .. }
                     | Op::SetPermissions { .. }
+                    | Op::SetMarks { .. }
                     | Op::NewFolder { .. }
                     | Op::NewFile { .. }
+                    | Op::NewFileWith { .. }
                     | Op::NewFromTemplate { .. }
             )
         )
@@ -384,7 +418,7 @@ impl Jobs {
         let origin_tab = tracked.and_then(|t| t.origin.tab.clone());
         let rename = matches!(
             tracked.and_then(|t| t.op.as_ref()),
-            Some(Op::NewFolder { .. } | Op::NewFile { .. } | Op::NewFromTemplate { .. })
+            Some(Op::NewFolder { .. } | Op::NewFile { .. } | Op::NewFileWith { .. } | Op::NewFromTemplate { .. })
         );
         if let Some(tab) = self.rename_tab(job) {
             let _ = tab.update(cx, |t, cx| t.rename_ended(job, cx));
@@ -468,11 +502,13 @@ fn verb(op: &Op) -> &'static str {
         Op::Delete { .. } => "Could not delete",
         Op::Rename { .. } | Op::RenameMany { .. } => "Could not rename",
         Op::SetPermissions { .. } => "Could not change permissions",
+        Op::SetMarks { .. } => "Could not save the tags",
         Op::NewFolder { .. } => "Could not create the folder",
-        Op::NewFile { .. } | Op::NewFromTemplate { .. } => "Could not create the file",
+        Op::NewFile { .. } | Op::NewFileWith { .. } | Op::NewFromTemplate { .. } => "Could not create the file",
         Op::Restore { .. } => "Could not restore",
         Op::EmptyTrash => "Could not empty the Trash",
         Op::Compress { .. } => "Could not compress",
+        Op::Convert { .. } => "Could not convert",
         Op::Extract { .. } => "Could not extract",
         Op::ExtractAndTrash { .. } => "Could not finish extracting and moving to Trash",
     }
@@ -572,6 +608,12 @@ pub fn read_clipboard(cx: &mut App, then: impl FnOnce(Option<(Vec<PathBuf>, bool
         }
         then(found, cx);
     });
+}
+
+/// Reads clipboard text or an image off the main thread, for a paste that found no files.
+pub fn read_content(cx: &mut App, then: impl FnOnce(Option<trove_ops::clipboard::Content>, &mut App) + 'static) {
+    let clip = clip(cx);
+    in_order(clip.downgrade(), trove_ops::clipboard::paste_content, move |_: &mut Clip, found, cx| then(found, cx));
 }
 
 type Deferred = Box<dyn FnOnce(&mut App)>;
@@ -695,7 +737,7 @@ fn warm_open_with() {
     });
 }
 
-/// The apps [`look_up_apps`] last found for `path`, default first; `None` when it found out nothing.
+/// The apps [`look_up_menu`] last found for `path`, default first; `None` when it found out nothing.
 pub fn apps_for(path: &Path) -> Option<trove_ops::Apps> {
     APPS.with(|a| {
         let a = a.borrow();
@@ -708,32 +750,48 @@ pub fn mime_of(path: &Path) -> Option<String> {
     APPS.with(|a| a.borrow().mime_of.get(path).cloned())
 }
 
-/// Looks up the apps for `path` off the main thread, then runs `done`, at the latest once
-/// [`LOOKUP_LIMIT`] has passed: [`apps_for`] then has the answer, or an earlier one, or none.
-pub fn look_up_apps(path: PathBuf, done: impl FnOnce(&mut App) + 'static) {
-    let of = path.clone();
+/// What a menu on files lists that only the disk can tell.
+#[derive(Default)]
+pub struct Extra {
+    pub actions: Vec<trove_ops::AppInfo>,
+    pub converts: Vec<Format>,
+}
+
+/// Looks up what a menu on `paths` lists besides its own commands, off the main thread: an
+/// [`Extra`], and with `apps` the apps for the first path, which [`apps_for`] then answers. Runs
+/// `done`, at the latest once [`LOOKUP_LIMIT`] has passed.
+pub fn look_up_menu(paths: Vec<PathBuf>, apps: bool, done: impl FnOnce(Extra, &mut App) + 'static) {
+    let first = paths.first().filter(|_| apps).cloned();
+    let of = first.clone();
+    let dirs = crate::env::get().actions.clone();
     let work = move || {
-        let mime = trove_ops::mime_of(&of);
-        let apps = trove_ops::apps_for(&mime);
-        (mime, apps)
+        let apps = of.map(|of| {
+            let mime = trove_ops::mime_of(&of);
+            let apps = trove_ops::apps_for(&mime);
+            (mime, apps)
+        });
+        let actions = trove_ops::custom::matching(&dirs, &paths);
+        (apps, Extra { actions, converts: trove_ops::convert::formats(&paths) })
     };
-    let finish = move |found: Option<(String, trove_ops::Apps)>, cx: &mut App| {
-        if let Some((mime, apps)) = found {
+    type Found = (Option<(String, trove_ops::Apps)>, Extra);
+    let finish = move |found: Option<Found>, cx: &mut App| {
+        let (found, extra) = found.unwrap_or_default();
+        if let (Some(path), Some((mime, apps))) = (first, found) {
             APPS.with(|a| {
                 let mut a = a.borrow_mut();
                 a.mime_of.insert(path, mime.clone());
                 a.by_mime.insert(mime, apps);
             });
         }
-        done(cx);
+        done(extra, cx);
     };
     if !live() {
         let found = Some(work());
         DEFERRED.with(|d| d.borrow_mut().push(Box::new(move |cx: &mut App| finish(found, cx))));
         return;
     }
-    let first = within(LOOKUP_LIMIT, work);
-    nd::system::spawn(async move { first.recv_async().await.ok().flatten() }, finish);
+    let found = within(LOOKUP_LIMIT, work);
+    nd::system::spawn(async move { found.recv_async().await.ok().flatten() }, finish);
 }
 
 /// `work`'s result from a thread of its own, or `None` first when `limit` passes before it: a

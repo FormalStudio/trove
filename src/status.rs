@@ -140,6 +140,9 @@ pub fn job_detail(row: &JobRow) -> String {
     if row.finished {
         return "Done".to_owned();
     }
+    if row.waiting {
+        return "Waiting".to_owned();
+    }
     let mut parts = Vec::new();
     if row.total_bytes > 0 {
         parts.push(format!("{} of {}", format::size(row.done_bytes), format::size(row.total_bytes)));
@@ -202,11 +205,13 @@ impl Render for StatusBar {
                             .truncate(),
                     ),
                 )
-                .child(div().w(px(160.)).child(progress(fraction(&row)).id(format!("job-progress-{}", id.0)).w_full()))
+                .child(div().w(px(160.)).when(!row.waiting, |d| {
+                    d.child(progress(fraction(&row)).id(format!("job-progress-{}", id.0)).w_full())
+                }))
                 .child(line(job_detail(&row), format!("job-detail-{}", id.0).into()))
                 .child(
                     icon_button(format!("job-cancel-{}", id.0), Icon::symbolic("process-stop-symbolic", Icon::X))
-                        .tooltip("Cancel")
+                        .tooltip(if row.waiting { "Remove from queue" } else { "Cancel" })
                         .disabled(row.finished)
                         .on_click(move |_: &ClickEvent, _, cx| ops::cancel(cx, id)),
                 )

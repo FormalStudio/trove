@@ -2,6 +2,7 @@
 //! `tab::Tab` holding its own listing.
 
 pub mod actions;
+pub mod app_chooser;
 pub mod app_menu;
 pub mod batch_rename;
 mod columns;
@@ -24,6 +25,7 @@ mod html;
 mod icons;
 pub mod keys;
 mod location;
+mod marks;
 pub mod menus;
 pub mod ops;
 mod pathbar;

@@ -1,18 +1,23 @@
 //! Launching through desktop entries and `mimeapps.list`.
 
+use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
+pub(super) use super::spawn::launch_app;
+use super::spawn::{Launcher, spawn_detached};
 use super::{AppInfo, Apps, Env, Registry, mime_of, refresh, registry};
-use crate::desktop::{Launch, expand_exec, in_terminal, set_default_text, terminal_in};
-use crate::job::io_message;
+use crate::desktop::{Launch, set_default_text, terminal_in};
 
 /// Apps that can open `mime`, the default first.
 pub fn apps_for(mime: &str) -> Apps {
     registry().apps_for(mime)
+}
+
+/// Every installed app, by name.
+pub fn all_apps() -> Vec<AppInfo> {
+    registry().all_apps()
 }
 
 /// Opens each file with its default app, one launch per app. Files with no default go to
@@ -50,18 +55,6 @@ pub(crate) fn set_default_in(env: &Env, app: &AppInfo, mime: &str) -> io::Result
     let tmp = path.with_extension("list.trove-tmp");
     fs::write(&tmp, new)?;
     fs::rename(&tmp, &path)
-}
-
-type Launcher<'a> = &'a dyn Fn(&Launch) -> Result<(), String>;
-
-pub(super) fn launch_app(env: &Env, app: &AppInfo, paths: &[PathBuf], launch: Launcher<'_>) -> Result<(), String> {
-    for mut cmd in expand_exec(app, paths)? {
-        if app.terminal {
-            cmd.argv = in_terminal(env, cmd.argv)?;
-        }
-        launch(&cmd)?;
-    }
-    Ok(())
 }
 
 pub(crate) fn open_in(reg: &Registry, paths: &[PathBuf], launch: Launcher<'_>) -> Result<(), String> {
@@ -105,34 +98,9 @@ fn fallback_open(env: &Env, files: &[PathBuf], launch: Launcher<'_>) -> Result<(
         return Err(format!("No app found to open \"{name}\" and neither xdg-open nor gio is installed"));
     };
     for file in files {
-        let mut argv: Vec<String> = base.iter().map(|s| (*s).to_owned()).collect();
-        argv.push(file.to_string_lossy().into_owned());
+        let mut argv: Vec<OsString> = base.iter().map(OsString::from).collect();
+        argv.push(file.into());
         launch(&Launch { argv, ..Launch::default() })?;
     }
-    Ok(())
-}
-
-/// Starts `argv` in a session of its own with no stdio, so closing Trove never takes the app
-/// with it.
-fn spawn_detached(launch: &Launch) -> Result<(), String> {
-    let Some((program, args)) = launch.argv.split_first() else {
-        return Err("Empty command".into());
-    };
-    let mut cmd = Command::new(program);
-    cmd.args(args).envs(launch.env.iter().cloned()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    if let Some(dir) = &launch.cwd {
-        cmd.current_dir(dir);
-    }
-    // SAFETY: setsid is async-signal-safe and the closure touches nothing else.
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    let mut child = cmd.spawn().map_err(|e| format!("Cannot start {program}: {}", io_message(&e)))?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
     Ok(())
 }

@@ -11,6 +11,7 @@ fn main() {
         .window("picker", trove::open_picker_demo)
         .window("properties", trove::properties::open_demo)
         .window("batch-rename", trove::batch_rename::open_demo)
+        .window("apps", trove::app_chooser::open_demo)
         .window("preferences", trove::open_preferences_demo)
         .window("shortcuts", trove::open_shortcuts_demo)
         .window("send", trove::send::open_demo)

@@ -80,7 +80,22 @@ mod launch;
 #[path = "open_with/windows.rs"]
 mod launch;
 
-pub use launch::{apps_for, open, open_terminal, open_with, set_default};
+pub use launch::{all_apps, apps_for, open, open_terminal, open_with, set_default};
+
+#[cfg(unix)]
+#[path = "open_with/spawn.rs"]
+mod spawn;
+
+/// Starts the command of a [`custom`](crate::custom) action on `paths`.
+pub fn run_action(action: &AppInfo, paths: &[std::path::PathBuf]) -> Result<(), String> {
+    #[cfg(unix)]
+    return spawn::launch_app(&Env::from_env(), action, paths, &spawn::spawn_detached);
+    #[cfg(not(unix))]
+    Err(format!("{} cannot run on {} items here", action.name, paths.len()))
+}
+
+/// Whether [`all_apps`] can find the installed apps here.
+pub const LISTS_APPS: bool = cfg!(not(windows));
 
 #[cfg(test)]
 mod tests;

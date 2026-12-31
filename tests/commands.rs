@@ -475,3 +475,72 @@ fn terminal_panel_only_mounts_while_open() {
     h.act(ToggleTerminal);
     assert!(!mounted(&mut h));
 }
+
+#[test]
+fn tags_and_a_rating_from_properties_show_in_the_listing_and_undo() {
+    let mut h = Harness::private();
+    let file = h.p("Desktop/Meeting notes.txt");
+    h.go("Desktop");
+    h.pick(&["Meeting notes.txt"]);
+    h.act(Properties);
+    let sheet = h.sheet();
+    h.emit_in(sheet, "properties-tags", TextChanged { text: "work, urgent".into() });
+    h.emit_in(sheet, "properties-tags", TextEditingEnded { text: "work, urgent".into() });
+    // Finder keeps tags and no rating.
+    let rated = trove_ops::marks::RATINGS;
+    if rated {
+        h.emit_in(sheet, "properties-star-4", ClickEvent);
+    }
+    let marks = trove_ops::marks::read(&file);
+    assert_eq!(marks.tags, ["work", "urgent"]);
+    assert_eq!(marks.rating, if rated { 8 } else { 0 });
+    h.cx.close_window(sheet);
+    h.settle();
+    let main = h.window.id();
+    let shown = nd::test::text(&mut h.cx, main);
+    let stars = if rated { "\u{2605}\u{2605}\u{2605}\u{2605}" } else { "" };
+    for want in ["work", "urgent", stars] {
+        assert!(shown.contains(want), "no {want:?} in {shown}");
+    }
+    // The rating and the tags were saved apart, so they come back apart.
+    if rated {
+        h.act(Undo);
+        assert_eq!(trove_ops::marks::read(&file).rating, 0);
+    }
+    h.act(Undo);
+    assert!(trove_ops::marks::read(&file).is_empty());
+    assert!(nd::test::by_test_id(&mut h.cx, main, "marks-Meeting notes.txt").is_none(), "undo reads the row again");
+}
+
+#[test]
+fn rating_a_file_leaves_tags_that_changed_since_properties_opened() {
+    if !trove_ops::marks::RATINGS {
+        return;
+    }
+    let mut h = Harness::private();
+    let file = h.p("Desktop/Meeting notes.txt");
+    h.go("Desktop");
+    h.pick(&["Meeting notes.txt"]);
+    h.act(Properties);
+    let sheet = h.sheet();
+    let tags = trove_ops::marks::Edit { tags: Some(vec!["elsewhere".into()]), rating: None };
+    trove_ops::marks::write(&file, &tags).unwrap();
+    h.emit_in(sheet, "properties-star-4", ClickEvent);
+    let marks = trove_ops::marks::read(&file);
+    assert_eq!((marks.tags, marks.rating), (vec!["elsewhere".to_owned()], 8));
+}
+
+#[test]
+fn other_application_searches_the_apps_and_opens_with_the_one_chosen() {
+    let mut h = Harness::private();
+    h.pick(&["todo.txt"]);
+    h.act(OtherApp);
+    let sheet = h.sheet();
+    let shown = nd::test::text(&mut h.cx, sheet);
+    assert!(shown.contains("Document Viewer") && shown.contains("Image Viewer"), "{shown}");
+    h.emit_in(sheet, "apps-search", TextChanged { text: "editor".into() });
+    let shown = nd::test::text(&mut h.cx, sheet);
+    assert!(shown.contains("Text Editor") && !shown.contains("Image Viewer"), "{shown}");
+    h.emit_in(sheet, "apps-open", ClickEvent);
+    assert!(!h.cx.window_ids().any(|w| w == sheet), "the sheet closes once an app is chosen");
+}

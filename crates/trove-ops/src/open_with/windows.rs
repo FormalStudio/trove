@@ -16,6 +16,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use super::{AppInfo, Apps};
 use crate::job::{io_message, name_of};
 
+pub fn all_apps() -> Vec<AppInfo> {
+    Vec::new()
+}
+
 pub fn apps_for(_mime: &str) -> Apps {
     Apps::default()
 }

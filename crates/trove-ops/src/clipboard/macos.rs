@@ -7,14 +7,15 @@ use objc2::ClassType;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_app_kit::{
-    NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypeString, NSPasteboardURLReadingFileURLsOnlyKey,
-    NSPasteboardWriting,
+    NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeString,
+    NSPasteboardURLReadingFileURLsOnlyKey, NSPasteboardWriting,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
 
 use super::{Backend, GNOME, gnome_payload, parse_gnome};
 
 const TEXT: &str = "text/plain";
+const PNG: &str = "image/png";
 const CUT: &str = "com.formalstudio.trove.cut";
 
 pub(super) struct System;
@@ -53,6 +54,10 @@ impl Backend for System {
         if has(&pb, unsafe { NSPasteboardTypeString }) {
             out.push(TEXT.to_owned());
         }
+        // SAFETY: as above.
+        if has(&pb, unsafe { NSPasteboardTypePNG }) {
+            out.push(PNG.to_owned());
+        }
         Some(out)
     }
 
@@ -81,6 +86,8 @@ impl Backend for System {
             }
             // SAFETY: the pasteboard type constant is an immutable string.
             TEXT => pb.stringForType(unsafe { NSPasteboardTypeString }).map(|s| s.to_string().into_bytes()),
+            // SAFETY: as above.
+            PNG => pb.dataForType(unsafe { NSPasteboardTypePNG }).map(|d| d.to_vec()),
             _ => None,
         }
     }

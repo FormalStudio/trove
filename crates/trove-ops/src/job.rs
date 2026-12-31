@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::archive::{Version, item_version};
 use crate::trash::TrashConfig;
 use crate::{JobId, Op, OpEvent, Resolution, ResolutionChoice};
 
@@ -17,7 +19,11 @@ pub(crate) enum Job {
     Exchange {
         restore: PathBuf,
         trash: PathBuf,
-        expected: crate::archive::Version,
+        expected: Version,
+    },
+    /// Moves what a job made to the Trash, each only while it is still that item.
+    Remove {
+        items: Vec<(PathBuf, Version)>,
     },
     Pairs {
         pairs: Vec<(PathBuf, PathBuf)>,
@@ -36,6 +42,8 @@ pub(crate) struct TrashInfoFile {
 pub(crate) enum Stop {
     Cancelled,
     Failed(String),
+    /// Failed because the files are not what the job expects any more, so trying again is no use.
+    Changed(String),
 }
 
 pub(crate) type R<T> = Result<T, Stop>;
@@ -63,8 +71,20 @@ pub(crate) trait At<T> {
 
 impl<T> At<T> for io::Result<T> {
     fn at(self, path: &Path) -> R<T> {
-        self.map_err(|e| Stop::Failed(format!("{}: {}", name_of(path), io_message(&e))))
+        self.map_err(|e| {
+            let message = format!("{}: {}", name_of(path), io_message(&e));
+            if e.kind() == io::ErrorKind::NotFound { Stop::Changed(message) } else { Stop::Failed(message) }
+        })
     }
+}
+
+/// One entry a move across file systems copied. `src_version` is `None` for a folder, and
+/// `dest_version` when the copy could not be read back.
+pub(crate) struct Copied {
+    pub src: PathBuf,
+    pub dest: PathBuf,
+    pub src_version: Option<Version>,
+    pub dest_version: Option<Version>,
 }
 
 /// Everything one running job reads and writes.
@@ -83,20 +103,28 @@ pub(crate) struct Ctx {
     pub last_emit: Instant,
     /// Top-level results the UI should select.
     pub created: Vec<PathBuf>,
+    /// What this job put where nothing was, as it was then.
+    pub made: Vec<(PathBuf, Version)>,
     /// Moves and renames that happened, as (from, to).
     pub pairs: Vec<(PathBuf, PathBuf)>,
     /// What moves out of the trash removed from its `info` folder.
     pub infos: Vec<TrashInfoFile>,
     /// Items sent to the trash, as (original, trashed).
     pub trashed: Vec<(PathBuf, PathBuf)>,
-    /// Items taken out of the trash, as (trashed, restored).
-    pub restored: Vec<(PathBuf, PathBuf)>,
     /// Permission bits changed, as (path, the bits before).
     pub modes: Vec<(PathBuf, u32)>,
+    /// The edit that puts back the marks each path had.
+    pub marks: Vec<(PathBuf, crate::marks::Edit)>,
     /// Something existing was overwritten or merged into: no inverse can bring it back.
     pub tainted: bool,
     /// Fifos, sockets and device nodes a copy passed over.
     pub skipped: u64,
+    /// Sources a move across file systems left because they or their copies changed meanwhile.
+    pub kept: u64,
+    /// What such a move has copied, folders after their contents.
+    pub copied: Option<Vec<Copied>>,
+    /// What an item must still be when it goes to the trash. One not listed goes as it is.
+    pub expected: HashMap<PathBuf, Version>,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only Linux has a clone ioctl to try"))]
     pub reflink: bool,
     #[cfg(test)]
@@ -128,13 +156,17 @@ impl Ctx {
             current: PathBuf::new(),
             last_emit: Instant::now() - PROGRESS_EVERY,
             created: Vec::new(),
+            made: Vec::new(),
             pairs: Vec::new(),
             infos: Vec::new(),
             trashed: Vec::new(),
-            restored: Vec::new(),
             modes: Vec::new(),
+            marks: Vec::new(),
             tainted: false,
             skipped: 0,
+            kept: 0,
+            copied: None,
+            expected: HashMap::new(),
             reflink: true,
             #[cfg(test)]
             cancel_after_bytes: None,
@@ -145,6 +177,16 @@ impl Ctx {
 
     pub fn check_cancel(&self) -> R<()> {
         if self.cancel.load(Ordering::Relaxed) { Err(Stop::Cancelled) } else { Ok(()) }
+    }
+
+    /// Refuses `path` when it is not the item `expected` has for it.
+    pub fn check_expected(&self, path: &Path) -> R<()> {
+        match self.expected.get(path) {
+            Some(version) if !version.still(&item_version(path)?) => {
+                Err(Stop::Changed(format!("{} changed and was left in place", name_of(path))))
+            }
+            _ => Ok(()),
+        }
     }
 
     pub fn emit(&self, ev: OpEvent) {
@@ -180,6 +222,14 @@ impl Ctx {
             self.cancel.store(true, Ordering::Relaxed);
         }
         self.progress(false);
+    }
+
+    /// Reports `path` as a result, and remembers what it is for the undo that removes it.
+    pub fn made(&mut self, path: PathBuf) {
+        if let Ok(version) = item_version(&path) {
+            self.made.push((path.clone(), version));
+        }
+        self.created.push(path);
     }
 
     pub fn finish_item(&mut self) {

@@ -31,6 +31,10 @@ pub struct Target {
     pub split: bool,
     /// One item that Dropbox can give a link to.
     pub dropbox: bool,
+    /// The custom actions that apply to the whole selection.
+    pub actions: Vec<trove_ops::AppInfo>,
+    /// What the whole selection can be converted to.
+    pub converts: Vec<trove_ops::convert::Format>,
 }
 
 impl Target {
@@ -68,6 +72,7 @@ pub fn files(menu: ContextMenu, t: &Target) -> ContextMenu {
     if one_folder {
         menu = menu.item("Paste into folder", PasteInto);
     }
+    menu = menu.item("Copy to\u{2026}", CopyTo).item("Move to\u{2026}", MoveTo);
     menu = menu.item("Duplicate", Duplicate).item("Make link", MakeLink);
     if t.paths.len() == 1 && !t.searching {
         menu = menu.item("Rename\u{2026}", Rename);
@@ -75,6 +80,10 @@ pub fn files(menu: ContextMenu, t: &Target) -> ContextMenu {
         menu = menu.item(format!("Rename {} items\u{2026}", t.paths.len()), BatchRename);
     }
     menu = menu.separator().item("Compress", Compress);
+    if !t.converts.is_empty() {
+        let to = t.converts.iter().map(|&f| MenuItem::action(f.label(), ConvertTo(f)));
+        menu = menu.submenu(Menu::new("Convert to").items(to));
+    }
     if t.archive {
         let extract = Menu::new("Extract")
             .item(MenuItem::action("Extract here", ExtractHere))
@@ -91,6 +100,16 @@ pub fn files(menu: ContextMenu, t: &Target) -> ContextMenu {
     }
     if one_folder {
         menu = menu.item("Add to bookmarks", AddBookmark).item("Disk usage", DiskUsage);
+    }
+    if !t.actions.is_empty() {
+        menu = menu.separator();
+        for action in &t.actions {
+            let item = MenuItem::action(action.name.clone(), RunAction(action.clone()));
+            menu = menu.entry(match &action.icon {
+                Some(icon) => item.app_icon(icon.clone()),
+                None => item,
+            });
+        }
     }
     menu.separator().item_destructive("Move to Trash", Trash).separator().item("Properties\u{2026}", Properties)
 }
@@ -123,6 +142,14 @@ fn on(items: &Items, action: &dyn Action) -> Box<dyn Action> {
 /// "Open with": the apps for the first file's type with their icons, the default under a heading of
 /// its own as in GNOME's app chooser, then a submenu that makes another one the default.
 fn open_with(t: &Target) -> Menu {
+    let menu = apps_of(t);
+    if !trove_ops::open_with::LISTS_APPS {
+        return menu;
+    }
+    menu.item(MenuItem::separator()).item(MenuItem::action("Other Application\u{2026}", OtherApp))
+}
+
+fn apps_of(t: &Target) -> Menu {
     let mut menu = Menu::new("Open with");
     let Some(first) = t.paths.first() else { return menu };
     let Some(apps) = crate::ops::apps_for(first) else {

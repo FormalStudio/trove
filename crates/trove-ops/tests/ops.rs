@@ -92,9 +92,9 @@ impl Rig {
 
     fn wait(&self, id: JobId, answers: &mut dyn FnMut(&Path, &Path) -> ResolutionChoice) -> (Done, Vec<OpEvent>) {
         let mut seen = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            let ev = self.rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).expect("timed out");
+            // For each event, not for the job: a busy machine takes long over many files.
+            let ev = self.rx.recv_timeout(Duration::from_secs(30)).expect("timed out");
             let mine = match &ev {
                 OpEvent::Started { job, .. }
                 | OpEvent::Progress { job, .. }
@@ -963,4 +963,54 @@ fn extract_and_trash_redo_leaves_a_replaced_archive_in_place() {
     assert!(r.redo().error().contains("changed"));
     assert_eq!(read(&archive), "new");
     assert!(!r.p("note.txt").exists());
+}
+
+#[test]
+fn undo_leaves_a_file_that_took_a_pasted_ones_place() {
+    let r = rig();
+    let a = r.write("a.txt", "a");
+    let dest = r.dir("dest");
+    let pasted = r.run(Op::Copy { sources: vec![a], dest_dir: dest.clone() }).created().remove(0);
+    fs::rename(&pasted, dest.join("moved.txt")).unwrap();
+    r.write("dest/a.txt", "someone else's");
+    assert!(r.undo().error().contains("changed"));
+    assert_eq!(read(&pasted), "someone else's");
+}
+
+#[test]
+fn undo_takes_back_a_folder_whose_contents_came_and_went() {
+    let r = rig();
+    let a = r.write("a.txt", "a");
+    let folder = r.run(Op::NewFolder { parent: r.p(""), name: "new".into() }).created().remove(0);
+    r.run(Op::Move { sources: vec![a.clone()], dest_dir: folder.clone() }).created();
+    r.undo().created();
+    r.undo().created();
+    assert!(a.exists() && !folder.exists());
+}
+
+#[test]
+fn an_undo_refused_for_changed_files_makes_way_for_older_ones() {
+    let r = rig();
+    let new = |name: &str| r.run(Op::NewFile { parent: r.p(""), name: name.into() }).created().remove(0);
+    let (oldest, gone, edited) = (new("oldest.txt"), new("gone.txt"), new("edited.txt"));
+    fs::remove_file(&gone).unwrap();
+    fs::write(&edited, "edited since").unwrap();
+    assert!(r.undo().error().contains("edited.txt changed"));
+    assert!(r.undo().error().contains("gone.txt"));
+    r.undo().created();
+    assert!(!oldest.exists());
+    assert_eq!(read(&edited), "edited since");
+    assert!(r.ops.undo().is_none());
+}
+
+#[test]
+fn an_undo_that_failed_for_another_reason_can_be_tried_again() {
+    let r = rig();
+    let a = r.write("a.txt", "a");
+    r.run(Op::Rename { path: a.clone(), new_name: "b.txt".into() }).created();
+    r.write("a.txt", "in the way");
+    assert!(r.undo().error().contains("already exists"));
+    fs::remove_file(&a).unwrap();
+    assert_eq!(r.undo().created(), std::slice::from_ref(&a));
+    assert_eq!(read(&a), "a");
 }

@@ -33,7 +33,7 @@ AppKit and GPUI for the appearance audit. The release budgets above use Linux.
 
 - `crates/trove-fs`: entries, kinds, natural sort, streaming listings, the directory watcher,
   volumes (mounts) and places (XDG dirs, bookmarks, recent). No UI types.
-- `crates/trove-ops`: the operation queue (copy, move, trash, delete, rename, new folder, restore,
+- `crates/trove-ops`: custom menu actions ([actions.md](actions.md)), the operation queue (copy, move, trash, delete, rename, new folder, restore,
   empty trash), progress, conflicts, cancel, the undo journal, the file clipboard, Open With.
 - `crates/trove-preview`: a path's info (kind, size, dates, access, a picture's dimensions, a
   folder's count) and thumbnails through the freedesktop thumbnail cache and the system's
@@ -356,7 +356,7 @@ index is over 5 minutes old a query also walks its scope 3 levels deep to catch 
 - Search results: from the second character, a recursive search of the folder (or Home, by the
   "Search:" scope row) replaces the listing with Name (matches in the accent), Folder, Kind,
   Modified. The preview follows the result selection; Escape puts the folder back with its selection.
-- Status bar: item count, selection count and size, free space, running jobs with progress and
+- Status bar: item count, selection count and size, free space, running and waiting jobs with progress and
   cancel. Conflicts open a sheet: Replace (Merge for two folders), Skip, Keep both, Apply to
   all, Cancel. A failure shows as a toast with the reason.
 - Context menus: on files (Open, Open with, Cut, Copy, Duplicate, Make link, Rename, Compress, Move to

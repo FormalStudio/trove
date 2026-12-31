@@ -79,6 +79,7 @@ fn delete_each(ctx: &mut Ctx, paths: &[PathBuf], done: &mut Vec<PathBuf>) -> R<(
         if path.parent().is_none() {
             return fail("Cannot move the root folder to Trash");
         }
+        ctx.check_expected(path)?;
         trash::delete(path).map_err(|e| failed(path, e))?;
         done.push(path.clone());
         ctx.finish_item();
@@ -93,7 +94,7 @@ pub(super) fn restore_paths(ctx: &mut Ctx, trashed: &[PathBuf]) -> R<()> {
         ctx.check_cancel()?;
         ctx.set_current(path);
         let Some(item) = items.iter().find(|i| Path::new(&i.id) == path) else {
-            return fail(format!("\"{}\" is not in the Recycle Bin", name_of(path)));
+            return Err(Stop::Changed(format!("\"{}\" is not in the Recycle Bin", name_of(path))));
         };
         let dir = &item.original_parent;
         fs::create_dir_all(dir).at(dir)?;
@@ -102,8 +103,7 @@ pub(super) fn restore_paths(ctx: &mut Ctx, trashed: &[PathBuf]) -> R<()> {
         let dest = dir.join(&name);
         let renamed = TrashItem { name: name.into(), ..item.clone() };
         os_limited::restore_all([renamed]).map_err(|e| failed(&item.original_path(), e))?;
-        ctx.restored.push((path.clone(), dest.clone()));
-        ctx.created.push(dest);
+        ctx.made(dest);
         ctx.finish_item();
     }
     ctx.progress(true);

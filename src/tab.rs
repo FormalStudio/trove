@@ -453,6 +453,7 @@ impl Tab {
         crate::thumbs::cancel(cx);
         let columns = &self.extras.columns;
         crate::dropbox::forget(|dir| columns.has(dir), cx);
+        self.extras.marks.clear();
         let generation = self.generation;
         crate::trace::mark("load");
         let me = cx.weak_entity();
@@ -1103,6 +1104,7 @@ impl Tab {
         let thumb =
             if col_id == "name" { crate::thumbs::for_entry(self.path_of(&id), e, size.art, window, cx) } else { None };
         let state = if col_id == "name" { self.dropbox_status(&id, cx) } else { None };
+        let marks = if col_id == "name" { crate::marks::lookup(self, &id, cx) } else { None };
         let Some(e) = self.entry(&id) else { return div().into_any_element() };
         let theme = &crate::theme::on_view(cx);
         let info = self.trash_info.get(&id);
@@ -1119,6 +1121,9 @@ impl Tab {
                         text(e.name.to_string()).truncate().when(e.hidden, |t| t.text_color(theme.text.secondary)),
                     ))
                     .children(state.map(|s| crate::dropbox::emblem(s, &e.name, theme)))
+                    .children(
+                        marks.map(|m| crate::marks::line(&m, theme).flex_none().id(crate::marks::test_id(&e.name))),
+                    )
                     .into_any_element()
             }
             "size" if e.is_dir() && e.meta.as_ref().and_then(|m| m.child_count).is_none() => quiet("--".to_owned()),
@@ -1163,12 +1168,14 @@ impl Tab {
                     let (x, y) = (at.x + clicked.x - now.x, at.y + clicked.y - now.y);
                     show_context_menu(cx, window, at.node, x, y, menu);
                 };
-                // An open menu cannot change, so it waits for the apps it lists.
-                let Some(first) = target.paths.first().filter(|_| target.opens_with()).cloned() else {
+                if target.in_trash {
                     return show(&target, cx);
-                };
+                }
+                // An open menu cannot change, so it waits for the apps and actions it lists.
                 let me = me.clone();
-                ops::look_up_apps(first, move |cx| {
+                let (paths, apps) = (target.paths.clone(), target.opens_with());
+                let mut target = target;
+                ops::look_up_menu(paths, apps, move |extra, cx| {
                     let focus = cx.active_window();
                     let current = crate::presses::turn(cx) == turn
                         && (focus.is_none_or(|w| w == window) || focus == active)
@@ -1178,6 +1185,8 @@ impl Tab {
                             t.front && t.selected_paths() == target.paths
                         });
                     if current {
+                        target.actions = extra.actions;
+                        target.converts = extra.converts;
                         show(&target, cx);
                     }
                 });
@@ -1284,6 +1293,7 @@ impl Tab {
         let field = self.renaming.as_ref().filter(|r| r.id == id).map(|r| self.rename_field(r, true, window, cx));
         let path = self.path_of(&id);
         let state = self.dropbox_status(&id, cx);
+        let marks = crate::marks::lookup(self, &id, cx);
         let Some(e) = self.entry(&id) else { return div().into_any_element() };
         let lit = !crate::theme::adwaita() && self.lit.contains(&id);
         let size = self.tile_size();
@@ -1309,7 +1319,7 @@ impl Tab {
                                     theme.type_scale.footnote
                                 })
                                 .text_center()
-                                .line_clamp(2)
+                                .line_clamp(if marks.is_some() { 1 } else { 2 })
                                 .when(lit, |t| t.text_color(theme.text.on_accent))
                                 .when(e.hidden && !lit, |t| t.text_color(theme.text.secondary)),
                         ),
@@ -1334,7 +1344,10 @@ impl Tab {
                         .into_any_element(),
                     None => art.into_any_element(),
                 })
-                .child(label),
+                .child(label)
+                .children(marks.map(|m| {
+                    crate::marks::line(&m, theme).justify_center().w_full().id(crate::marks::test_id(&e.name))
+                })),
         );
         self.file_events(tile, id, cx).into_any_element()
     }
@@ -1817,6 +1830,8 @@ impl Tab {
             folders,
             archive,
             in_trash,
+            actions: Vec::new(),
+            converts: Vec::new(),
             searching: self.extras.results.shown(),
             split: self.extras.pane.is_some(),
             recent: self.location == Location::Recent,
@@ -2282,6 +2297,18 @@ impl Tab {
         }
         let id = EntryId::of(path.file_name()?);
         self.index.contains_key(&id).then_some(id)
+    }
+
+    /// Reads the tags on screen again, after a job changed some.
+    pub(crate) fn reread_marks(&mut self, cx: &mut Context<Self>) {
+        let ids = self.extras.marks.shown();
+        self.extras.marks.clear();
+        let ids: Vec<EntryId> = ids.iter().filter_map(|p| self.id_of_path(p)).collect();
+        self.bump_ids(&ids, cx);
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Redraws these rows alone, without handing the whole listing over again.

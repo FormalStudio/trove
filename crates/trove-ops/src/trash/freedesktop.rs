@@ -100,6 +100,7 @@ pub(super) fn trash_paths(ctx: &mut Ctx, paths: &[PathBuf]) -> R<()> {
     for path in paths {
         ctx.check_cancel()?;
         ctx.set_current(path);
+        ctx.check_expected(path)?;
         let trashed = trash_one(&ctx.trash, path)?;
         ctx.trashed.push((path.clone(), trashed));
         ctx.finish_item();
@@ -197,13 +198,17 @@ pub(super) fn restore_paths(ctx: &mut Ctx, trashed: &[PathBuf]) -> R<()> {
     for item in trashed {
         ctx.check_cancel()?;
         ctx.set_current(item);
+        let left = ctx.skipped + ctx.kept;
         let dest = restore_one(ctx, item)?;
-        ctx.restored.push((item.clone(), dest.clone()));
-        ctx.created.push(dest);
+        if ctx.skipped + ctx.kept == left {
+            ctx.made(dest);
+        } else {
+            ctx.created.push(dest);
+        }
         ctx.finish_item();
     }
     ctx.progress(true);
-    Ok(())
+    crate::fsops::left_in_place(ctx)
 }
 
 fn restore_one(ctx: &mut Ctx, item: &Path) -> R<PathBuf> {
@@ -211,6 +216,7 @@ fn restore_one(ctx: &mut Ctx, item: &Path) -> R<PathBuf> {
     let Some(trash) = files.and_then(Path::parent) else {
         return fail(format!("\"{}\" is not in a Trash folder", name_of(item)));
     };
+    let is_dir = fs::symlink_metadata(item).at(item)?.file_type().is_dir();
     let name = name_of(item);
     let info_path = trash.join("info").join(format!("{name}.trashinfo"));
     let Ok(text) = fs::read_to_string(&info_path) else {
@@ -234,10 +240,12 @@ fn restore_one(ctx: &mut Ctx, item: &Path) -> R<PathBuf> {
         return fail(format!("\"{name}\" has no original location recorded"));
     };
     fs::create_dir_all(dir).at(dir)?;
-    let is_dir = fs::symlink_metadata(item).at(item)?.file_type().is_dir();
     let dest = dir.join(free_name(dir, &name_of(&original), is_dir));
+    let left = ctx.skipped + ctx.kept;
     crate::fsops::move_entry(ctx, item, &dest, false)?;
-    let _ = fs::remove_file(&info_path);
+    if ctx.skipped + ctx.kept == left {
+        let _ = fs::remove_file(&info_path);
+    }
     Ok(dest)
 }
 
@@ -283,4 +291,42 @@ pub(super) fn empty_trash(ctx: &mut Ctx) -> R<()> {
 fn iso_local(t: SystemTime) -> String {
     let (y, mo, d, h, mi, s) = sys::local_time(t);
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}")
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::JobId;
+    use crate::job::Stop;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn a_restore_that_keeps_sources_back_keeps_the_trashinfo() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = TrashConfig { data_home: d.path().join("share"), uid: 0, mounts: Some(Vec::new()), native: false };
+        let mut ctx = Ctx::new(
+            JobId(1),
+            flume::unbounded().0,
+            flume::unbounded().1,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(cfg),
+        );
+        let tree = d.path().join("tree");
+        fs::create_dir(&tree).unwrap();
+        fs::write(tree.join("a.txt"), "alpha").unwrap();
+        let fifo = std::ffi::CString::new(tree.join("pipe").into_os_string().into_encoded_bytes()).unwrap();
+        // SAFETY: a NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        trash_paths(&mut ctx, std::slice::from_ref(&tree)).unwrap();
+        let trashed = ctx.trashed[0].1.clone();
+
+        ctx.force_exdev = true;
+        let result = restore_paths(&mut ctx, std::slice::from_ref(&trashed));
+        assert!(matches!(result, Err(Stop::Failed(m)) if m.contains("kept the originals")));
+        assert!(ctx.made.is_empty(), "undo must not take what is only partly restored");
+        assert!(exists(&trashed.join("pipe")));
+        assert!(d.path().join("share/Trash/info/tree.trashinfo").is_file());
+        assert_eq!(fs::read_to_string(tree.join("a.txt")).unwrap(), "alpha");
+    }
 }
