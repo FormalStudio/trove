@@ -9,6 +9,7 @@ use nd::prelude::*;
 use trove_fs::SortKey;
 
 use crate::actions::*;
+use crate::drives::{FormatDrive, OpenDrive, WriteImage};
 use crate::keys::ColumnsView;
 use crate::location::Location;
 use crate::tab::View;
@@ -259,11 +260,45 @@ pub fn crumb(menu: ContextMenu, path: &Path, siblings: Option<&[String]>) -> Con
     menu.separator().submenu(beside)
 }
 
+/// What a drive's Format and Write disk image act on, each only where it may be erased.
+#[derive(Clone, Debug, Default)]
+pub struct Erase {
+    pub format: Option<String>,
+    pub disk: Option<String>,
+}
+
+fn erase_items(mut menu: ContextMenu, erase: &Erase) -> ContextMenu {
+    if erase.format.is_some() || erase.disk.is_some() {
+        menu = menu.separator();
+    }
+    if let Some(block) = &erase.format {
+        menu = menu.item_destructive("Format\u{2026}", FormatDrive(block.clone()));
+    }
+    if let Some(disk) = &erase.disk {
+        menu = menu.item_destructive("Write disk image\u{2026}", WriteImage(disk.clone()));
+    }
+    menu
+}
+
 /// What a sidebar row's menu acts on.
 #[derive(Clone, Debug)]
 pub enum Place {
-    Folder { path: PathBuf, bookmark: bool },
-    Volume { mount: PathBuf, ejectable: bool },
+    Folder {
+        path: PathBuf,
+        bookmark: bool,
+    },
+    Volume {
+        mount: PathBuf,
+        ejectable: bool,
+        erase: Erase,
+    },
+    /// A drive that is not mounted.
+    Drive {
+        block: String,
+        encrypted: bool,
+        blank: bool,
+        erase: Erase,
+    },
     Trash,
     Recent,
 }
@@ -281,11 +316,23 @@ pub fn sidebar(menu: ContextMenu, place: &Place) -> ContextMenu {
                 menu.item("Add to bookmarks", BookmarkPlace(path.clone()))
             }
         }
-        Place::Volume { mount, ejectable } => {
-            let menu = menu
+        Place::Volume { mount, ejectable, erase } => {
+            let mut menu = menu
                 .item("Open in new tab", OpenPlaceInNewTab(Location::Dir(mount.clone())))
                 .item("Disk usage", DiskUsageOf(mount.clone()));
-            if *ejectable { menu.separator().item("Eject", Eject(mount.clone())) } else { menu }
+            if *ejectable {
+                menu = menu.separator().item("Eject", Eject(mount.clone()));
+            }
+            erase_items(menu, erase)
+        }
+        Place::Drive { block, encrypted, blank, erase } => {
+            let menu = if *blank {
+                menu
+            } else {
+                let mount = if *encrypted { "Unlock\u{2026}" } else { "Mount" };
+                menu.item(mount, OpenDrive(block.clone()))
+            };
+            erase_items(menu, erase)
         }
         Place::Trash => menu
             .item("Open in new tab", OpenPlaceInNewTab(Location::Dir(crate::env::get().trash.clone())))

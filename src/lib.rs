@@ -7,6 +7,7 @@ pub mod batch_rename;
 mod columns;
 mod conflict;
 mod demo;
+pub mod drives;
 pub mod du_cli;
 mod env;
 mod extras;

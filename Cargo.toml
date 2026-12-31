@@ -10,6 +10,7 @@ rust-version = "1.98"
 [workspace.dependencies]
 trove-fs = { path = "crates/trove-fs" }
 trove-ops = { path = "crates/trove-ops" }
+trove-drives = { path = "crates/trove-drives" }
 trove-preview = { path = "crates/trove-preview" }
 trove-search = { path = "crates/trove-search" }
 flume = "0.11"
@@ -44,6 +45,7 @@ trove-fs.workspace = true
 trove-preview.workspace = true
 trove-search.workspace = true
 trove-ops.workspace = true
+trove-drives.workspace = true
 serde = { version = "1", features = ["derive"] }
 flume.workspace = true
 jiff = "0.2"

@@ -6,6 +6,7 @@ use nd::platform::{Feature, Target};
 use nd::prelude::*;
 
 use crate::actions::*;
+use crate::drives::ConnectToServer;
 use crate::keys::{ColumnsView, QuickLook, ShowInFolder, ZoomIn, ZoomOut, ZoomReset};
 use crate::location::Location;
 use crate::root::{Root, Start};
@@ -20,6 +21,7 @@ pub fn bind(cx: &mut App) {
         cx.bind_keys([KeyBinding::new("f10", MainMenu, w)]);
     }
     cx.bind_keys([
+        KeyBinding::new("secondary-k", ConnectToServer, w),
         KeyBinding::new("secondary-n", NewWindow, w),
         KeyBinding::new("secondary-shift-t", ReopenClosedTab, w),
         KeyBinding::new("secondary-,", Preferences, w),
@@ -40,12 +42,16 @@ fn pane_items(split: bool, terminal: bool) -> Vec<MenuItem> {
     items
 }
 
-pub fn items(menu: ContextMenu, root: &Root) -> ContextMenu {
+/// The menu's items. `servers` is whether this machine can mount one.
+pub fn items(menu: ContextMenu, root: &Root, servers: bool) -> ContextMenu {
     let mut menu = menu
         .item("New window", NewWindow)
         .item("New tab", NewTab)
-        .entry(MenuItem::action("Reopen closed tab", ReopenClosedTab).enabled(root.can_reopen()))
-        .separator();
+        .entry(MenuItem::action("Reopen closed tab", ReopenClosedTab).enabled(root.can_reopen()));
+    if servers {
+        menu = menu.item("Connect to Server\u{2026}", ConnectToServer);
+    }
+    menu = menu.separator();
     menu.items.extend(pane_items(root.other_pane().is_some(), root.terminal_open()));
     menu.entry(MenuItem::action("Show hidden files", ToggleHidden).checked(root.shows_hidden()))
         .item("Disk usage", DiskUsage)
@@ -63,7 +69,7 @@ pub fn header_button(root: WeakEntity<Root>) -> Option<Button> {
     let button = menu_button("app-menu", Icon::Menu, move |menu, _, cx| {
         let Some(root) = root.upgrade() else { return menu };
         let r = root.read(cx);
-        items(menu, r)
+        items(menu, r, crate::drives::services(cx).gio.is_some())
     });
     Some(button.tooltip("Main menu"))
 }
@@ -105,36 +111,37 @@ pub fn set_menu_bar(cx: &mut App, split: bool, terminal: bool) {
 
 /// The window's handlers for the menu's commands.
 pub fn on_root(root: Scaffold, cx: &mut Context<Root>) -> Scaffold {
-    root.on_action(cx.listener(|_, _: &MainMenu, window, _| {
-        let id = window.id();
-        // The window's tree is out on loan until key dispatch returns.
-        nd::system::spawn(async {}, move |_, cx| {
-            if let Some((button, _)) = cx.node_with_id(id, "app-menu") {
-                cx.events().emitter(button).emit(ClickEvent);
-            }
-        });
-    }))
-    .on_action(cx.listener(|this, _: &NewWindow, _, cx| {
-        let start = match this.active_tab().read(cx).location() {
-            Location::Dir(dir) => dir.clone(),
-            Location::Recent => crate::env::get().home.clone(),
-        };
-        crate::open_with_preview(cx, Start::Path(start), this.preview_choice());
-    }))
-    .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| this.reopen_tab(window, cx)))
-    .on_action(cx.listener(|_, _: &Preferences, _, cx| {
-        open_preferences(cx);
-    }))
-    .on_action(cx.listener(|this, _: &KeyboardShortcuts, window, cx| {
-        open_shortcuts(cx, window.id(), this.other_pane().is_some());
-    }))
-    .on_action(cx.listener(|_, _: &About, window, cx| {
-        let about = nd::chrome::AboutPanel::new()
-            .name("Trove")
-            .version(env!("CARGO_PKG_VERSION"))
-            .credits("A file manager for Linux.");
-        window.show_about(cx, about);
-    }))
+    crate::drives::on_root(root, cx)
+        .on_action(cx.listener(|_, _: &MainMenu, window, _| {
+            let id = window.id();
+            // The window's tree is out on loan until key dispatch returns.
+            nd::system::spawn(async {}, move |_, cx| {
+                if let Some((button, _)) = cx.node_with_id(id, "app-menu") {
+                    cx.events().emitter(button).emit(ClickEvent);
+                }
+            });
+        }))
+        .on_action(cx.listener(|this, _: &NewWindow, _, cx| {
+            let start = match this.active_tab().read(cx).location() {
+                Location::Dir(dir) => dir.clone(),
+                Location::Recent => crate::env::get().home.clone(),
+            };
+            crate::open_with_preview(cx, Start::Path(start), this.preview_choice());
+        }))
+        .on_action(cx.listener(|this, _: &ReopenClosedTab, window, cx| this.reopen_tab(window, cx)))
+        .on_action(cx.listener(|_, _: &Preferences, _, cx| {
+            open_preferences(cx);
+        }))
+        .on_action(cx.listener(|this, _: &KeyboardShortcuts, window, cx| {
+            open_shortcuts(cx, window.id(), this.other_pane().is_some());
+        }))
+        .on_action(cx.listener(|_, _: &About, window, cx| {
+            let about = nd::chrome::AboutPanel::new()
+                .name("Trove")
+                .version(env!("CARGO_PKG_VERSION"))
+                .credits("A file manager for Linux.");
+            window.show_about(cx, about);
+        }))
 }
 
 /// Opens Preferences, or brings the open one forward.
@@ -198,6 +205,7 @@ pub fn shortcuts(cx: &App, split: bool) -> Vec<Group> {
                 ("Open the selected folder", &IntoFolder),
                 ("Edit the path", &EditPath),
                 ("Search", &FocusSearch),
+                ("Connect to Server", &ConnectToServer),
                 ("Show in enclosing folder", &ShowInFolder),
                 ("Reload", &Reload),
             ],
@@ -257,10 +265,12 @@ pub fn shortcuts(cx: &App, split: bool) -> Vec<Group> {
             ],
         ),
     ];
+    let servers = crate::drives::services(cx).gio.is_some();
     rows.into_iter()
         .map(|(title, commands)| {
             let found = commands
                 .into_iter()
+                .filter(|(_, action)| servers || !action.partial_eq(&ConnectToServer))
                 .filter_map(|(label, action)| {
                     let kind = action.as_any();
                     if !split

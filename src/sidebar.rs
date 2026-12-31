@@ -1,7 +1,8 @@
 //! The sidebar: Favourites, Bookmarks, Devices and Network as one source list. Volumes follow
 //! `watch_volumes`; a volume's usage bar fills in when statvfs answers, asked off the main
 //! thread and given up on after two seconds, so a dead share costs the window nothing. Files dropped on a place go into it, and a folder dropped
-//! between the bookmarks becomes one.
+//! between the bookmarks becomes one. Drives not mounted yet are listed dimmed beside them, and
+//! the tailnet's machines under Network (`drives`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use nd::prelude::*;
 use trove_fs::{Place, PlaceIcon, Usage, Volume, VolumeKind};
 
 use crate::actions::{DRAG_FILES, DropOnto, OpenPlaceInNewTab, refuses};
+use crate::drives::{self, Drives};
 use crate::env::is_device;
 use crate::format;
 use crate::icons;
@@ -24,6 +26,8 @@ type OnOpen = Rc<dyn Fn(Location, &mut Window, &mut App)>;
 const RECENT: &str = "recent";
 const TRASH: &str = "trash";
 const EJECT: &str = "eject";
+const DRIVE: &str = "drive:";
+const MACHINE: &str = "machine:";
 
 pub struct Sidebar {
     places: Vec<Place>,
@@ -34,6 +38,8 @@ pub struct Sidebar {
     eject_errors: HashMap<PathBuf, String>,
     current: Option<Location>,
     on_open: OnOpen,
+    drives: Entity<Drives>,
+    _drives: Subscription,
 }
 
 impl Sidebar {
@@ -47,6 +53,8 @@ impl Sidebar {
                 true
             });
         }
+        let drives = drives::shared(cx);
+        let watch_drives = cx.observe(&drives, |_, _, cx| cx.notify());
         let mut this = Self {
             places: env.places.clone(),
             bookmarks: env.bookmarks.clone(),
@@ -55,6 +63,8 @@ impl Sidebar {
             eject_errors: HashMap::new(),
             current: None,
             on_open: Rc::new(on_open),
+            drives,
+            _drives: watch_drives,
         };
         this.set_volumes(crate::env::volumes(), cx);
         this
@@ -207,8 +217,18 @@ impl Sidebar {
     }
 
     /// What the menu of the row `id` acts on.
-    fn menu_place(&self, id: &str) -> Option<menus::Place> {
+    fn menu_place(&self, id: &str, cx: &App) -> Option<menus::Place> {
         let env = crate::env::get();
+        let drives = self.drives.read(cx);
+        let erase = |block: &str| {
+            let (format, disk) = drives.erasable(block);
+            menus::Erase { format, disk }
+        };
+        if let Some(block) = id.strip_prefix(DRIVE) {
+            let shown = drives.unmounted().into_iter().find(|s| s.block == block)?;
+            let (encrypted, blank) = (shown.encrypted, shown.blank);
+            return Some(menus::Place::Drive { block: shown.block, encrypted, blank, erase: erase(block) });
+        }
         match Self::location_of(id)? {
             Location::Recent => Some(menus::Place::Recent),
             Location::Dir(p) if p == env.trash => Some(menus::Place::Trash),
@@ -216,7 +236,8 @@ impl Sidebar {
                 if id.starts_with("volume:")
                     && let Some(v) = self.volumes.iter().find(|v| v.mount_point == p)
                 {
-                    return Some(menus::Place::Volume { mount: p, ejectable: ejectable(v.kind) });
+                    let erase = drives.block_at(&p).map(erase).unwrap_or_default();
+                    return Some(menus::Place::Volume { mount: p, ejectable: ejectable(v.kind), erase });
                 }
                 let bookmark = id.starts_with("place:") && self.bookmarks.iter().any(|b| b.path == p);
                 Some(menus::Place::Folder { path: p, bookmark })
@@ -275,7 +296,20 @@ impl Sidebar {
         });
     }
 
-    fn nodes(&self) -> Vec<SourceNode> {
+    /// The row of a drive not mounted or of a machine on the tailnet was clicked.
+    fn activate(drives: &Entity<Drives>, id: &str, window: &mut Window, cx: &mut App) {
+        let window = window.id();
+        if let Some(block) = id.strip_prefix(DRIVE) {
+            drives.update(cx, |d, cx| d.open(block, window, cx));
+        } else if let Some(host) = id.strip_prefix(MACHINE)
+            && let Ok((address, _)) = trove_drives::gvfs::Address::parse(&format!("sftp://{host}/"))
+        {
+            drives::open_connect(cx, window, Some(address));
+        }
+    }
+
+    fn nodes(&self, cx: &App) -> Vec<SourceNode> {
+        let drives = self.drives.read(cx);
         let adwaita = crate::theme::adwaita();
         let mut nodes = Vec::new();
         let place = |p: &Place| source_node(place_id(&p.path), p.label.clone()).icon(icons::for_place(p.icon));
@@ -302,7 +336,9 @@ impl Sidebar {
         }
         for (section, title, wanted) in [("devices", "Devices", true), ("network", "Network", false)] {
             let vols: Vec<&Volume> = self.volumes.iter().filter(|v| is_device(v.kind) == wanted).collect();
-            if vols.is_empty() {
+            let unmounted = if wanted { drives.unmounted() } else { Vec::new() };
+            let machines = if wanted { &[] } else { drives.machines() };
+            if vols.is_empty() && unmounted.is_empty() && machines.is_empty() {
                 continue;
             }
             nodes.push(source_section(section, title));
@@ -322,6 +358,31 @@ impl Sidebar {
                     node = node.actions([EJECT]);
                 }
                 nodes.push(node);
+            }
+            for s in unmounted {
+                let icon = icons::for_volume(if s.removable { VolumeKind::Removable } else { VolumeKind::Internal });
+                let size = trove_drives::model::size_text(s.size);
+                let caption = match drives.error(&s.block) {
+                    Some(why) => why.to_owned(),
+                    None if s.blank => format!("{size}, not formatted"),
+                    None if s.encrypted => format!("{size}, locked"),
+                    None => size,
+                };
+                nodes.push(
+                    source_node(format!("{DRIVE}{}", s.block), s.name)
+                        .icon(if s.encrypted { Icon::Lock } else { icon })
+                        .caption(caption)
+                        .busy(drives.is_mounting(&s.block))
+                        .dimmed(true)
+                        .parent(section),
+                );
+            }
+            for m in machines {
+                nodes.push(
+                    source_node(format!("{MACHINE}{}", m.host), m.name.clone())
+                        .icon(icons::for_volume(VolumeKind::Network))
+                        .parent(section),
+                );
             }
         }
         nodes
@@ -355,12 +416,14 @@ impl Render for Sidebar {
         let (open, act, drop) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let (menu, spring) = (cx.weak_entity(), cx.weak_entity());
         let (parent, index) = self.bookmark_slots();
+        let drives = self.drives.clone();
         let tree = source_tree("places")
             .size_full()
-            .nodes(self.nodes())
+            .nodes(self.nodes(cx))
             .actions([source_action(EJECT, icons::eject()).tooltip("Eject")])
             .selected_opt(self.current.as_ref().and_then(|l| self.id_for(l)))
             .on_select(move |e: &SourceSelected, window, cx| {
+                Self::activate(&drives, &e.id, window, cx);
                 let found = open.update(cx, |this, _| (Self::location_of(&e.id), this.on_open.clone()));
                 if let Some((Some(location), on_open)) = found {
                     on_open(location, window, cx);
@@ -368,7 +431,7 @@ impl Render for Sidebar {
             })
             .context_menu(move |id, m, _, cx| {
                 crate::presses::take_turn(cx);
-                match menu.upgrade().and_then(|s| s.read(cx).menu_place(id)) {
+                match menu.upgrade().and_then(|s| s.read(cx).menu_place(id, cx)) {
                     Some(place) => menus::sidebar(m, &place),
                     None => m,
                 }

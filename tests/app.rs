@@ -228,7 +228,7 @@ fn hidden_files_toggle() {
     h.act(ToggleHidden);
     let names = h.names();
     assert!(names.contains(&".config".to_owned()) && names.contains(&".bashrc".to_owned()));
-    let rows = menu_rows(trove::app_menu::items(ContextMenu::default(), h.root().read(&h.cx)));
+    let rows = menu_rows(trove::app_menu::items(ContextMenu::default(), h.root().read(&h.cx), false));
     assert!(rows.contains(&("Show hidden files".to_owned(), true, true)), "{rows:?}");
     h.act(ToggleHidden);
     assert_eq!(h.names(), ROOT_NAMES);
@@ -872,7 +872,7 @@ fn the_app_menu_holds_the_window_commands() {
     // Show hidden files is a setting other tests flip, so its tick is read off the window.
     let rows = |h: &Harness| {
         let r = h.root().read(&h.cx);
-        menu_rows(trove::app_menu::items(ContextMenu::default(), r))
+        menu_rows(trove::app_menu::items(ContextMenu::default(), r, false))
     };
     let hidden = h.root().read(&h.cx).shows_hidden();
     let row = |label: &str| (label.to_owned(), true, false);

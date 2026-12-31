@@ -19,11 +19,11 @@ What has been asked for and whether it shipped. Tick an item when it is on main 
 
 ## A. Drives and servers
 
-- [ ] Unmounted drives in the sidebar, mounted on click, encrypted ones ask for the passphrase
-- [ ] Connect to Server (SFTP, SMB), with recent servers
-- [ ] Tailscale machines in the sidebar
-- [ ] Format a drive
-- [ ] Write an ISO to a USB drive
+- [x] Unmounted drives in the sidebar, mounted on click, encrypted ones ask for the passphrase
+- [x] Connect to Server (SFTP, SMB), with recent servers
+- [x] Tailscale machines in the sidebar
+- [x] Format a drive
+- [x] Write an ISO to a USB drive
 
 ## B. Finding and arranging
 

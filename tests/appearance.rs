@@ -14,6 +14,9 @@ fn main() {
         .window("preferences", trove::open_preferences_demo)
         .window("shortcuts", trove::open_shortcuts_demo)
         .window("usage", trove::usage::open_demo)
+        .window("unlock", trove::drives::open_unlock_demo)
+        .window("connect", trove::drives::open_connect_demo)
+        .window("erase", trove::drives::open_erase_demo)
         .allow(trove::map_colors())
         .run()
 }
